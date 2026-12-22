@@ -5,7 +5,7 @@
 
 import { LanguageToggle } from "@/components/ui/language-toggle";
 import { useTranslation } from "react-i18next";
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '@/shared/api/serverClient';
 import { Button } from '@/components/ui/button';
@@ -17,18 +17,31 @@ import { version } from '../../package.json';
 
 export default function Register() {
   const { t: translate } = useTranslation();
+  const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
   const [loading, setLoading] = useState(false);
+  const [registrationEnabled, setRegistrationEnabled] = useState(true);
+  const [checkingRegistration, setCheckingRegistration] = useState(true);
   const navigate = useNavigate();
+
+  useEffect(() => {
+    let active = true;
+    apiClient.get('/config/defaults')
+      .then(({ data }) => { if (active) setRegistrationEnabled(data.publicRegistrationEnabled !== false); })
+      .catch(() => {})
+      .finally(() => { if (active) setCheckingRegistration(false); });
+    return () => { active = false; };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoading(true);
     try {
       await apiClient.post('/auth/register', {
-        email,
+        username,
+        email: email || undefined,
         password,
         full_name: fullName,
       });
@@ -105,7 +118,7 @@ export default function Register() {
       </div>
 
       <div className="absolute bottom-4 left-4 text-xs font-mono text-muted-foreground z-30">
-        DEEPAUDIT_REG_v4
+        QZAUDIT_REG_v4
       </div>
 
       <div className="absolute bottom-4 right-4 text-xs font-mono text-muted-foreground z-30">
@@ -120,7 +133,7 @@ export default function Register() {
                style={{ boxShadow: '0 0 30px rgba(255,107,44,0.1)' }}>
             <img
               src="/logo_deepaudit.png"
-              alt="DeepAudit"
+              alt="QZAUDIT"
               className="w-14 h-14 object-contain"
             />
           </div>
@@ -128,7 +141,7 @@ export default function Register() {
             className="text-3xl font-bold tracking-wider mb-2 font-mono"
             style={{ textShadow: "0 0 30px rgba(255,107,44,0.5), 0 0 60px rgba(255,107,44,0.3)" }}
           >
-            <span className="text-primary">DEEP</span>
+            <span className="text-primary">QZ</span>
             <span className="text-foreground">AUDIT</span>
           </div>
           <p className="text-sm font-mono text-muted-foreground">
@@ -147,12 +160,21 @@ export default function Register() {
               <div className="w-3 h-3 rounded-full bg-green-500/80" />
             </div>
             <span className="ml-2 font-mono text-xs text-muted-foreground tracking-wider">
-              register@deepaudit
+              register@qzaudit
             </span>
           </div>
 
           <div className="p-6">
-            <form onSubmit={handleSubmit} className="flex flex-col gap-5">
+            {!checkingRegistration && !registrationEnabled ? (
+              <div className="space-y-4 py-4 text-center">
+                <p className="text-sm font-mono text-muted-foreground">
+                  {translate("auth:registrationClosed")}
+                </p>
+                <Button variant="outline" className="cyber-btn-outline" onClick={() => navigate('/login')}>
+                  {translate("auth:existingAccountSignIn")}
+                </Button>
+              </div>
+            ) : <form onSubmit={handleSubmit} className="flex flex-col gap-5">
               <div className="space-y-2">
                 <Label
                   htmlFor="fullName"
@@ -175,19 +197,35 @@ export default function Register() {
 
               <div className="space-y-2">
                 <Label
+                  htmlFor="username"
+                  className="font-mono text-xs text-muted-foreground uppercase tracking-wider"
+                >
+                  {translate("auth:username")}
+                </Label>
+                <Input
+                  id="username"
+                  placeholder={translate("auth:usernamePlaceholder")}
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  required
+                  className="h-12 font-mono cyber-bg-elevated border-border/50 text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:ring-0"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <Label
                   htmlFor="email"
                   className="font-mono text-xs text-muted-foreground uppercase tracking-wider"
                 >
-                  {translate("auth:emailAddress")}
+                  {translate("auth:emailOptional")}
                 </Label>
                 <div className="relative">
                   <Input
                     id="email"
                     type="email"
-                    placeholder="your@email.com"
+                    placeholder="your@email.com (optional)"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    required
                     className="h-12 pl-11 font-mono cyber-bg-elevated border-border/50 text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:ring-0"
                   />
                   <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
@@ -209,6 +247,7 @@ export default function Register() {
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     required
+                    autoComplete="new-password"
                     className="h-12 pl-11 font-mono cyber-bg-elevated border-border/50 text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:ring-0"
                   />
                   <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
@@ -230,7 +269,7 @@ export default function Register() {
                   translate("auth:register")
                 )}
               </Button>
-            </form>
+            </form>}
 
             {/* Footer */}
             <div className="mt-6 pt-5 border-t border-border text-center">

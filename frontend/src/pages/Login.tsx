@@ -14,12 +14,12 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
-import { Lock, Mail, Terminal, Shield, Fingerprint, Cpu } from "lucide-react";
+import { Lock, User, Terminal, Shield, Fingerprint, Cpu } from "lucide-react";
 import { version } from "../../package.json";
 
 export default function Login() {
   const { t: translate } = useTranslation();
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [rememberMe, setRememberMe] = useState(false);
   const [registrationEnabled, setRegistrationEnabled] = useState(false);
@@ -38,9 +38,9 @@ export default function Login() {
     apiClient.get("/config/defaults", { signal: controller.signal })
       .then(({ data }) => setRegistrationEnabled(data.publicRegistrationEnabled !== false))
       .catch(() => {});
-    const savedEmail = localStorage.getItem("remembered_email");
-    if (savedEmail) {
-      setEmail(savedEmail);
+    const savedIdentifier = localStorage.getItem("remembered_email");
+    if (savedIdentifier) {
+      setIdentifier(savedIdentifier);
       setRememberMe(true);
     }
     return () => controller.abort();
@@ -57,7 +57,7 @@ export default function Login() {
     setLoading(true);
     try {
       const formData = new URLSearchParams();
-      formData.append("username", email);
+      formData.append("username", identifier);
       formData.append("password", password);
 
       const response = await apiClient.post("/auth/login", formData, {
@@ -67,7 +67,7 @@ export default function Login() {
       });
 
       if (rememberMe) {
-        localStorage.setItem("remembered_email", email);
+        localStorage.setItem("remembered_email", identifier);
       } else {
         localStorage.removeItem("remembered_email");
       }
@@ -150,7 +150,7 @@ export default function Login() {
       </div>
 
       <div className="absolute bottom-4 left-4 text-sm font-mono text-muted-foreground z-30">
-        DEEPAUDIT_AUTH_v4
+        QZAUDIT_AUTH_v4
       </div>
 
       <div className="absolute bottom-4 right-4 text-sm font-mono text-muted-foreground z-30">
@@ -165,7 +165,7 @@ export default function Login() {
                style={{ boxShadow: '0 0 30px rgba(255,107,44,0.1)' }}>
             <img
               src="/logo_deepaudit.png"
-              alt="DeepAudit"
+              alt="QZAUDIT"
               className="w-14 h-14 object-contain"
             />
           </div>
@@ -173,7 +173,7 @@ export default function Login() {
             className="text-3xl font-bold tracking-wider mb-2 font-mono"
             style={{ textShadow: "0 0 30px rgba(255,107,44,0.5), 0 0 60px rgba(255,107,44,0.3)" }}
           >
-            <span className="text-primary">DEEP</span>
+            <span className="text-primary">QZ</span>
             <span className="text-foreground">AUDIT</span>
           </div>
           <p className="text-base font-mono text-muted-foreground">
@@ -192,7 +192,7 @@ export default function Login() {
               <div className="w-3 h-3 rounded-full bg-green-500/80" />
             </div>
             <span className="ml-2 font-mono text-sm text-muted-foreground tracking-wider">
-              authentication@deepaudit
+              authentication@qzaudit
             </span>
           </div>
 
@@ -200,22 +200,23 @@ export default function Login() {
             <form onSubmit={handleSubmit} className="flex flex-col gap-5">
               <div className="space-y-2">
                 <Label
-                  htmlFor="email"
+                  htmlFor="identifier"
                   className="font-mono text-sm text-muted-foreground uppercase tracking-wider"
                 >
-                  {translate("auth:emailAddress")}
+                  {translate("auth:usernameOrEmail")}
                 </Label>
                 <div className="relative">
                   <Input
-                    id="email"
-                    type="email"
-                    placeholder="your@email.com"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    id="identifier"
+                    type="text"
+                    autoComplete="username"
+                    placeholder={translate("auth:usernameOrEmailPlaceholder")}
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
                     required
                     className="h-12 pl-11 font-mono cyber-bg-elevated border-border/50 text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:ring-0"
                   />
-                  <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+                  <User className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
                 </div>
               </div>
 

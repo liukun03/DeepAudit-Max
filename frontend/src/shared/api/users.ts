@@ -17,13 +17,18 @@ export interface UserPage {
 }
 
 export interface CreateUserInput {
-  email: string;
+  username: string;
+  email?: string | null;
   full_name: string;
-  password: string;
+  password?: string;
   phone?: string;
   role: UserRecord["role"];
   is_active?: boolean;
 }
+
+export type UpdateUserInput = Partial<Omit<CreateUserInput, "password">> & {
+  password?: string;
+};
 
 export async function getUsers(params: UserFilters = {}) {
   return (await apiClient.get<UserPage>("/users/", { params })).data;
@@ -33,7 +38,7 @@ export async function createUser(input: CreateUserInput) {
   return (await apiClient.post<UserRecord>("/users/", input)).data;
 }
 
-export async function updateUser(id: string, input: Partial<CreateUserInput>) {
+export async function updateUser(id: string, input: UpdateUserInput) {
   return (await apiClient.put<UserRecord>(`/users/${id}`, input)).data;
 }
 

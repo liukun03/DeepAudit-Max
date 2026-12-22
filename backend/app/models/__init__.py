@@ -1,6 +1,7 @@
 from .user import User
 from .user_config import UserConfig
 from .llm_config import LLMConfigProfile
+from .system_setting import SystemSetting
 from .project import Project, ProjectMember
 from .audit import AuditTask, AuditIssue
 from .analysis import InstantAnalysis

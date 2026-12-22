@@ -499,6 +499,7 @@ async def ensure_admin(db: AsyncSession) -> None:
 
         db.add(
             User(
+                username=email.split("@", 1)[0],
                 email=email,
                 hashed_password=get_password_hash(password),
                 full_name="Administrator",

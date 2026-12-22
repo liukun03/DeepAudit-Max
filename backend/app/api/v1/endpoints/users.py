@@ -26,8 +26,8 @@ from app.models import (
     UserConfig,
 )
 from app.models.llm_config import LLMConfigProfile
+from app.schemas.user import DEFAULT_INITIAL_PASSWORD, UserCreate, UserListResponse, UserUpdate
 from app.schemas.user import User as UserSchema
-from app.schemas.user import UserCreate, UserListResponse, UserUpdate
 from app.services import zip_storage
 
 router = APIRouter()
@@ -39,6 +39,28 @@ async def _check_email(db: AsyncSession, email: str, user_id: str | None = None)
         query = query.where(User.id != user_id)
     if await db.scalar(query.limit(1)) is not None:
         raise HTTPException(status_code=400, detail="该邮箱已被注册")
+
+
+async def _check_username(
+    db: AsyncSession, username: str, user_id: str | None = None
+) -> None:
+    query = select(User.id).where(func.lower(User.username) == username.lower())
+    if user_id is not None:
+        query = query.where(User.id != user_id)
+    if await db.scalar(query.limit(1)) is not None:
+        raise HTTPException(status_code=400, detail="该用户名已被占用")
+
+
+async def _derive_username(db: AsyncSession, email: str) -> str:
+    base = email.split("@", 1)[0].strip() or "user"
+    candidate = base[:100]
+    suffix = 2
+    while await db.scalar(
+        select(User.id).where(func.lower(User.username) == candidate.lower()).limit(1)
+    ) is not None:
+        candidate = f"{base}_{suffix}"[:100]
+        suffix += 1
+    return candidate
 
 
 async def _load_user_for_change(
@@ -71,11 +93,23 @@ async def _protect_last_admin(db: AsyncSession, user: User) -> None:
 
 async def _apply_user_update(db: AsyncSession, user: User, update_data: dict) -> None:
     if "email" in update_data:
-        email = update_data["email"]
-        if email is None:
-            raise HTTPException(status_code=400, detail="邮箱不能为空")
-        if email != user.email:
+        raw_email = update_data["email"]
+        email = raw_email.strip() if isinstance(raw_email, str) else raw_email
+        email = email or None
+        update_data["email"] = email
+        if email and email != user.email:
             await _check_email(db, email, user.id)
+    if "username" in update_data:
+        raw_username = update_data["username"]
+        username = raw_username.strip() if isinstance(raw_username, str) else raw_username
+        username = username or None
+        if username != user.username:
+            raise HTTPException(status_code=400, detail="用户名不可修改")
+        update_data.pop("username", None)
+    final_email = update_data["email"] if "email" in update_data else user.email
+    final_username = update_data["username"] if "username" in update_data else user.username
+    if not final_email and not final_username:
+        raise HTTPException(status_code=400, detail="用户名和邮箱至少填写一项")
 
     disabled = user.is_active and update_data.get("is_active") is False
     demoted = is_system_admin(user) and update_data.get("role") == "member"
@@ -85,6 +119,7 @@ async def _apply_user_update(db: AsyncSession, user: User, update_data: dict) ->
     password = update_data.pop("password", None)
     if password:
         user.hashed_password = await asyncio.to_thread(security.get_password_hash, password)
+        user.must_change_password = password == DEFAULT_INITIAL_PASSWORD
     if password or disabled or demoted:
         # Increment once in the same UPDATE, even for overlapping password resets.
         user.token_version = User.token_version + 1
@@ -109,6 +144,7 @@ async def read_users(
         pattern = f"%{escaped}%"
         filters.append(
             or_(
+                User.username.ilike(pattern, escape="\\"),
                 User.email.ilike(pattern, escape="\\"),
                 User.full_name.ilike(pattern, escape="\\"),
                 User.phone.ilike(pattern, escape="\\"),
@@ -141,16 +177,29 @@ async def create_user(
     current_user: User = Depends(deps.get_current_admin),
 ) -> Any:
     """创建新用户（仅管理员）"""
-    email = user_in.email.strip()
-    await _check_email(db, email)
+    email = user_in.email.strip() if user_in.email else None
+    email = email or None
+    if email:
+        await _check_email(db, email)
+    username = user_in.username.strip() if user_in.username else None
+    if not username:
+        if email:
+            username = await _derive_username(db, email)
+        else:
+            raise HTTPException(status_code=400, detail="用户名不能为空")
+    else:
+        await _check_username(db, username)
     supplied = user_in.model_fields_set
     role, is_superuser = resolve_system_role(
         user_in.role if "role" in supplied else None,
         user_in.is_superuser if "is_superuser" in supplied else None,
     )
+    password = user_in.password or DEFAULT_INITIAL_PASSWORD
     db_user = User(
+        username=username,
         email=email,
-        hashed_password=await asyncio.to_thread(security.get_password_hash, user_in.password),
+        hashed_password=await asyncio.to_thread(security.get_password_hash, password),
+        must_change_password=password == DEFAULT_INITIAL_PASSWORD,
         full_name=user_in.full_name,
         phone=user_in.phone,
         role=role,

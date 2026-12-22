@@ -405,3 +405,154 @@ async def test_delete_unreferenced_user_and_missing_ids(rbac_client):
     for method, path in [("GET", ""), ("DELETE", ""), ("PUT", ""), ("POST", "/toggle-status")]:
         response = await rbac_client.request(method, "/users/outsider" + path, json={})
         assert response.status_code == 404
+
+
+async def test_create_with_username_only_uses_default_password_and_can_login(
+    rbac_client, rbac_sessions
+):
+    created = await rbac_client.post(
+        "/users/", json={"username": " alice ", "full_name": "Alice"}
+    )
+    assert created.status_code == 200, created.text
+    user = created.json()
+    assert user["username"] == "alice"
+    assert user["email"] is None
+    async with rbac_sessions() as db:
+        row = await db.get(User, user["id"])
+        assert row.username == "alice" and row.email is None
+        assert security.verify_password("Qzyh@123", row.hashed_password)
+
+    duplicate = await rbac_client.post(
+        "/users/", json={"username": "ALICE", "full_name": "Another Alice"}
+    )
+    assert duplicate.status_code == 400
+    assert duplicate.json()["detail"] == "该用户名已被占用"
+
+    for identifier in ("alice", "ALICE"):
+        login = await rbac_client.post(
+            "/auth/login",
+            data={"username": identifier, "password": "Qzyh@123"},
+        )
+        assert login.status_code == 200, login.text
+        assert login.json()["access_token"]
+
+    cleared = await rbac_client.put(f"/users/{user['id']}", json={"email": None})
+    assert cleared.status_code == 200 and cleared.json()["email"] is None
+    assert (await rbac_client.put("/users/owner", json={"username": "", "email": None})).status_code in (400, 422)
+
+
+async def test_email_login_and_required_login_identifier(rbac_client):
+    created = await rbac_client.post(
+        "/users/",
+        json={"username": "bob", "email": "bob@example.org", "full_name": "Bob"},
+    )
+    assert created.status_code == 200, created.text
+    login = await rbac_client.post(
+        "/auth/login", data={"username": "bob@example.org", "password": "Qzyh@123"}
+    )
+    assert login.status_code == 200, login.text
+    missing = await rbac_client.post("/users/", json={"full_name": "No Login"})
+    assert missing.status_code == 422
+
+
+async def test_default_password_forces_password_change_before_api_use(
+    rbac_client, rbac_sessions
+):
+    created = await rbac_client.post(
+        "/users/", json={"username": "newbie", "full_name": "New User"}
+    )
+    assert created.status_code == 200, created.text
+    user = created.json()
+    assert user["must_change_password"] is True
+    async with rbac_sessions() as db:
+        row = await db.get(User, user["id"])
+        assert row.must_change_password is True
+
+    login = await rbac_client.post(
+        "/auth/login", data={"username": "newbie", "password": "Qzyh@123"}
+    )
+    assert login.status_code == 200, login.text
+    body = login.json()
+    assert body["must_change_password"] is True
+    headers = {"Authorization": f"Bearer {body['access_token']}"}
+
+    blocked = await rbac_client.get("/projects/", headers=headers)
+    assert blocked.status_code == 403
+    assert blocked.json()["detail"] == "请先修改初始密码"
+    me = await rbac_client.get("/users/me", headers=headers)
+    assert me.status_code == 200 and me.json()["must_change_password"] is True
+
+    changed = await rbac_client.put(
+        "/users/me", json={"password": "NewPassword123"}, headers=headers
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["must_change_password"] is False
+    # Password update revokes older tokens, so sign in again before continuing.
+    login = await rbac_client.post(
+        "/auth/login", data={"username": "newbie", "password": "NewPassword123"}
+    )
+    assert login.status_code == 200
+    assert login.json()["must_change_password"] is False
+    allowed = await rbac_client.get(
+        "/projects/", headers={"Authorization": f"Bearer {login.json()['access_token']}"}
+    )
+    assert allowed.status_code == 200
+
+    reset_default = await rbac_client.put(
+        f"/users/{user['id']}", json={"password": "Qzyh@123"}
+    )
+    assert reset_default.status_code == 200
+    assert reset_default.json()["must_change_password"] is True
+    reset_custom = await rbac_client.put(
+        f"/users/{user['id']}", json={"password": "AnotherPassword123"}
+    )
+    assert reset_custom.status_code == 200
+    assert reset_custom.json()["must_change_password"] is False
+
+
+async def test_email_is_editable_and_unique_while_username_is_immutable(
+    rbac_client, rbac_sessions
+):
+    created = await rbac_client.post(
+        "/users/", json={"username": "fixedname", "full_name": "Fixed Name"}
+    )
+    assert created.status_code == 200, created.text
+    user_id = created.json()["id"]
+
+    updated = await rbac_client.put(f"/users/{user_id}", json={"email": "fixed@example.org"})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["email"] == "fixed@example.org"
+    duplicate_email = await rbac_client.put(f"/users/{user_id}", json={"email": "member@example.org"})
+    assert duplicate_email.status_code == 400
+    assert duplicate_email.json()["detail"] == "该邮箱已被注册"
+
+    unchanged = await rbac_client.put(f"/users/{user_id}", json={"username": "fixedname"})
+    assert unchanged.status_code == 200
+    changed = await rbac_client.put(f"/users/{user_id}", json={"username": "renamed"})
+    assert changed.status_code == 400
+    assert changed.json()["detail"] == "用户名不可修改"
+
+    login = await rbac_client.post(
+        "/auth/login", data={"username": "fixedname@example.org", "password": "Qzyh@123"}
+    )
+    assert login.status_code == 400  # username is not an email-like login; use username below
+    token = await rbac_client.post(
+        "/auth/login", data={"username": "fixedname", "password": "Qzyh@123"}
+    )
+    assert token.status_code == 200, token.text
+    headers = {"Authorization": f"Bearer {token.json()['access_token']}"}
+    changed_email = await rbac_client.put(
+        "/users/me", json={"email": "fixed2@example.org"}, headers=headers
+    )
+    # Password change is still required first, so only /users/me is accessible.
+    assert changed_email.status_code == 200, changed_email.text
+    assert changed_email.json()["email"] == "fixed2@example.org"
+    duplicate_me = await rbac_client.put(
+        "/users/me", json={"email": "member@example.org"}, headers=headers
+    )
+    assert duplicate_me.status_code == 400
+    username_me = await rbac_client.put(
+        "/users/me", json={"username": "renamed2"}, headers=headers
+    )
+    assert username_me.status_code == 400
+    assert username_me.json()["detail"] == "用户名不可修改"

@@ -4,7 +4,7 @@ import { useAuth } from '@/shared/context/AuthContext';
 
 export const ProtectedRoute = () => {
   const { t: translate } = useTranslation();
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, user } = useAuth();
   const location = useLocation();
 
   if (isLoading) {
@@ -13,6 +13,10 @@ export const ProtectedRoute = () => {
 
   if (!isAuthenticated) {
     return <Navigate to="/login" state={{ from: location }} replace />;
+  }
+
+  if (user?.must_change_password && location.pathname !== "/account") {
+    return <Navigate to="/account" replace />;
   }
 
   return <Outlet />;

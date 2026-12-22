@@ -1,9 +1,23 @@
-from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, model_validator
 
 from app.core.permissions import SystemRole
 
+DEFAULT_INITIAL_PASSWORD = "Qzyh@123"
+
+
+def _normalize_username(value: str | None) -> str | None:
+    if value is None:
+        return None
+    username = value.strip()
+    if not username:
+        raise ValueError("用户名不能为空")
+    if len(username) > 100:
+        raise ValueError("用户名不能超过 100 个字符")
+    return username
+
 
 class UserBase(BaseModel):
+    username: str | None = None
     email: EmailStr | None = None
     is_active: bool | None = True
     is_superuser: bool = False
@@ -14,6 +28,13 @@ class UserBase(BaseModel):
     github_username: str | None = None
     gitlab_username: str | None = None
 
+    @field_validator("username", mode="before")
+    @classmethod
+    def validate_username(cls, value):
+        if isinstance(value, str):
+            return _normalize_username(value)
+        return value
+
 
 def _validate_password(password: str, minimum: int) -> str:
     if len(password.strip()) < minimum or len(password.encode("utf-8")) > 72:
@@ -22,11 +43,17 @@ def _validate_password(password: str, minimum: int) -> str:
 
 
 class UserCreate(UserBase):
-    email: EmailStr
-    password: str
+    email: EmailStr | None = None
+    password: str = DEFAULT_INITIAL_PASSWORD
     full_name: str
     role: SystemRole | None = None
     is_superuser: bool | None = None
+
+    @model_validator(mode="after")
+    def require_login_identifier(self):
+        if not self.username and not self.email:
+            raise ValueError("用户名和邮箱至少填写一项")
+        return self
 
     @field_validator("password")
     @classmethod
@@ -50,6 +77,7 @@ class UserInDBBase(UserBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    must_change_password: bool = False
     created_at: object | None = None
     updated_at: object | None = None
 

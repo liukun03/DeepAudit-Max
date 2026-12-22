@@ -15,7 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { uiLocale } from "@/i18n";
 import { createUser, deleteUser, getUsers, toggleUserStatus, updateUser, type UserPage } from "@/shared/api/users";
 import { useAuth } from "@/shared/context/AuthContext";
-import { DEFAULT_CONFIG } from "@/shared/constants";
+import { DEFAULT_CONFIG, DEFAULT_INITIAL_PASSWORD } from "@/shared/constants";
 import { useDebounce } from "@/shared/hooks/useDebounce";
 import type { UserRecord } from "@/shared/types";
 
@@ -160,7 +160,7 @@ export function UserManagement() {
           <tbody className="divide-y divide-border border-t border-border">
             {result.users.map(target => {
               const self = target.id === user?.id;
-              const name = target.full_name || target.email;
+              const name = target.full_name || target.username || target.email || target.id;
               return <tr key={target.id} className="hover:bg-muted/40 motion-safe:transition-colors">
                 <td className="px-4 py-3"><div className="flex items-center gap-3">
                   <Avatar className="size-9">
@@ -169,7 +169,8 @@ export function UserManagement() {
                   </Avatar>
                   <div className="min-w-40 max-w-80 break-words">
                     <div className="font-semibold">{name}</div>
-                    {target.full_name && <div className="text-xs text-muted-foreground">{target.email}</div>}
+                    {target.username && <div className="text-xs text-muted-foreground">{target.username}</div>}
+                    {target.email && <div className="text-xs text-muted-foreground">{target.email}</div>}
                     {target.phone && <div className="text-xs text-muted-foreground">{target.phone}</div>}
                   </div>
                 </div></td>
@@ -207,7 +208,7 @@ export function UserManagement() {
           <AlertDialogHeader>
             <AlertDialogTitle>{t(action.target.is_active ? "auth:disableUser" : "auth:enableUser")}</AlertDialogTitle>
             <AlertDialogDescription className="break-words">
-              {t(action.target.is_active ? "auth:confirmDisable" : "auth:confirmEnable", { email: action.target.email })}
+              {t(action.target.is_active ? "auth:confirmDisable" : "auth:confirmEnable", { email: action.target.email || action.target.username || "" })}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -242,12 +243,12 @@ function UserEditor({ action, self, busy, close, save }: DialogProps & { action:
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const password = String(form.get("password") ?? "");
-    if (kind !== "edit" && (Array.from(password.trim()).length < 6 || new TextEncoder().encode(password).length > 72)) {
-      setError(t("auth:passwordLimits"));
-      return;
-    }
     if (kind === "password") {
+      const password = String(form.get("password") ?? "");
+      if (Array.from(password.trim()).length < 6 || new TextEncoder().encode(password).length > 72) {
+        setError(t("auth:passwordLimits"));
+        return;
+      }
       if (password !== form.get("confirm")) {
         setError(t("auth:passwordsDoNotMatch"));
         return;
@@ -255,18 +256,27 @@ function UserEditor({ action, self, busy, close, save }: DialogProps & { action:
       void save(() => updateUser(target.id, { password }), "auth:passwordUpdated");
       return;
     }
+    const username = kind === "create" ? String(form.get("username") ?? "").trim() : "";
+    if (kind === "create" && !username) {
+      setError(t("auth:enterUsername"));
+      return;
+    }
     const full_name = String(form.get("name")).trim();
     if (!full_name) {
       setError(t("auth:enterName"));
       return;
     }
-    const email = String(form.get("email")).trim();
+    const email = String(form.get("email") ?? "").trim();
     const phone = String(form.get("phone")).trim();
     if (kind === "create") {
-      void save(() => createUser({ full_name, email, phone: phone || undefined, role, password, is_active: active }), "auth:userCreated");
+      void save(() => createUser({
+        username, full_name, email: email || undefined, phone: phone || undefined, role, is_active: active,
+      }), "auth:userCreated");
     } else {
       const changeRole = !self && role !== target.role;
-      void save(() => updateUser(target.id, { full_name, email, phone, ...(changeRole && { role }) }), "auth:accountUpdated");
+      void save(() => updateUser(target.id, {
+        full_name, email: email || null, phone, ...(changeRole && { role }),
+      }), "auth:accountUpdated");
     }
   }
 
@@ -276,12 +286,26 @@ function UserEditor({ action, self, busy, close, save }: DialogProps & { action:
       <form onSubmit={submit} onChange={() => setError("")} className="space-y-5">
         <DialogHeader>
           <DialogTitle>{t(title)}</DialogTitle>
-          {kind === "password" && <DialogDescription className="break-words">{t("auth:resetWarning", { email: target.email })}</DialogDescription>}
+          {kind === "password" && <DialogDescription className="break-words">{t("auth:resetWarning", { email: target.email || target.username || "" })}</DialogDescription>}
         </DialogHeader>
         <div className="grid gap-4 px-6">
           {kind !== "password" && <>
             <Label className="grid gap-2">{t("auth:name")}<Input className="cyber-input" name="name" required defaultValue={target?.full_name} /></Label>
-            <Label className="grid gap-2">{t("auth:email")}<Input className="cyber-input" name="email" type="email" required defaultValue={target?.email} /></Label>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Label className="grid gap-2">{t("auth:username")}
+                <Input
+                  className="cyber-input"
+                  name="username"
+                  required={kind === "create"}
+                  disabled={kind === "edit"}
+                  title={kind === "edit" ? t("auth:usernameCannotBeChanged") : undefined}
+                  defaultValue={target?.username ?? ""}
+                  autoComplete="off"
+                />
+                {kind === "edit" && <span className="text-xs text-muted-foreground">{t("auth:usernameCannotBeChanged")}</span>}
+              </Label>
+              <Label className="grid gap-2">{t("auth:emailOptional")}<Input className="cyber-input" name="email" type="email" defaultValue={target?.email ?? ""} /></Label>
+            </div>
             <div className="grid gap-4 sm:grid-cols-2">
               <Label className="grid gap-2">{t("auth:phoneOptional")}<Input className="cyber-input" name="phone" type="tel" defaultValue={target?.phone} /></Label>
               <div className="grid gap-2"><Label>{t("auth:userRole")}</Label>
@@ -291,15 +315,42 @@ function UserEditor({ action, self, busy, close, save }: DialogProps & { action:
             {self && <p className="text-sm text-muted-foreground">{t("auth:ownRole")}</p>}
             {target?.role === "admin" && role === "member" && <p className="text-sm text-amber-700 dark:text-amber-400">{t("auth:demotionWarning")}</p>}
           </>}
-          {kind !== "edit" && <Label className="grid gap-2">{t(kind === "create" ? "auth:password" : "auth:newPassword")}
+          {kind === "password" && <div className="space-y-2 rounded-lg border border-border bg-muted/50 p-3">
+            <p className="text-xs text-muted-foreground">{t("auth:defaultPasswordResetHint")}</p>
+            <Button
+              type="button"
+              variant="outline"
+              className="cyber-btn-outline w-full"
+              disabled={busy}
+              onClick={() => void save(
+                () => updateUser(target.id, { password: DEFAULT_INITIAL_PASSWORD }),
+                "auth:passwordResetToDefault",
+              )}
+            >
+              <KeyRound className="mr-2 size-4" />
+              {t("auth:resetToDefaultPassword")}
+            </Button>
+          </div>}
+          {kind === "password" && <Label className="grid gap-2">{t("auth:newPassword")}
             <Input className="cyber-input" type="password" name="password" required autoComplete="new-password" placeholder={t("auth:passwordLimits")} />
           </Label>}
           {kind === "password" && <Label className="grid gap-2">{t("auth:confirmPassword")}
             <Input className="cyber-input" type="password" name="confirm" required autoComplete="new-password" />
           </Label>}
+          {kind === "create" && <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/50 p-3 text-xs text-muted-foreground">
+            <KeyRound className="mt-0.5 size-4 shrink-0 text-primary" />
+            <span>{t("auth:defaultInitialPasswordHint", { password: "Qzyh@123" })}</span>
+          </div>}
           {kind === "create" && <div className="flex items-center justify-between">
             <Label htmlFor="user-active">{t("auth:active")}</Label>
-            <Switch id="user-active" checked={active} onCheckedChange={setActive} />
+            <div className="flex items-center gap-2">
+              <span className={`font-mono text-xs font-bold uppercase tracking-wide ${
+                active ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"
+              }`}>
+                {t(active ? "auth:active" : "auth:disabled")}
+              </span>
+              <Switch id="user-active" checked={active} onCheckedChange={setActive} />
+            </div>
           </div>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
@@ -344,7 +395,7 @@ function DeleteUserDialog({ target, disable, busy, close, save }: DialogProps & 
     <DialogContent className="cyber-dialog w-[calc(100%-2rem)] max-h-[90dvh] overflow-y-auto motion-reduce:animate-none">
       <DialogHeader>
         <DialogTitle>{t("auth:deleteUser")}</DialogTitle>
-        <DialogDescription className="break-words">{t("auth:confirmDeleteUser", { email: target.email })}</DialogDescription>
+        <DialogDescription className="break-words">{t("auth:confirmDeleteUser", { email: target.email || target.username || "" })}</DialogDescription>
       </DialogHeader>
       {conflict && <div className="grid min-w-0 gap-3 px-6">
         <p role="alert" className="text-sm text-amber-700 dark:text-amber-400">{t("auth:ownershipConflict")}</p>
@@ -357,7 +408,7 @@ function DeleteUserDialog({ target, disable, busy, close, save }: DialogProps & 
               <SelectValue placeholder={t(loading ? "common:loading" : options.length ? "auth:reassignTo" : "auth:noUsers")} />
             </SelectTrigger>
             <SelectContent className="cyber-dialog max-w-[90vw]">
-              {options.map(user => <SelectItem key={user.id} value={user.id}>{user.full_name} ({user.email})</SelectItem>)}
+              {options.map(user => <SelectItem key={user.id} value={user.id}>{user.full_name} ({user.email || user.username})</SelectItem>)}
             </SelectContent>
           </Select>}
       </div>}

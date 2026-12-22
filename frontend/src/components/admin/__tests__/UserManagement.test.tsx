@@ -8,14 +8,14 @@ import type { UserRecord } from "@/shared/types";
 import { UserManagement } from "../UserManagement";
 
 const me: UserRecord = {
-  id: "admin-id", email: "admin@example.org", full_name: "Admin One", role: "admin", is_active: true,
+  id: "admin-id", username: "admin", email: "admin@example.org", full_name: "Admin One", role: "admin", is_active: true,
   is_superuser: true, created_at: "2026-01-01", updated_at: "2026-01-01",
 };
 const member: UserRecord = {
   ...me, id: "member", role: "member", is_superuser: false, full_name: "Team Member",
-  email: "member@example.org", phone: "555-1234",
+  username: "member", email: "member@example.org", phone: "555-1234",
 };
-const disabled = { ...member, id: "inactive", full_name: "Offline", email: "disabled@example.org", is_active: false };
+const disabled = { ...member, id: "inactive", username: "offline", full_name: "Offline", email: "disabled@example.org", is_active: false };
 const auth = { user: me, refreshUser: vi.fn().mockResolvedValue(undefined), logout: vi.fn() };
 vi.mock("@/shared/context/AuthContext", () => ({ useAuth: () => auth }));
 
@@ -26,7 +26,7 @@ beforeEach(async () => {
   vi.spyOn(apiClient, "get").mockImplementation(async (_path, config) => {
     const { search, role, is_active, skip = 0, limit } = config?.params;
     const matches = rows.filter(row =>
-      (!search || row.email.includes(search)) && (!role || row.role === role) &&
+      (!search || (row.email || "").includes(search) || (row.username || "").includes(search)) && (!role || row.role === role) &&
       (is_active === undefined || row.is_active === is_active));
     return { data: { users: matches.slice(skip, skip + limit), skip, limit, total: matches.length } };
   });
@@ -73,28 +73,21 @@ it("pages, filters by role and status, debounces searches and keeps summary coun
   expect(screen.getByText("Total users").nextElementSibling).toHaveTextContent("21");
 });
 
-it("validates password length in characters and UTF-8 bytes before creating an inactive admin", async () => {
+it("creates an inactive admin without a manual password and allows an empty email", async () => {
   const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: me });
   const user = await open();
   await user.click(screen.getByRole("button", { name: "Create user" }));
   const dialog = within(screen.getByRole("dialog"));
   await user.type(dialog.getByLabelText("Name"), "New User");
-  await user.type(dialog.getByLabelText("Email"), "new@example.org");
+  await user.type(dialog.getByLabelText("Username"), "newuser");
   await user.type(dialog.getByLabelText("Phone (optional)"), "123456");
+  expect(dialog.queryByLabelText("Password")).toBeNull();
+  expect(dialog.getByText(/Qzyh@123/)).toBeVisible();
   await choose(dialog, "Role", "Administrator");
   await user.click(dialog.getByRole("switch", { name: "Active" }));
-  const password = dialog.getByLabelText("Password");
-  const submit = dialog.getByRole("button", { name: "Create user" });
-  for (const invalid of ["short", "  12345  ", "中".repeat(25)]) {
-    fireEvent.change(password, { target: { value: invalid } });
-    await user.click(submit);
-    expect(dialog.getByRole("alert")).toHaveTextContent("72 UTF-8 bytes");
-    expect(post).not.toHaveBeenCalled();
-  }
-  fireEvent.change(password, { target: { value: "中".repeat(24) } });
-  await user.click(submit);
+  await user.click(dialog.getByRole("button", { name: "Create user" }));
   expect(post).toHaveBeenCalledWith("/users/", {
-    full_name: "New User", email: "new@example.org", phone: "123456", role: "admin", is_active: false, password: "中".repeat(24),
+    username: "newuser", full_name: "New User", email: undefined, phone: "123456", role: "admin", is_active: false,
   });
   expect(screen.queryByRole("dialog")).toBeNull();
 });
@@ -108,6 +101,7 @@ it("protects the current administrator and refreshes the signed-in profile after
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.getByRole("combobox", { name: "Role" })).toBeDisabled();
   expect(dialog.getByText(/own administrator role/)).toBeVisible();
+  expect(dialog.getByDisplayValue("admin")).toBeDisabled();
   await user.type(dialog.getByLabelText("Name"), " Jr");
   await user.click(dialog.getByRole("button", { name: "Save changes" }));
   expect(put).toHaveBeenCalledWith("/users/admin-id", { full_name: "Admin One Jr", email: me.email, phone: "" });
@@ -121,7 +115,7 @@ it("updates a profile and role without changing the password or activation state
   const dialog = within(screen.getByRole("dialog"));
   await choose(dialog, "Role", "Administrator");
   await user.clear(dialog.getByLabelText("Phone (optional)"));
-  fireEvent.change(dialog.getByLabelText("Email"), { target: { value: "new@example.org" } });
+  fireEvent.change(dialog.getByLabelText("Email (optional)"), { target: { value: "new@example.org" } });
   await user.click(dialog.getByRole("button", { name: "Save changes" }));
   expect(put).toHaveBeenCalledWith("/users/member", {
     full_name: member.full_name, email: "new@example.org", phone: "", role: "admin",
@@ -144,6 +138,18 @@ it("requires matching passwords, sends just the new password and reports success
   await user.click(submit);
   expect(put).toHaveBeenCalledWith("/users/member", { password: "secret123" });
   expect(success).toHaveBeenCalledWith("Password updated");
+});
+
+it("resets a password to the default value without typing a new one", async () => {
+  const put = vi.spyOn(apiClient, "put").mockResolvedValue({ data: member });
+  const success = vi.spyOn(toast, "success");
+  const user = await open();
+  await user.click(row(member.email).getByRole("button", { name: "Reset password" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.getByText(/must change it at next sign-in/)).toBeVisible();
+  await user.click(dialog.getByRole("button", { name: "Reset to default password" }));
+  expect(put).toHaveBeenCalledWith("/users/member", { password: "Qzyh@123" });
+  expect(success).toHaveBeenCalledWith("Password reset to default");
 });
 
 it.each([[member, "Disable account"], [disabled, "Enable account"]] as const)("confirms status changes for %o", async (target, label) => {

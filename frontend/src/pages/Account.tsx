@@ -26,6 +26,7 @@ import {
   Terminal
 } from "lucide-react";
 import { apiClient } from "@/shared/api/serverClient";
+import { DEFAULT_INITIAL_PASSWORD } from "@/shared/constants";
 import { useAuth } from "@/shared/context/AuthContext";
 import { toast } from "sonner";
 
@@ -37,6 +38,7 @@ export default function Account() {
   const [saving, setSaving] = useState(false);
   const [showLogoutDialog, setShowLogoutDialog] = useState(false);
   const [form, setForm] = useState({
+    email: "",
     full_name: "",
     phone: "",
     github_username: "",
@@ -57,6 +59,7 @@ export default function Account() {
 
   useEffect(() => {
     if (profile) setForm({
+      email: profile.email || "",
       full_name: profile.full_name || "",
       phone: profile.phone || "",
       github_username: profile.github_username || "",
@@ -67,12 +70,19 @@ export default function Account() {
   const handleSave = async () => {
     try {
       setSaving(true);
-      await apiClient.put('/users/me', form);
+      await apiClient.put('/users/me', {
+        full_name: form.full_name,
+        email: form.email.trim() || null,
+        phone: form.phone,
+        github_username: form.github_username,
+        gitlab_username: form.gitlab_username,
+      });
       await refreshUser().catch(() => toast.error(translate("auth:couldNotLoadAccount")));
       toast.success(translate("auth:accountUpdated"));
-    } catch (error) {
+    } catch (error: any) {
       console.error('Failed to update profile:', error);
-      toast.error(translate("common:updateFailed"));
+      const detail = error?.response?.data?.detail;
+      toast.error(typeof detail === "string" ? detail : translate("common:updateFailed"));
     } finally {
       setSaving(false);
     }
@@ -89,6 +99,10 @@ export default function Account() {
     }
     if (passwordForm.new_password.length < 6) {
       toast.error(translate("auth:useAtLeast6Characters"));
+      return;
+    }
+    if (passwordForm.new_password === DEFAULT_INITIAL_PASSWORD) {
+      toast.error(translate("auth:cannotUseDefaultPassword"));
       return;
     }
 
@@ -115,8 +129,9 @@ export default function Account() {
     });
   };
 
-  const getInitials = (name?: string, email?: string) => {
+  const getInitials = (name?: string, username?: string | null, email?: string | null) => {
     if (name) return name.charAt(0).toUpperCase();
+    if (username) return username.charAt(0).toUpperCase();
     if (email) return email.charAt(0).toUpperCase();
     return "U";
   };
@@ -148,6 +163,20 @@ export default function Account() {
       {/* Grid background */}
       <div className="absolute inset-0 cyber-grid-subtle pointer-events-none" />
 
+      {profile?.must_change_password && (
+        <div role="alert" className="relative z-10 cyber-card border-amber-500/50 p-4 flex items-start gap-3 mb-6">
+          <Shield className="w-5 h-5 text-amber-600 dark:text-amber-400 mt-0.5" />
+          <div className="space-y-1">
+            <p className="font-mono text-sm font-bold uppercase text-amber-700 dark:text-amber-400">
+              {translate("auth:mustChangePasswordTitle")}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              {translate("auth:mustChangePasswordPrompt")}
+            </p>
+          </div>
+        </div>
+      )}
+
       <div className="relative z-10 grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Profile Card */}
         <div className="cyber-card p-0">
@@ -160,7 +189,7 @@ export default function Account() {
               <Avatar className="w-24 h-24 border-2 border-primary/30">
                 <AvatarImage src={profile?.avatar_url} />
                 <AvatarFallback className="bg-primary/20 text-primary text-2xl font-bold">
-                  {getInitials(profile?.full_name, profile?.email)}
+                  {getInitials(profile?.full_name, profile?.username, profile?.email)}
                 </AvatarFallback>
               </Avatar>
               <div className="absolute -bottom-1 -right-1 w-6 h-6 bg-emerald-500 rounded-full border-2 border-background flex items-center justify-center">
@@ -170,7 +199,8 @@ export default function Account() {
             <h4 className="text-lg font-bold text-foreground uppercase mb-1">
               {profile?.full_name || translate("auth:nameNotSet")}
             </h4>
-            <p className="text-muted-foreground text-sm">{profile?.email}</p>
+            {profile?.username && <p className="text-muted-foreground text-sm">{profile.username}</p>}
+            {profile?.email && <p className="text-muted-foreground text-sm">{profile.email}</p>}
 
             <div className="mt-6 pt-6 border-t border-border space-y-3 text-left">
               <div className="flex items-center gap-3 text-sm">
@@ -217,16 +247,30 @@ export default function Account() {
           <div className="p-6 space-y-6">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
+                <Label htmlFor="username" className="text-xs font-bold text-muted-foreground uppercase flex items-center gap-2">
+                  <User className="w-3 h-3" /> {translate("auth:username")}
+                </Label>
+                <Input
+                  id="username"
+                  value={profile?.username || ""}
+                  disabled
+                  className="cyber-input bg-muted text-muted-foreground cursor-not-allowed"
+                />
+                <p className="text-xs text-muted-foreground">{translate("auth:usernameCannotBeChanged")}</p>
+              </div>
+              <div className="space-y-2">
                 <Label htmlFor="email" className="text-xs font-bold text-muted-foreground uppercase flex items-center gap-2">
                   <Mail className="w-3 h-3" /> {translate("auth:email")}
                 </Label>
                 <Input
                   id="email"
-                  value={profile?.email || ""}
-                  disabled
-                  className="cyber-input bg-muted text-muted-foreground cursor-not-allowed"
+                  type="email"
+                  value={form.email}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                  placeholder="your@email.com"
+                  className="cyber-input"
                 />
-                <p className="text-xs text-muted-foreground">{translate("auth:emailAddressCannotBeChanged")}</p>
+                <p className="text-xs text-muted-foreground">{translate("auth:emailChangeHelp")}</p>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="full_name" className="text-xs font-bold text-muted-foreground uppercase flex items-center gap-2">
@@ -288,7 +332,7 @@ export default function Account() {
             </div>
 
             <div className="flex justify-end pt-4">
-              <Button onClick={handleSave} disabled={saving} className="cyber-btn-primary h-10">
+              <Button onClick={handleSave} disabled={saving || !!profile?.must_change_password} className="cyber-btn-primary h-10">
                 {saving ? (
                   <>
                     <div className="loading-spinner w-4 h-4 mr-2" />

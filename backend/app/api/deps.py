@@ -1,4 +1,4 @@
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from jose import JWTError, jwt
 from pydantic import ValidationError
@@ -16,7 +16,9 @@ reusable_oauth2 = OAuth2PasswordBearer(tokenUrl=f"{settings.API_V1_STR}/auth/log
 
 
 async def get_current_user(
-    db: AsyncSession = Depends(get_db), token: str = Depends(reusable_oauth2)
+    db: AsyncSession = Depends(get_db),
+    token: str = Depends(reusable_oauth2),
+    request: Request = None,
 ) -> User:
     credentials_error = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
@@ -44,6 +46,12 @@ async def get_current_user(
         raise HTTPException(status_code=404, detail="用户不存在")
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="用户已被禁用")
+    if request is not None and getattr(user, "must_change_password", False) is True:
+        if not request.url.path.rstrip("/").endswith("/users/me"):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="请先修改初始密码",
+            )
     return user
 
 
