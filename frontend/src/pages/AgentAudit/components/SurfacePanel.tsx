@@ -29,7 +29,7 @@ function Entrypoints({ notes, extracted }: { notes: AuditBlackboardNote[]; extra
     <h3 className="flex items-center gap-2 text-sm font-semibold"><Network size={15} />{translate("agent:endpointList")}<Tag>{entries.length}</Tag></h3>
     <div className="overflow-x-auto rounded-lg border border-border">
       <table className="w-full text-left text-sm">
-        <thead className="bg-muted/60 text-xs text-muted-foreground"><tr><th scope="col" className="p-2.5">{translate("agent:entryPoints")}</th><th scope="col" className="p-2.5">{translate("agent:sourceLocation")}</th><th scope="col" className="p-2.5">Agent</th></tr></thead>
+        <thead className="bg-muted/60 text-xs text-muted-foreground"><tr><th scope="col" className="p-2.5">{translate("agent:entryPoints")}</th><th scope="col" className="p-2.5">{translate("agent:sourceLocation")}</th><th scope="col" className="p-2.5">{translate("agent:agentRef")}</th></tr></thead>
         <tbody className="divide-y divide-border">{entries.map(({ title, payload, agent }, i) => {
           const path = payload.file_path ?? payload.path;
           const location = locationLabel(typeof path === "string" ? path : null, typeof payload.line_start === "number" ? payload.line_start : null);

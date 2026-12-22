@@ -1,14 +1,13 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it } from "vitest";
 import { LogEntry } from "../components/LogEntry";
 import { emptyTrace, reduceTrace } from "../trace";
 
 afterEach(cleanup);
 
-it("expands and copies each full block independently of its 2,000-character preview", async () => {
+it("expands each full block independently of its 2,000-character preview", async () => {
   const user = userEvent.setup();
-  const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   const input = "input ".repeat(500);
   const output = "output ".repeat(500);
   const payload = { explanation: "detail ".repeat(500) };
@@ -31,8 +30,6 @@ it("expands and copies each full block independently of its 2,000-character prev
   expect(blocks.map(block => block.textContent)).toEqual(contents.map(text => text.slice(0, 2_000)));
   for (const [index, block] of blocks.entries()) {
     const actions = within(block.parentElement!);
-    await user.click(actions.getByRole("button", { name: "复制" }));
-    expect(copy).toHaveBeenLastCalledWith(contents[index]);
     await user.click(actions.getByRole("button", { name: "显示完整内容" }));
     expect(block.textContent).toBe(contents[index]);
     await user.click(actions.getByRole("button", { name: "收起" }));

@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, Check, Clock3, Coins, Layers3, ListChecks, ShieldCheck } from "lucide-react";
 import type { AgentFinding, AgentTask } from "@/shared/api/agentTasks";
 import { cn } from "@/shared/utils/utils";
-import { auditTokens, elapsedTime, findingGroup, isV2Task, percent, phases, severityLabels } from "../workbench";
+import { auditTokens, elapsedTime, findingGroup, isV2Task, percent, phaseLabel, phases, severityLabels } from "../workbench";
 import { isTaskRunning } from "../utils";
 import { SEVERITY_COLORS } from "../constants";
 
@@ -55,16 +55,17 @@ export function StatsPanel({ task, findings, onFindings }: { task: AgentTask; fi
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-1">
-          <span className="truncate text-xs font-semibold">{phases[index]?.[1] || task.current_phase || translate("common:auditProgress")}</span>
+          <span className="truncate text-xs font-semibold">{index >= 0 ? translate(phases[index][1]) : phaseLabel(task.current_phase) || translate("common:auditProgress")}</span>
           {task.security_score != null && <span className="inline-flex shrink-0 items-center gap-1 rounded border border-primary/30 bg-primary/10 px-1.5 text-[10px] text-primary">
             <ShieldCheck className="size-3" />{translate("common:securityScore")} {task.security_score}
           </span>}
         </div>
         {v2 && <>
           <ol aria-label={translate("agent:auditPhase")} className="my-1 flex items-center gap-1">
-            {phases.map(([key, label], position) => {
+            {phases.map(([key, labelKey], position) => {
               const done = task.status === "completed" || position < index;
               const current = !done && position === index;
+              const label = translate(labelKey);
               return <li key={key} aria-current={current ? "step" : undefined} title={label} className={cn("flex h-3.5 flex-1 items-center justify-center rounded-sm border border-border bg-muted text-[9px] text-muted-foreground",
                 done && "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300", current && "border-primary/50 bg-primary/15 text-primary")}>
                 <span className="sr-only">{label}</span>{done ? <Check className="size-2.5" /> : position + 1}
@@ -81,7 +82,7 @@ export function StatsPanel({ task, findings, onFindings }: { task: AgentTask; fi
         <Metric icon={<ListChecks size={12} />} label={translate("agent:sastSignalTriageRate")} value={percent(task.signals_triaged, task.signals_total)}>{task.signals_triaged} / {task.signals_total}</Metric>
       </>}
       <Metric icon={<Coins size={12} />} label={translate("agent:tokenUsage")}>
-        <span title={v2 ? `Prompt ${task.tokens_prompt} / Completion ${task.tokens_completion} / Cached ${task.tokens_cached}` : undefined}>{auditTokens(task).toLocaleString()}</span>
+        <span title={v2 ? `${translate("agent:tokenPrompt")} ${task.tokens_prompt} / ${translate("agent:tokenCompletion")} ${task.tokens_completion} / ${translate("agent:tokenCached")} ${task.tokens_cached}` : undefined}>{auditTokens(task).toLocaleString()}</span>
       </Metric>
       <Metric icon={<Clock3 size={12} />} label={translate("agent:elapsedTime")} foot={v2 && task.estimated_cost_usd != null ? translate("agent:estimatedCost", { value1: task.estimated_cost_usd.toFixed(3) }) : undefined}>{elapsedTime(task, now)}</Metric>
     </div>

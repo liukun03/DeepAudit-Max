@@ -6,7 +6,7 @@ import type { AuditSlice } from "@/shared/api/agentTasks";
 import { cn } from "@/shared/utils/utils";
 import type { AgentAuditStateHook } from "../hooks/useAgentAuditState";
 import { findAgentInTree, formatTitle } from "../utils";
-import { statusLabels } from "../workbench";
+import { agentNameLabel, statusLabels } from "../workbench";
 import { AgentDetailPanel } from "./AgentDetailPanel";
 import { AgentTreeNodeItem } from "./AgentTreeNode";
 import { Empty, ResourceView } from "./WorkbenchUI";
@@ -47,7 +47,7 @@ function SliceList({ slices, selected, onAgent }: { slices: AuditSlice[]; select
       <div className="mt-2 space-y-1 border-t border-border pt-2 font-mono text-[11px] text-muted-foreground">
         <p className="break-all">{slice.slice_key}</p>
         {agentId && <button type="button" onClick={() => onAgent(agentId)} className="inline-flex max-w-full items-center gap-1 rounded text-primary hover:underline"><Bot className="size-3 shrink-0" />
-          <span className="truncate">Agent {formatTitle(agentId)}</span><ArrowRight className="size-3 shrink-0" /></button>}
+          <span className="truncate">{translate("agent:agentRef")} {agentNameLabel(agentId)}</span><ArrowRight className="size-3 shrink-0" /></button>}
         {slice.target_files.map(path => <p key={path} className="break-all">{path}</p>)}
         {!!slice.entry_points.length && <p className="break-all">{translate("agent:entryPoints")} {slice.entry_points.join(", ")}</p>}
       </div>

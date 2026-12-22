@@ -4,15 +4,14 @@ import { Bug, ChevronDown, Layers3, Repeat2 } from "lucide-react";
 import { cn } from "@/shared/utils/utils";
 import type { AgentTreeNodeItemProps } from "../types";
 import type { AuditSlice } from "@/shared/api/agentTasks";
-import { formatTitle } from "../utils";
-import { statusLabels } from "../workbench";
+import { agentNameLabel, statusLabels } from "../workbench";
 
 type NodeProps = AgentTreeNodeItemProps & { slices?: Map<string, AuditSlice>; onSlice?: (id: string) => void; isLast?: boolean };
 
 export function AgentTreeNodeItem({ node, depth = 0, selectedId, onSelect, slices, onSlice, isLast }: NodeProps) {
   const { t: translate } = useTranslation();
   const [expanded, setExpanded] = useState(true);
-  const name = formatTitle(node.agent_name) || node.agent_id;
+  const name = agentNameLabel(node.agent_name) || agentNameLabel(node.agent_id);
   const slice = node.slice_id ? slices?.get(node.slice_id) : undefined;
   const running = node.status === "running";
   const superseded = node.status === "superseded";
@@ -45,7 +44,7 @@ export function AgentTreeNodeItem({ node, depth = 0, selectedId, onSelect, slice
         </button>
       </div>
       {node.slice_id && onSlice && <button type="button" className="mb-1.5 inline-flex max-w-full items-center gap-1 rounded text-[11px] text-primary hover:underline" onClick={() => onSlice(node.slice_id!)}>
-        <Layers3 className="size-3 shrink-0" /><span className="truncate">{formatTitle(slice?.title || slice?.slice_key || node.slice_id)}</span>
+        <Layers3 className="size-3 shrink-0" /><span className="truncate">{slice?.title || slice?.slice_key || node.slice_id}</span>
       </button>}
     </div>
     {expanded && !!node.children?.length && <ul className="pl-5">

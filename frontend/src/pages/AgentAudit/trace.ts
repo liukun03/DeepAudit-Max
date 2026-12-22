@@ -94,6 +94,11 @@ export const traceLabels: Record<string, string> = {
   get warning() { return i18n.t("common:warning"); },
   get error() { return i18n.t("common:error"); },
   get agent_error() { return i18n.t("agent:agentFailed"); },
+  get dispatch() { return i18n.t("agent:dispatch"); },
+  get dispatch_complete() { return i18n.t("agent:dispatchComplete"); },
+  get node_start() { return i18n.t("agent:nodeStart"); },
+  get node_end() { return i18n.t("agent:nodeEnd"); },
+  get node_complete() { return i18n.t("agent:nodeComplete"); },
 };
 
 function formatFrame(event: TraceEvent, eventType: string, order: number): TraceFrame {

@@ -8,7 +8,7 @@ import { cn } from "@/shared/utils/utils";
 import { formatTitle } from "../utils";
 import { Empty, EvidenceCode, FilterSelect, RecordFields, Severity, Tag } from "./WorkbenchUI";
 import { MarkdownContent } from "./MarkdownContent";
-import { findingGroup, groupLabels, locationLabel, orderedEvidence, severityLabels, statusLabels, tierLabel, verdictLabel, type FindingGroup } from "../workbench";
+import { findingGroup, groupLabels, locationLabel, orderedEvidence, severityLabels, statusLabels, tierLabel, verdictLabel, vulnerabilityTypeLabel, type FindingGroup } from "../workbench";
 
 const roleLabelKeys: Record<string, string> = {
   source: "agent:evidenceRoleSource",
@@ -177,7 +177,7 @@ export function FindingsPanel({ findings, legacy, canTriage, focusId, refresh }:
       </FilterSelect>
       <FilterSelect aria-label={translate("agent:vulnerabilityType")} value={vulnerabilityType} onChange={e => changeFilter("vulnerabilityType", e.target.value)}>
         <option value="">{translate("audit:allTypes")}</option>
-        {vulnerabilityTypes.map(type => <option key={type} value={type}>{type}</option>)}
+        {vulnerabilityTypes.map(type => <option key={type} value={type}>{vulnerabilityTypeLabel(type)}</option>)}
       </FilterSelect>
       <FilterSelect aria-label={translate("audit:triageStatus")} value={status} onChange={e => changeFilter("status", e.target.value)}>
         <option value="">{translate("agent:allTriageStatuses")}</option>

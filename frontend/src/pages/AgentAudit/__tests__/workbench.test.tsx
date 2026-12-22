@@ -38,7 +38,7 @@ describe("audit presentation", () => {
     expect(isV2Task(task())).toBe(true);
     expect(findingGroup(finding({ is_verified: true }), true)).toBe("confirmed");
     expect(findingGroup(finding({ is_verified: true }), false)).toBe("review");
-    expect(tierLabel(undefined, true)).toBe("Legacy v1");
+    expect(tierLabel(undefined, true)).toBe("历史 v1");
   });
 
   it("requires both a confirmed tier and a positive Critic verdict", () => {
@@ -164,7 +164,7 @@ describe("workbench route", () => {
       failed_agents: 0, total_findings: 0, nodes: treeNodes([{ agent_id: "old", agent_name: "Hunter", status: "superseded" }]),
     });
     renderTask();
-    expect(within(await screen.findByRole("button", { name: /Hunter.*已重跑/ })).getByText("已重跑")).toBeVisible();
+    expect(within(await screen.findByRole("button", { name: /漏洞挖掘.*已重跑/ })).getByText("已重跑")).toBeVisible();
   });
 
   it.each([
@@ -198,7 +198,7 @@ describe("workbench route", () => {
     expect(api.getAgentSignals).not.toHaveBeenCalled();
     expect(api.streamAgentEvents).not.toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "断点续跑" })).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: /Review Agent/ }));
+    await userEvent.click(screen.getByRole("button", { name: /复核 Agent/ }));
     expect(screen.getByRole("tab", { name: "实时执行流" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByLabelText("按 Agent 筛选")).toHaveValue("one");
     expect(screen.getByText("历史执行事件")).toBeVisible();
@@ -396,7 +396,7 @@ describe("workbench route", () => {
     await userEvent.click(await screen.findByRole("button", { name: "校验模块" }));
     expect(screen.getByText("src/input.ts")).toBeVisible();
     expect(screen.getByText("预算不足，已跳过")).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Agent one" }));
+    await userEvent.click(screen.getByRole("button", { name: "智能体 one" }));
     expect(screen.getByRole("heading", { name: "Agent 详情" })).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: /分配切片.*校验模块/ }));
     expect(screen.getByLabelText("按 Agent 筛选")).toHaveValue("");
@@ -537,7 +537,7 @@ describe("workbench route", () => {
     expect(await screen.findByText("正在检查")).toBeVisible();
     expect(screen.getByLabelText("正在输出")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "自动滚动" }));
-    await userEvent.click(screen.getByRole("button", { name: "筛选 Agent Review Agent" }));
+    await userEvent.click(screen.getByRole("button", { name: "筛选 Agent 复核 Agent" }));
     expect(screen.getByLabelText("按 Agent 筛选")).toHaveValue("one");
     vi.mocked(api.getAgentTask).mockResolvedValue(task());
     finish();

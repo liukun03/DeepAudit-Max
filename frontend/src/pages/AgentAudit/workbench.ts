@@ -1,10 +1,60 @@
 import i18n from "@/i18n";
 import type { AgentFinding, AgentTask, CriticVerdict, EvidenceStep, VerificationTier } from "@/shared/api/agentTasks";
+import { formatTitle } from "./utils";
 
 export const phases = [
-  ["baseline", "Baseline"], ["architect", "Architect"], ["hunting", "Parallel Hunt"],
-  ["critic", "Critic"], ["verification", "Verify"], ["reporting", "Report"],
+  ["baseline", "agent:phaseBaseline"], ["architect", "agent:phaseArchitect"], ["hunting", "agent:phaseHunting"],
+  ["critic", "agent:phaseCritic"], ["verification", "agent:phaseVerification"], ["reporting", "agent:phaseReporting"],
 ] as const;
+
+export function phaseLabel(phase?: string | null) {
+  if (!phase) return "";
+  const entry = phases.find(([key]) => key === phase);
+  return entry ? i18n.t(entry[1]) : phase;
+}
+
+const roleLabelKeys: Record<string, string> = {
+  orchestrator: "agent:roleOrchestrator", architect: "agent:roleArchitect",
+  hunter: "agent:roleHunter", critic: "agent:roleCritic", verifier: "agent:roleVerifier",
+};
+
+export function agentRoleLabel(role?: string | null) {
+  if (!role) return "";
+  const key = roleLabelKeys[role.toLowerCase()];
+  return key ? i18n.t(key) : formatTitle(role);
+}
+
+export function agentNameLabel(name?: string | null) {
+  if (!name) return "";
+  const trimmed = name.trim();
+  if (trimmed.toLowerCase() === "audit orchestrator") return i18n.t("agent:roleOrchestrator");
+  const role = roleLabelKeys[trimmed.toLowerCase()];
+  if (role) return i18n.t(role);
+  if (trimmed.startsWith("Review ")) return `${i18n.t("agent:roleReviewPrefix")} ${trimmed.slice(7)}`;
+  if (trimmed.startsWith("Verify ")) return `${i18n.t("agent:roleVerifyPrefix")} ${trimmed.slice(7)}`;
+  const idMatch = trimmed.match(/^(orchestrator|architect|hunter|critic|verifier)(?:-(\d+))?$/);
+  if (idMatch) return `${agentRoleLabel(idMatch[1])}${idMatch[2] ? `-${idMatch[2]}` : ""}`;
+  return formatTitle(name);
+}
+
+const vulnerabilityTypeKeys: Record<string, string> = {
+  sql_injection: "agent:vulnTypeSqlInjection", nosql_injection: "agent:vulnTypeNosqlInjection",
+  xss: "agent:vulnTypeXss", command_injection: "agent:vulnTypeCommandInjection",
+  code_injection: "agent:vulnTypeCodeInjection", path_traversal: "agent:vulnTypePathTraversal",
+  file_inclusion: "agent:vulnTypeFileInclusion", ssrf: "agent:vulnTypeSsrf",
+  xxe: "agent:vulnTypeXxe", deserialization: "agent:vulnTypeDeserialization",
+  auth_bypass: "agent:vulnTypeAuthBypass", idor: "agent:vulnTypeIdor",
+  sensitive_data_exposure: "agent:vulnTypeSensitiveDataExposure",
+  hardcoded_secret: "agent:vulnTypeHardcodedSecret", weak_crypto: "agent:vulnTypeWeakCrypto",
+  race_condition: "agent:vulnTypeRaceCondition", business_logic: "agent:vulnTypeBusinessLogic",
+  memory_corruption: "agent:vulnTypeMemoryCorruption", other: "agent:vulnTypeOther",
+};
+
+export function vulnerabilityTypeLabel(value?: string | null) {
+  if (!value) return "";
+  const key = vulnerabilityTypeKeys[value.toLowerCase()];
+  return key ? i18n.t(key) : value;
+}
 
 export function isV2Task(task: { engine_version?: AgentTask["engine_version"] | null }) {
   return task.engine_version === "v2";
@@ -68,7 +118,9 @@ export const statusLabels: Record<string, string> = {
 const tiers: Record<VerificationTier, string> = {
   get tier_a_poc() { return i18n.t("agent:tierAPocReproduced"); },
   get tier_b_script() { return i18n.t("agent:tierBScriptVerified"); },
-  get tier_c_static() { return i18n.t("agent:tierCStaticEvidenceChainConfirmed"); }, legacy_verified: "Legacy v1", get unverified() { return i18n.t("agent:awaitingVerification"); },
+  get tier_c_static() { return i18n.t("agent:tierCStaticEvidenceChainConfirmed"); },
+  get legacy_verified() { return i18n.t("agent:legacyV1"); },
+  get unverified() { return i18n.t("agent:awaitingVerification"); },
 };
 
 export function tierLabel(tier: VerificationTier | undefined, legacy = false) {

@@ -32,7 +32,7 @@ export function Header({ task, isRunning, canCancel, isCancelling, onCancel, can
         </span>
       </div>
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 lg:flex-nowrap">
-        <span className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] tracking-wider text-muted-foreground">TASK</span>
+        <span className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] tracking-wider text-muted-foreground">{translate("agent:taskLabel")}</span>
         <h1 className="min-w-0 truncate font-mono text-sm font-semibold" title={name}>{name}</h1>
         <StatusBadge status={task.status} size="sm" />
         <span className="shrink-0 text-[11px] text-muted-foreground">{v2

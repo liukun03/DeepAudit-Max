@@ -10,8 +10,7 @@ import { exportAgentEvents, type AgentFinding, type AgentTask, type AgentTreeNod
 import { cn, downloadBlob } from "@/shared/utils/utils";
 import type { AgentAuditStateHook, TraceConnection } from "../hooks/useAgentAuditState";
 import type { TracePosition, TraceState } from "../trace";
-import { formatTitle } from "../utils";
-import { auditTokens, isV2Task, statusLabels } from "../workbench";
+import { agentNameLabel, auditTokens, isV2Task, phaseLabel, statusLabels } from "../workbench";
 import { LogEntry } from "./LogEntry";
 import { Empty, FilterSelect } from "./WorkbenchUI";
 
@@ -35,7 +34,7 @@ function useTraceView(positions: TracePosition[], tree: AgentTreeNode[], agent: 
     const runningNames: string[] = [];
     function visit(nodes: AgentTreeNode[]) {
       for (const node of nodes) {
-        const name = formatTitle(node.agent_name) || node.agent_id;
+        const name = agentNameLabel(node.agent_name) || agentNameLabel(node.agent_id);
         names.set(node.agent_id, name);
         // Only resolve a v1 name to a tree ID when that name identifies one agent.
         idsByName.set(node.agent_name, idsByName.has(node.agent_name) ? "" : node.agent_id);
@@ -51,7 +50,7 @@ function useTraceView(positions: TracePosition[], tree: AgentTreeNode[], agent: 
     const agents = new Map(names);
     for (const position of positions) {
       const agentId = resolveAgent(position.agent);
-      if (agentId && !agents.has(agentId)) agents.set(agentId, formatTitle(agentId));
+      if (agentId && !agents.has(agentId)) agents.set(agentId, agentNameLabel(agentId));
     }
     return agents;
   }, [positions, names, resolveAgent]);
@@ -89,7 +88,7 @@ function TraceToolbar({ taskId, connection, view, total, active, agent, onAgent,
       <FilterSelect aria-label={translate("agent:filterByAgent")} value={agent} onChange={e => onAgent(e.target.value)} className="ml-auto h-7 w-28 max-w-[9rem] shrink overflow-hidden text-ellipsis px-1.5 text-[11px]">
         <option value="">{translate("agent:allAgents")}</option>
         {Array.from(view.agents, ([id, name]) => <option key={id} value={id}>{name}</option>)}
-        {agent && !view.agents.has(agent) && <option value={agent}>{formatTitle(agent)}</option>}
+        {agent && !view.agents.has(agent) && <option value={agent}>{agentNameLabel(agent)}</option>}
       </FilterSelect>
       <button type="button" aria-pressed={autoScroll} onClick={onAutoScroll} title={translate("agent:autoScroll")} aria-label={translate("agent:autoScroll")}
         className={cn("inline-flex h-7 shrink-0 items-center gap-1 rounded border border-border px-1.5 text-muted-foreground transition-colors",
@@ -164,11 +163,11 @@ function LiveTrace({ trace, state, view, findingsById, task, running, agent, onA
       if (viewport.current) viewport.current.scrollTop = 0;
     }
   }
-  const action = running ? runningNames.join(", ") || task.current_step || task.current_phase : statusLabels[task.status] ?? task.status;
+  const action = running ? runningNames.join(", ") || task.current_step || phaseLabel(task.current_phase) : statusLabels[task.status] ?? task.status;
 
   return <>
     {agent && <div className="flex shrink-0 items-center justify-between gap-2 border-b border-primary/25 bg-primary/10 px-4 py-1.5 font-mono text-xs text-primary">
-      <span className="flex min-w-0 items-center gap-2"><Filter className="size-3.5 shrink-0" /><span className="truncate">{agents.get(agent) || formatTitle(agent)}</span></span>
+      <span className="flex min-w-0 items-center gap-2"><Filter className="size-3.5 shrink-0" /><span className="truncate">{agents.get(agent) || agentNameLabel(agent)}</span></span>
       <button type="button" onClick={() => onAgent("")} className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 hover:bg-primary/10"><X className="size-3" />{translate("agent:clearFilters")}</button>
     </div>}
     {trace.error && <div role="alert" className="flex items-center justify-between gap-2 px-4 py-2 text-xs text-destructive">
@@ -202,12 +201,12 @@ function LiveTrace({ trace, state, view, findingsById, task, running, agent, onA
       <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-0 bg-primary/10 motion-safe:transition-[width]" style={{ width: `${task.progress_percentage}%` }} />
       <span className="relative flex min-w-0 items-center gap-2">
         {running ? <Loader2 className="size-3.5 shrink-0 text-primary motion-safe:animate-spin" /> : <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />}
-        <span className="truncate" title={formatTitle(action || "")}>{formatTitle(action || "")}</span>
+        <span className="truncate" title={action || ""}>{action || ""}</span>
       </span>
       <span className="relative flex shrink-0 items-center gap-2 tabular-nums text-muted-foreground">
         {isV2Task(task) ? <span>{translate("agent:slices")} {task.slices_completed}/{task.slices_total}</span> : <span>{translate("common:files")} {task.analyzed_files}/{task.total_files}</span>}
         <span className="border-l border-border pl-2">{translate("agent:tools")} {task.tool_calls_count}</span>
-        <span className="border-l border-border pl-2">Token {auditTokens(task).toLocaleString()}</span>
+        <span className="border-l border-border pl-2">{translate("agent:tokenUsage")} {auditTokens(task).toLocaleString()}</span>
       </span>
     </footer>
   </>;
