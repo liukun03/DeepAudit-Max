@@ -11,7 +11,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel
-from sqlalchemy import DateTime
+from sqlalchemy import DateTime, func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -24,6 +24,7 @@ from app.core.encryption import (
     protect_embedding_key,
     without_embedding_key,
 )
+from app.core.permissions import is_system_admin
 from app.db.session import get_db
 from app.models.agent_task import AgentFinding, AgentTask, AuditSastSignal, AuditSlice
 from app.models.analysis import InstantAnalysis
@@ -717,6 +718,8 @@ async def import_database(
                     or not isinstance(is_default, bool)
                 ):
                     raise HTTPException(status_code=400, detail="备份中的模型配置无效")
+                if is_public and not is_system_admin(current_user):
+                    raise HTTPException(status_code=403, detail="仅管理员可发布公开模型配置")
                 original_id = p_data.get("id")
                 if original_id is not None and (
                     not isinstance(original_id, str) or len(original_id) > 36
@@ -1015,7 +1018,7 @@ class DatabaseHealthResponse(BaseModel):
 @router.get("/health", response_model=DatabaseHealthResponse)
 async def check_database_health(
     db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(deps.get_current_user),
+    _current_user: User = Depends(deps.get_current_admin),
 ) -> Any:
     """
     检查数据库健康状态
@@ -1037,33 +1040,9 @@ async def check_database_health(
         if database_connected:
             # 2. 统计总记录数
             try:
-                projects_count = len(
-                    (await db.execute(select(Project).where(Project.owner_id == current_user.id)))
-                    .scalars()
-                    .all()
-                )
-
-                tasks_count = len(
-                    (
-                        await db.execute(
-                            select(AuditTask).where(AuditTask.created_by == current_user.id)
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
-
-                analyses_count = len(
-                    (
-                        await db.execute(
-                            select(InstantAnalysis).where(
-                                InstantAnalysis.user_id == current_user.id
-                            )
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
+                projects_count = await db.scalar(select(func.count(Project.id))) or 0
+                tasks_count = await db.scalar(select(func.count(AuditTask.id))) or 0
+                analyses_count = await db.scalar(select(func.count(InstantAnalysis.id))) or 0
 
                 total_records = projects_count + tasks_count + analyses_count
             except Exception as e:
@@ -1072,34 +1051,30 @@ async def check_database_health(
             # 3. 检查数据完整性
             try:
                 # 检查孤立的任务（项目不存在）
-                tasks_result = await db.execute(
-                    select(AuditTask).where(AuditTask.created_by == current_user.id)
+                orphan_tasks = (
+                    await db.scalar(
+                        select(func.count(AuditTask.id))
+                        .outerjoin(Project, AuditTask.project_id == Project.id)
+                        .where(Project.id.is_(None))
+                    )
+                    or 0
                 )
-                tasks = tasks_result.scalars().all()
-                orphan_tasks = 0
-                for task in tasks:
-                    project = await db.get(Project, task.project_id)
-                    if not project:
-                        orphan_tasks += 1
 
                 if orphan_tasks > 0:
                     warnings.append(f"发现 {orphan_tasks} 个孤立任务（关联的项目不存在）")
 
                 # 检查孤立的问题（任务不存在）
-                if tasks:
-                    task_ids = [task.id for task in tasks]
-                    issues_result = await db.execute(
-                        select(AuditIssue).where(AuditIssue.task_id.in_(task_ids))
+                orphan_issues = (
+                    await db.scalar(
+                        select(func.count(AuditIssue.id))
+                        .outerjoin(AuditTask, AuditIssue.task_id == AuditTask.id)
+                        .where(AuditTask.id.is_(None))
                     )
-                    issues_list = issues_result.scalars().all()
-                    orphan_issues = 0
-                    for issue in issues_list:
-                        task = await db.get(AuditTask, issue.task_id)
-                        if not task:
-                            orphan_issues += 1
+                    or 0
+                )
 
-                    if orphan_issues > 0:
-                        warnings.append(f"发现 {orphan_issues} 个孤立问题（关联的任务不存在）")
+                if orphan_issues > 0:
+                    warnings.append(f"发现 {orphan_issues} 个孤立问题（关联的任务不存在）")
             except Exception as e:
                 warnings.append(f"数据完整性检查时出错: {str(e)}")
 

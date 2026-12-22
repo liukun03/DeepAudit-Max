@@ -22,6 +22,12 @@ def is_system_admin(user: User | Any) -> bool:
     return getattr(user, "role", None) == "admin"
 
 
+def require_system_admin(user: User, *, detail: str = "权限不足") -> User:
+    if not is_system_admin(user):
+        raise HTTPException(status_code=403, detail=detail)
+    return user
+
+
 def resolve_system_role(
     role: str | None, is_superuser: bool | None, *, fallback_role: str = "member"
 ) -> tuple[str, bool]:

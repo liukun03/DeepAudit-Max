@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
 from app.api import deps
-from app.core.permissions import is_system_admin
+from app.core.permissions import require_system_admin
 from app.db.session import get_db
 from app.models.prompt_template import PromptTemplate
 from app.models.user import User
@@ -199,8 +199,7 @@ async def update_prompt_template(
 
     # 系统模板不允许修改核心内容，只能修改启用状态
     if template.is_system:
-        if not is_system_admin(current_user):
-            raise HTTPException(status_code=403, detail="仅管理员可修改系统模板")
+        require_system_admin(current_user, detail="仅管理员可修改系统模板")
         if template_in.is_active is not None:
             template.is_active = template_in.is_active
         else:
@@ -328,8 +327,7 @@ async def set_default_template(
     current_user: User = Depends(deps.get_current_user),
 ) -> Any:
     """设置默认模板（仅管理员）"""
-    if not is_system_admin(current_user):
-        raise HTTPException(status_code=403, detail="仅管理员可设置默认模板")
+    require_system_admin(current_user, detail="仅管理员可设置默认模板")
 
     result = await db.execute(select(PromptTemplate).where(PromptTemplate.id == template_id))
     template = result.scalar_one_or_none()

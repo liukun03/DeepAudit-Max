@@ -19,6 +19,7 @@ from app.models import (
     AuditRuleSet,
     AuditTask,
     InstantAnalysis,
+    LLMConfigProfile,
     Project,
     ProjectMember,
     PromptTemplate,
@@ -177,6 +178,31 @@ async def test_admin_cannot_remove_own_access_even_with_another_admin(rbac_clien
     assert (await rbac_client.get(url)).json()["role"] == "admin"
 
 
+@pytest.mark.parametrize("demotion", [{"role": "member"}, {"is_superuser": False}])
+async def test_admin_demotion_revokes_owner_public_model_configs(
+    rbac_client, rbac_sessions, demotion
+):
+    promoted = await rbac_client.put("/users/owner", json={"role": "admin"})
+    assert promoted.status_code == 200, promoted.text
+    async with rbac_sessions() as db:
+        profile = LLMConfigProfile(
+            owner_id="owner",
+            name="Public model",
+            llm_config="{}",
+            is_public=True,
+        )
+        db.add(profile)
+        await db.commit()
+        profile_id = profile.id
+
+    demoted = await rbac_client.put("/users/owner", json=demotion)
+    assert demoted.status_code == 200, demoted.text
+    assert demoted.json()["role"] == "member"
+    assert demoted.json()["is_superuser"] is False
+    async with rbac_sessions() as db:
+        assert (await db.get(LLMConfigProfile, profile_id)).is_public is False
+
+
 async def test_last_active_admin_protected_against_an_already_authorized_request(rbac_sessions):
     # Simulate an actor who passed the dependency just before their own account was disabled.
     async with rbac_sessions() as db:
@@ -266,6 +292,44 @@ async def test_reconciliation_before_bootstrap_is_idempotent(rbac_sessions, capl
             assert row.role == ("admin" if admin else "member")
             assert row.token_version == int(row.id in {"admin", "system_admin"})
         assert caplog.text.count("已降级") == 2
+
+
+async def test_role_reconciliation_revokes_public_configs_for_demoted_admins(rbac_sessions):
+    async with rbac_sessions() as db:
+        await db.execute(
+            update(User).where(User.id == "system_admin").values(
+                role="admin", is_superuser=False
+            )
+        )
+        await db.execute(
+            update(User).where(User.id == "admin").values(role="admin", is_superuser=None)
+        )
+        db.add_all(
+            [
+                LLMConfigProfile(
+                    owner_id="system_admin",
+                    name="System public",
+                    llm_config="{}",
+                    is_public=True,
+                ),
+                LLMConfigProfile(
+                    owner_id="admin",
+                    name="Legacy public",
+                    llm_config="{}",
+                    is_public=True,
+                ),
+            ]
+        )
+        await db.commit()
+
+        await bootstrap.reconcile_user_roles(db)
+        visibility = {
+            profile.owner_id: profile.is_public
+            for profile in (await db.scalars(select(LLMConfigProfile))).all()
+        }
+        assert visibility == {"system_admin": False, "admin": False}
+        assert (await db.get(User, "system_admin")).role == "member"
+        assert (await db.get(User, "admin")).role == "member"
 
 
 async def test_legacy_password_retired_for_renamed_admin_with_mismatched_flag(rbac_sessions):

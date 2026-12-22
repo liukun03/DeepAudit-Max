@@ -33,6 +33,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/shared/api/database";
 import type { LLMConfigProfile, LLMSettings, UserConfigResponse } from "@/shared/api/llmConfig";
+import { useAuth } from "@/shared/context/AuthContext";
 import { fallbackProviders } from "./providerCatalog";
 
 const defaultLlm: LLMSettings = {
@@ -100,6 +101,7 @@ function providerLabel(translate: (key: string, options?: Record<string, unknown
 
 export function LLMConfigManager() {
   const { t: translate } = useTranslation();
+  const { isAdmin } = useAuth();
   const [profiles, setProfiles] = useState<LLMConfigProfile[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [isNew, setIsNew] = useState(false);
@@ -133,7 +135,7 @@ export function LLMConfigManager() {
   );
   const isOwner = isNew || !selectedProfile || selectedProfile.isOwner;
   const dirtyDraft = (Object.keys(draft) as (keyof LLMSettings)[]).some(key => draft[key] !== savedDraft[key]);
-  const dirtyFlags = isEnabled !== savedEnabled || isPublic !== savedPublic;
+  const dirtyFlags = isEnabled !== savedEnabled || (isAdmin && isPublic !== savedPublic);
   const hasChanges = isNew || name !== savedName || dirtyDraft || dirtyFlags;
 
   function applyProfile(profile: LLMConfigProfile) {
@@ -143,9 +145,10 @@ export function LLMConfigManager() {
     setDraft(config);
     setSavedDraft(config);
     setIsEnabled(profile.isEnabled);
-    setIsPublic(profile.isPublic);
     setSavedEnabled(profile.isEnabled);
-    setSavedPublic(profile.isPublic);
+    const publicState = isAdmin && profile.isPublic;
+    setIsPublic(publicState);
+    setSavedPublic(publicState);
     setIsNew(false);
     setLlmTestResult(null);
     setShowApiKey(false);
@@ -283,7 +286,7 @@ export function LLMConfigManager() {
         name: name.trim(),
         llmConfig: { ...draft },
         isEnabled,
-        isPublic,
+        isPublic: isAdmin ? isPublic : false,
       };
       const saved = isNew
         ? await api.createLLMConfig(payload)
@@ -316,6 +319,7 @@ export function LLMConfigManager() {
 
   async function toggleFlag(profile: LLMConfigProfile, field: "isEnabled" | "isPublic") {
     if (!profile.isOwner || busyId) return;
+    if (field === "isPublic" && !isAdmin) return;
     setBusyId(profile.id);
     try {
       const updated = await api.updateLLMConfig(profile.id, { [field]: !profile[field] });
@@ -613,19 +617,21 @@ export function LLMConfigManager() {
                           {translate(profile.isEnabled ? "system:enabledLabel" : "system:disabledLabel")}
                         </span>
                       </label>
-                      <label className="flex items-center gap-2 text-xs font-mono">
-                        <Switch
-                          aria-label={`${profile.name} ${translate("system:publicConfig")}`}
-                          checked={profile.isPublic}
-                          disabled={busyId === profile.id}
-                          onCheckedChange={() => void toggleFlag(profile, "isPublic")}
-                        />
-                        <span className={profile.isPublic
-                          ? "font-bold text-sky-700 dark:text-sky-400"
-                          : "font-bold text-muted-foreground"}>
-                          {translate(profile.isPublic ? "system:publicConfig" : "system:privateConfig")}
-                        </span>
-                      </label>
+                      {isAdmin && (
+                        <label className="flex items-center gap-2 text-xs font-mono">
+                          <Switch
+                            aria-label={`${profile.name} ${translate("system:publicConfig")}`}
+                            checked={profile.isPublic}
+                            disabled={busyId === profile.id}
+                            onCheckedChange={() => void toggleFlag(profile, "isPublic")}
+                          />
+                          <span className={profile.isPublic
+                            ? "font-bold text-sky-700 dark:text-sky-400"
+                            : "font-bold text-muted-foreground"}>
+                            {translate(profile.isPublic ? "system:publicConfig" : "system:privateConfig")}
+                          </span>
+                        </label>
+                      )}
                     </div>
                   )}
                 </div>
@@ -687,18 +693,20 @@ export function LLMConfigManager() {
                       {translate(isEnabled ? "system:enabledLabel" : "system:disabledLabel")}
                     </span>
                   </label>
-                  <label className="flex items-center gap-2 text-xs font-mono">
-                    <Switch
-                      aria-label={translate("system:publicConfig")}
-                      checked={isPublic}
-                      onCheckedChange={setIsPublic}
-                    />
-                    <span className={isPublic
-                      ? "font-bold text-sky-700 dark:text-sky-400"
-                      : "font-bold text-muted-foreground"}>
-                      {translate(isPublic ? "system:publicConfig" : "system:privateConfig")}
-                    </span>
-                  </label>
+                  {isAdmin && (
+                    <label className="flex items-center gap-2 text-xs font-mono">
+                      <Switch
+                        aria-label={translate("system:publicConfig")}
+                        checked={isPublic}
+                        onCheckedChange={setIsPublic}
+                      />
+                      <span className={isPublic
+                        ? "font-bold text-sky-700 dark:text-sky-400"
+                        : "font-bold text-muted-foreground"}>
+                        {translate(isPublic ? "system:publicConfig" : "system:privateConfig")}
+                      </span>
+                    </label>
+                  )}
                 </div>
               )}
             </div>

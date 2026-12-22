@@ -2,7 +2,7 @@
 
 from app.core import security
 from app.core.security import create_access_token
-from app.models import User
+from app.models import AuditTask, InstantAnalysis, Project, User
 
 
 def _headers(user_id: str) -> dict[str, str]:
@@ -84,3 +84,44 @@ async def test_admin_toggles_public_registration_and_registration_uses_defaults(
     )
     assert login.status_code == 200, login.text
     assert login.json()["must_change_password"] is False
+
+
+async def test_database_health_is_admin_only_and_global_while_personal_data_stays_available(
+    rbac_client, rbac_sessions
+):
+    async with rbac_sessions() as db:
+        db.add_all(
+            [
+                Project(id="member-project", name="Member", owner_id="member"),
+                Project(id="owner-project", name="Owner", owner_id="owner"),
+                AuditTask(
+                    id="member-task",
+                    project_id="member-project",
+                    created_by="member",
+                    task_type="repository",
+                ),
+                InstantAnalysis(user_id="owner", language="python"),
+            ]
+        )
+        await db.commit()
+
+    member_headers = _headers("member")
+    assert (await rbac_client.get("/database/health", headers=member_headers)).status_code == 403
+
+    health = await rbac_client.get("/database/health")
+    assert health.status_code == 200, health.text
+    assert health.json()["database_connected"] is True
+    assert health.json()["status"] == "healthy"
+    assert health.json()["total_records"] == 4
+
+    stats = await rbac_client.get("/database/stats", headers=member_headers)
+    assert stats.status_code == 200, stats.text
+    assert stats.json()["total_projects"] == 1
+    assert stats.json()["total_tasks"] == 1
+    assert stats.json()["total_analyses"] == 0
+
+    exported = await rbac_client.get("/database/export", headers=member_headers)
+    assert exported.status_code == 200, exported.text
+    assert [project["id"] for project in exported.json()["data"]["projects"]] == [
+        "member-project"
+    ]

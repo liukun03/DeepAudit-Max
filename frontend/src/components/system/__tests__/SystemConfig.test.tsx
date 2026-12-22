@@ -133,15 +133,15 @@ it("lists multiple profiles and saves changes to the selected profile", async ()
   }));
 });
 
-it("toggles enable and public visibility and creates and deletes profiles", async () => {
+it("toggles enable, keeps new member profiles private, and deletes profiles", async () => {
   const user = await openSettings();
   await user.click(screen.getByRole("switch", { name: "Default Enable" }));
   expect(api.updateLLMConfig).toHaveBeenCalledWith("profile-1", { isEnabled: false });
-  await user.click(screen.getByRole("switch", { name: "Default Public" }));
-  expect(api.updateLLMConfig).toHaveBeenCalledWith("profile-1", { isPublic: true });
+  expect(screen.queryByRole("switch", { name: "Default Public" })).toBeNull();
 
   await user.click(screen.getByRole("button", { name: "Add model configuration" }));
   fireEvent.change(screen.getByLabelText("Configuration name"), { target: { value: "New Config" } });
+  expect(screen.queryByRole("switch", { name: "Public" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Save" }));
   expect(api.createLLMConfig).toHaveBeenCalledWith(expect.objectContaining({
     name: "New Config", isEnabled: true, isPublic: false,
@@ -150,6 +150,29 @@ it("toggles enable and public visibility and creates and deletes profiles", asyn
   await user.click(screen.getByRole("button", { name: "New Config Delete model configuration" }));
   await user.click(await screen.findByRole("button", { name: "Confirm deletion" }));
   await waitFor(() => expect(api.deleteLLMConfig).toHaveBeenCalledWith(expect.any(String)));
+});
+
+it("lets administrators change public visibility on existing profiles", async () => {
+  auth.isAdmin = true;
+  const user = await openSettings();
+  const publicSwitch = screen.getByRole("switch", { name: "Default Public" });
+  await user.click(publicSwitch);
+  await waitFor(() => expect(api.updateLLMConfig).toHaveBeenLastCalledWith("profile-1", { isPublic: true }));
+  await waitFor(() => expect(publicSwitch).toBeEnabled());
+  await user.click(publicSwitch);
+  await waitFor(() => expect(api.updateLLMConfig).toHaveBeenLastCalledWith("profile-1", { isPublic: false }));
+});
+
+it("lets administrators create public profiles", async () => {
+  auth.isAdmin = true;
+  const user = await openSettings();
+  await user.click(screen.getByRole("button", { name: "Add model configuration" }));
+  fireEvent.change(screen.getByLabelText("Configuration name"), { target: { value: "Team Config" } });
+  await user.click(screen.getByRole("switch", { name: "Public" }));
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(api.createLLMConfig).toHaveBeenCalledWith(expect.objectContaining({
+    name: "Team Config", isEnabled: true, isPublic: true,
+  }));
 });
 
 it("fetches provider models and lets the user select one", async () => {

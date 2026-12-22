@@ -13,7 +13,7 @@ from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 
 from app.api import deps
-from app.core.permissions import is_system_admin
+from app.core.permissions import require_system_admin
 from app.db.session import get_db
 from app.models.audit_rule import AuditRule, AuditRuleSet
 from app.models.user import User
@@ -302,8 +302,7 @@ async def update_rule_set(
         raise HTTPException(status_code=404, detail="规则集不存在")
 
     if rule_set.is_system:
-        if not is_system_admin(current_user):
-            raise HTTPException(status_code=403, detail="仅管理员可修改系统规则集")
+        require_system_admin(current_user, detail="仅管理员可修改系统规则集")
         # 系统规则集只能修改启用状态
         if rule_set_in.is_active is not None:
             rule_set.is_active = rule_set_in.is_active
@@ -699,8 +698,8 @@ async def toggle_rule(
     if not rule_set:
         raise HTTPException(status_code=404, detail="规则集不存在")
 
-    if rule_set.is_system and not is_system_admin(current_user):
-        raise HTTPException(status_code=403, detail="仅管理员可修改系统规则集")
+    if rule_set.is_system:
+        require_system_admin(current_user, detail="仅管理员可修改系统规则集")
     if not rule_set.is_system and rule_set.created_by != current_user.id:
         raise HTTPException(status_code=403, detail="无权修改此规则集")
 

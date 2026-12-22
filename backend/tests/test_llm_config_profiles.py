@@ -1,8 +1,12 @@
 """Multi-profile LLM configuration access control and task selection."""
 
+import importlib.util
+import json
+from pathlib import Path
+
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import create_engine, select, text
 
 # isort: split
 from app.api.v1.endpoints import agent_tasks
@@ -50,7 +54,9 @@ def _payload(name="Private", api_key="secret-key", **extra):
     }
 
 
-async def test_private_configs_are_owner_only_and_public_configs_are_shared(project_setup, rbac_client, rbac_sessions):
+async def test_members_keep_configs_private_while_admins_publish_shared_configs(
+    project_setup, rbac_client, rbac_sessions
+):
     _login(rbac_client, "owner")
     created = await rbac_client.post("/config/llm-configs", json=_payload())
     assert created.status_code == 200, created.text
@@ -78,31 +84,122 @@ async def test_private_configs_are_owner_only_and_public_configs_are_shared(proj
     assert (await rbac_client.delete(f"/config/llm-configs/{profile_id}")).status_code == 403
     assert project_setup["started"] == []
 
-    # Make it public: members can see it without secrets and use it in tasks.
+    # The owner is a member too, so publishing their own profile is forbidden.
     _login(rbac_client, "owner")
-    made_public = await rbac_client.put(f"/config/llm-configs/{profile_id}", json={"isPublic": True})
+    denied_publish = await rbac_client.put(
+        f"/config/llm-configs/{profile_id}", json={"isPublic": True}
+    )
+    assert denied_publish.status_code == 403
+
+    # System administrators can publish their profiles for all members.
+    _login(rbac_client, "system_admin")
+    created_public = await rbac_client.post(
+        "/config/llm-configs",
+        json=_payload(name="Shared", api_key="shared-secret", isPublic=True),
+    )
+    assert created_public.status_code == 200, created_public.text
+    shared_id = created_public.json()["id"]
+    made_public = await rbac_client.put(
+        f"/config/llm-configs/{shared_id}", json={"isPublic": True}
+    )
     assert made_public.status_code == 200
     assert made_public.json()["isPublic"] is True
 
     _login(rbac_client, "member")
     listed = (await rbac_client.get("/config/llm-configs")).json()["configs"]
-    shared = next(item for item in listed if item["id"] == profile_id)
+    assert all(item["id"] != profile_id for item in listed)
+    shared = next(item for item in listed if item["id"] == shared_id)
     assert shared["isPublic"] is True
     assert shared["isOwner"] is False
     assert shared["hasApiKey"] is True
     assert shared["llmConfig"]["llmApiKey"] == ""
     assert shared["llmConfig"]["llmProvider"] == "openai"
 
-    created_task = await _can_create_agent_task(rbac_client, llm_config_id=profile_id)
+    created_task = await _can_create_agent_task(rbac_client, llm_config_id=shared_id)
     assert created_task.status_code == 200, created_task.text
-    assert created_task.json()["llm_config_id"] == profile_id
-    assert (await rbac_client.put(f"/config/llm-configs/{profile_id}", json={"name": "x"})).status_code == 403
+    assert created_task.json()["llm_config_id"] == shared_id
+    assert (await rbac_client.put(f"/config/llm-configs/{shared_id}", json={"name": "x"})).status_code == 403
+    assert (await rbac_client.delete(f"/config/llm-configs/{shared_id}")).status_code == 403
 
     # The worker resolves the selected public profile with its stored credential.
     bundle = await persistence._load_user_config_bundle(
-        rbac_sessions, "member", profile_id
+        rbac_sessions, "member", shared_id
     )
-    assert bundle["llmConfig"]["llmApiKey"] == "secret-key"
+    assert bundle["llmConfig"]["llmApiKey"] == "shared-secret"
+
+    _login(rbac_client, "system_admin")
+    unpublished = await rbac_client.put(
+        f"/config/llm-configs/{shared_id}", json={"isPublic": False}
+    )
+    assert unpublished.status_code == 200
+    assert unpublished.json()["isPublic"] is False
+
+    _login(rbac_client, "member")
+    listed = (await rbac_client.get("/config/llm-configs")).json()["configs"]
+    assert all(item["id"] != shared_id for item in listed)
+
+
+async def test_members_cannot_publish_configs_through_api_or_backup(
+    project_setup, rbac_client, rbac_sessions
+):
+    _login(rbac_client, "member")
+    denied_create = await rbac_client.post(
+        "/config/llm-configs", json=_payload(name="Public attempt", isPublic=True)
+    )
+    assert denied_create.status_code == 403
+
+    created = await rbac_client.post(
+        "/config/llm-configs", json=_payload(name="Member config")
+    )
+    assert created.status_code == 200, created.text
+    profile_id = created.json()["id"]
+
+    # A legacy or corrupted public flag is cleared on the member's next update.
+    async with rbac_sessions() as db:
+        row = await db.get(LLMConfigProfile, profile_id)
+        row.is_public = True
+        await db.commit()
+    updated = await rbac_client.put(
+        f"/config/llm-configs/{profile_id}", json={"name": "Renamed"}
+    )
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["isPublic"] is False
+    async with rbac_sessions() as db:
+        assert (await db.get(LLMConfigProfile, profile_id)).is_public is False
+
+    exported = (await rbac_client.get("/database/export")).json()["data"]
+    tampered = json.loads(json.dumps(exported))
+    tampered["llm_configs"][0]["is_public"] = True
+    assert (await rbac_client.delete("/database/clear")).status_code == 200
+
+    denied_import = await rbac_client.post(
+        "/database/import",
+        files={
+            "file": (
+                "backup.json",
+                json.dumps({"data": tampered}),
+                "application/json",
+            )
+        },
+    )
+    assert denied_import.status_code == 403
+    assert (await rbac_client.get("/config/llm-configs")).json()["configs"] == []
+
+    allowed_import = await rbac_client.post(
+        "/database/import",
+        files={
+            "file": (
+                "backup.json",
+                json.dumps({"data": exported}),
+                "application/json",
+            )
+        },
+    )
+    assert allowed_import.status_code == 200, allowed_import.text
+    restored = (await rbac_client.get("/config/llm-configs")).json()["configs"]
+    assert len(restored) == 1
+    assert restored[0]["id"] == profile_id
+    assert restored[0]["isPublic"] is False
 
 
 async def test_disabled_profiles_are_not_usable_and_default_selects_enabled(project_setup, rbac_client, rbac_sessions):
@@ -145,7 +242,7 @@ async def test_only_owner_can_delete_and_removed_profile_is_unlinked(project_set
 
 
 async def test_backup_export_import_round_trips_llm_profiles(project_setup, rbac_client, rbac_sessions):
-    _login(rbac_client, "owner")
+    _login(rbac_client, "system_admin")
     created = await rbac_client.post(
         "/config/llm-configs",
         json=_payload(name="Backup Model", api_key="backup-secret", isPublic=True),
@@ -168,7 +265,7 @@ async def test_backup_export_import_round_trips_llm_profiles(project_setup, rbac
 
     imported = await rbac_client.post(
         "/database/import",
-        files={"file": ("backup.json", __import__("json").dumps({"data": exported}), "application/json")},
+        files={"file": ("backup.json", json.dumps({"data": exported}), "application/json")},
     )
     assert imported.status_code == 200, imported.text
     assert imported.json()["imported"]["llm_configs"] == 1
@@ -182,7 +279,7 @@ async def test_backup_export_import_round_trips_llm_profiles(project_setup, rbac
 
     async with rbac_sessions() as db:
         row = await db.get(LLMConfigProfile, profile_id)
-        assert row is not None and row.owner_id == "owner"
+        assert row is not None and row.owner_id == "system_admin"
         assert "backup-secret" not in row.llm_config
 
 
@@ -255,3 +352,51 @@ async def test_fetch_model_list_uses_saved_profile_credentials(project_setup, rb
     )
     assert unsupported.status_code == 200
     assert unsupported.json()["success"] is False
+
+
+def test_public_model_migration_revokes_member_and_null_role_configs(monkeypatch):
+    path = Path(__file__).parents[1] / "alembic/versions/018_restrict_public_llm_configs.py"
+    spec = importlib.util.spec_from_file_location("public_model_migration", path)
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    with create_engine("sqlite://").begin() as connection:
+        connection.execute(text("create table users (id text primary key, role text)"))
+        connection.execute(
+            text(
+                "create table llm_configs ("
+                "owner_id text not null, "
+                "is_public boolean not null)"
+            )
+        )
+        connection.execute(
+            text(
+                "insert into users (id, role) values "
+                "('admin', 'admin'), ('member', 'member'), ('legacy', null)"
+            )
+        )
+        connection.execute(
+            text(
+                "insert into llm_configs (owner_id, is_public) values "
+                "('admin', 1), ('member', 1), ('legacy', 1)"
+            )
+        )
+        monkeypatch.setattr(migration.op, "get_bind", lambda: connection)
+
+        migration.upgrade()
+        visibility = {
+            owner_id: bool(is_public)
+            for owner_id, is_public in connection.execute(
+                text("select owner_id, is_public from llm_configs")
+            )
+        }
+        assert visibility == {"admin": True, "member": False, "legacy": False}
+
+        migration.upgrade()
+        visibility = {
+            owner_id: bool(is_public)
+            for owner_id, is_public in connection.execute(
+                text("select owner_id, is_public from llm_configs")
+            )
+        }
+        assert visibility == {"admin": True, "member": False, "legacy": False}

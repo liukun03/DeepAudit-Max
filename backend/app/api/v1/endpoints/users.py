@@ -125,6 +125,12 @@ async def _apply_user_update(db: AsyncSession, user: User, update_data: dict) ->
         user.token_version = User.token_version + 1
     for field, value in update_data.items():
         setattr(user, field, value)
+    if demoted:
+        await db.execute(
+            update(LLMConfigProfile)
+            .where(LLMConfigProfile.owner_id == user.id)
+            .values(is_public=False)
+        )
 
 
 @router.get("/", response_model=UserListResponse)

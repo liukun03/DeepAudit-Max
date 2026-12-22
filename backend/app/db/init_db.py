@@ -8,7 +8,7 @@ import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, or_, text
+from sqlalchemy import and_, or_, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -17,6 +17,7 @@ from app.core.permissions import SYSTEM_ROLES, resolve_system_role
 from app.core.security import get_password_hash, verify_password
 from app.models.analysis import InstantAnalysis
 from app.models.audit import AuditIssue, AuditTask
+from app.models.llm_config import LLMConfigProfile
 from app.models.project import Project
 from app.models.user import User
 
@@ -467,11 +468,19 @@ async def reconcile_user_roles(db: AsyncSession) -> None:
             .order_by(User.id)
             .with_for_update()
         )
+        demoted_ids: list[str] = []
         for user in users:
             if user.role == "admin" and not user.is_superuser:
                 logger.warning("用户 %s 的管理员标记不一致，已降级为普通成员", user.id)
                 user.token_version = User.token_version + 1
+                demoted_ids.append(user.id)
             user.role, user.is_superuser = resolve_system_role(None, bool(user.is_superuser))
+        if demoted_ids:
+            await db.execute(
+                update(LLMConfigProfile)
+                .where(LLMConfigProfile.owner_id.in_(demoted_ids))
+                .values(is_public=False)
+            )
 
 
 async def ensure_admin(db: AsyncSession) -> None:

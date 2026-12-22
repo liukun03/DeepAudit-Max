@@ -20,6 +20,7 @@ from app.core.encryption import (
     encrypt_config,
     without_embedding_key,
 )
+from app.core.permissions import is_system_admin
 from app.db.session import get_db
 from app.models.llm_config import LLMConfigProfile
 from app.models.user import User
@@ -492,6 +493,8 @@ async def create_llm_config(
     """创建一份新的模型配置。"""
     if config_in.isDefault and not config_in.isEnabled:
         raise HTTPException(status_code=400, detail="默认模型配置必须启用")
+    if config_in.isPublic and not is_system_admin(current_user):
+        raise HTTPException(status_code=403, detail="仅管理员可发布公开模型配置")
     existing_profiles = (
         await db.execute(
             select(LLMConfigProfile).where(LLMConfigProfile.owner_id == current_user.id)
@@ -530,12 +533,17 @@ async def update_llm_config(
 ) -> Any:
     """更新自己的模型配置。"""
     profile = await _owned_profile_or_raise(db, profile_id, current_user)
+    is_admin = is_system_admin(current_user)
+    if config_in.isPublic is True and not is_admin:
+        raise HTTPException(status_code=403, detail="仅管理员可发布公开模型配置")
     if config_in.name is not None:
         profile.name = config_in.name
     if config_in.isEnabled is not None:
         profile.is_enabled = config_in.isEnabled
     if config_in.isPublic is not None:
         profile.is_public = config_in.isPublic
+    elif not is_admin:
+        profile.is_public = False
     if config_in.isDefault is True:
         resulting_enabled = (
             config_in.isEnabled if config_in.isEnabled is not None else profile.is_enabled

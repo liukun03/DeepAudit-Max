@@ -7,7 +7,7 @@ from sqlalchemy.future import select
 
 from app.core import security
 from app.core.config import settings
-from app.core.permissions import is_system_admin
+from app.core.permissions import require_system_admin
 from app.db.session import get_db
 from app.models.user import User
 from app.schemas import token as token_schema
@@ -58,9 +58,7 @@ async def get_current_user(
 async def get_current_admin(
     current_user: User = Depends(get_current_user),
 ) -> User:
-    if not is_system_admin(current_user):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="权限不足")
-    return current_user
+    return require_system_admin(current_user)
 
 
 get_current_active_superuser = get_current_admin
