@@ -15,7 +15,6 @@ from sqlalchemy.future import select
 
 from app.api import deps
 from app.core.config import settings
-from app.core.encryption import SENSITIVE_LLM_FIELDS, SENSITIVE_OTHER_FIELDS, decrypt_config
 from app.core.permissions import (
     ProjectPermission,
     require_project_permission,
@@ -26,8 +25,8 @@ from app.models.analysis import InstantAnalysis
 from app.models.audit import AuditTask
 from app.models.project import Project
 from app.models.user import User
-from app.models.user_config import UserConfig
 from app.services.archive import MAX_ARCHIVE_BYTES, ArchiveError, extract_zip
+from app.services.llm.config_profiles import LLMConfigAccessError, load_user_config_dict
 from app.services.llm.service import LLMService
 from app.services.scanner import (
     ScanInputError,
@@ -250,6 +249,10 @@ async def scan_zip(
             parsed_scan_config = json.loads(scan_config)
         except json.JSONDecodeError:
             pass
+    llm_config_id = parsed_scan_config.get("llm_config_id")
+
+    # 获取用户配置（校验所选模型配置）
+    user_config = await get_user_config_dict(db, current_user.id, llm_config_id)
 
     # Create Task
     task = AuditTask(
@@ -262,9 +265,6 @@ async def scan_zip(
     db.add(task)
     await db.commit()
     await db.refresh(task)
-
-    # 获取用户配置
-    user_config = await get_user_config_dict(db, current_user.id)
 
     # 将扫描配置注入到 user_config 中（包括规则集、提示词模板和排除模式）
     if parsed_scan_config:
@@ -289,6 +289,7 @@ class ScanRequest(BaseModel):
     exclude_patterns: list[str] | None = None
     rule_set_id: str | None = None
     prompt_template_id: str | None = None
+    llm_config_id: str | None = None
 
 
 @router.post("/scan-stored-zip")
@@ -311,6 +312,11 @@ async def scan_stored_zip(
     if not stored_zip_path:
         raise HTTPException(status_code=400, detail="项目没有已存储的ZIP文件，请先上传")
 
+    llm_config_id = scan_request.llm_config_id if scan_request else None
+
+    # 获取用户配置（校验所选模型配置）
+    user_config = await get_user_config_dict(db, current_user.id, llm_config_id)
+
     # Create Task
     task = AuditTask(
         project_id=project_id,
@@ -322,9 +328,6 @@ async def scan_stored_zip(
     db.add(task)
     await db.commit()
     await db.refresh(task)
-
-    # 获取用户配置
-    user_config = await get_user_config_dict(db, current_user.id)
 
     # 将扫描配置注入到 user_config 中（包括规则集、提示词模板和排除模式）
     if scan_request:
@@ -347,6 +350,7 @@ class InstantAnalysisRequest(BaseModel):
     code: str
     language: str
     prompt_template_id: str | None = None
+    llm_config_id: str | None = None
 
 
 class InstantAnalysisResponse(BaseModel):
@@ -363,25 +367,14 @@ class InstantAnalysisResponse(BaseModel):
         from_attributes = True
 
 
-async def get_user_config_dict(db: AsyncSession, user_id: str) -> dict:
-    """获取用户配置字典（包含解密敏感字段）"""
-    result = await db.execute(select(UserConfig).where(UserConfig.user_id == user_id))
-    config = result.scalar_one_or_none()
-    if not config:
-        return {}
-
-    # 解析配置
-    llm_config = json.loads(config.llm_config) if config.llm_config else {}
-    other_config = json.loads(config.other_config) if config.other_config else {}
-
-    # 解密敏感字段
-    llm_config = decrypt_config(llm_config, SENSITIVE_LLM_FIELDS)
-    other_config = decrypt_config(other_config, SENSITIVE_OTHER_FIELDS)
-
-    return {
-        "llmConfig": llm_config,
-        "otherConfig": other_config,
-    }
+async def get_user_config_dict(
+    db: AsyncSession, user_id: str, llm_config_id: str | None = None
+) -> dict:
+    """获取用户配置字典（包含解密敏感字段），支持指定模型配置。"""
+    try:
+        return await load_user_config_dict(db, user_id, llm_config_id)
+    except LLMConfigAccessError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
 @router.post("/instant")
@@ -394,7 +387,7 @@ async def instant_analysis(
     Perform instant code analysis.
     """
     # 获取用户配置
-    user_config = await get_user_config_dict(db, current_user.id)
+    user_config = await get_user_config_dict(db, current_user.id, req.llm_config_id)
 
     # 创建使用用户配置的LLM服务实例
     llm_service = LLMService(user_config=user_config)

@@ -69,6 +69,11 @@ from app.services.audit_engine.workspace_loader import (
     validate_git_url,
 )
 from app.services.git_ssh_service import run_git_clone
+from app.services.llm.config_profiles import (
+    LLMConfigAccessError,
+    find_default_profile,
+    resolve_llm_config,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -116,6 +121,7 @@ class AgentTaskCreate(BaseModel):
     max_iterations: int = Field(50, ge=1, le=200)
     token_budget: int | None = Field(None, ge=0)
     timeout_seconds: int | None = Field(None, ge=0, le=86400)
+    llm_config_id: str | None = None
 
     @field_validator("audit_profile")
     @classmethod
@@ -197,6 +203,7 @@ class AgentTaskResponse(BaseModel):
     exclude_patterns: list[str] | None = None
     target_files: list[str] | None = None
     error_message: str | None = None
+    llm_config_id: str | None = None
 
 
 class AgentFindingResponse(BaseModel):
@@ -646,6 +653,18 @@ async def create_agent_task(
     if request.branch_name and not validate_branch_name(request.branch_name):
         raise HTTPException(status_code=400, detail="无效的分支名称")
 
+    resolved_llm_config_id = None
+    if request.llm_config_id:
+        try:
+            _, resolved_llm_config_id = await resolve_llm_config(
+                db, current_user.id, request.llm_config_id
+            )
+        except LLMConfigAccessError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    else:
+        default_profile = await find_default_profile(db, current_user.id)
+        resolved_llm_config_id = default_profile.id if default_profile else None
+
     task = AgentTask(
         id=str(uuid4()),
         project_id=project.id,
@@ -664,6 +683,7 @@ async def create_agent_task(
         exclude_patterns=request.exclude_patterns,
         target_files=request.target_files,
         max_iterations=request.max_iterations,
+        llm_config=({"profile_id": resolved_llm_config_id} if resolved_llm_config_id else None),
         # Explicit SQL NULLs override the legacy ORM insert defaults.
         token_budget=request.token_budget or null(),
         timeout_seconds=request.timeout_seconds or null(),

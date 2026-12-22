@@ -152,7 +152,7 @@ export default {
   "switchToDarkTheme": "切换到深色模式",
   "switchToLightTheme": "切换到浅色模式",
   "system": "系统",
-  "systemSettings": "系统管理",
+  "systemSettings": "系统设置",
   "taskCancelled": "任务已取消",
   "taskDetails": "任务详情",
   "taskFailed": "任务失败",

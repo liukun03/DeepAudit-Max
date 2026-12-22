@@ -9,6 +9,7 @@ export async function runRepositoryAudit(params: {
   filePaths?: string[];
   ruleSetId?: string;
   promptTemplateId?: string;
+  llmConfigId?: string;
 }) {
   // 后端会从用户配置中读取 GitHub/GitLab Token，前端不需要传递
   // The backend handles everything now. 
@@ -28,7 +29,8 @@ export async function runRepositoryAudit(params: {
       rule_set_id: params.ruleSetId,
       prompt_template_id: params.promptTemplateId,
     },
-    created_by: params.createdBy || "unknown"
+    created_by: params.createdBy || "unknown",
+    llm_config_id: params.llmConfigId,
   });
 
   return task.id;

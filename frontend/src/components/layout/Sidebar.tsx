@@ -17,6 +17,7 @@ import {
     Zap,
     ListTodo,
     Settings,
+    Settings2,
     Users,
     Trash2,
     ChevronLeft,
@@ -41,6 +42,7 @@ const routeIcons: Record<string, React.ReactNode> = {
     "/audit-rules": <Shield className="w-[18px] h-[18px]" />,
     "/prompts": <MessageSquare className="w-[18px] h-[18px]" />,
     "/settings": <Settings className="w-[18px] h-[18px]" />,
+    "/system-settings": <Settings2 className="w-[18px] h-[18px]" />,
     "/admin": <Users className="w-[18px] h-[18px]" />,
     "/recycle-bin": <Trash2 className="w-[18px] h-[18px]" />,
 };

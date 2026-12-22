@@ -1,3 +1,4 @@
+import json
 import uuid
 
 from sqlalchemy import Column, DateTime, Float, ForeignKey, Integer, String, Text
@@ -41,6 +42,14 @@ class AuditTask(Base):
     started_at = Column(DateTime(timezone=True), nullable=True)
     completed_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    @property
+    def llm_config_id(self) -> str | None:
+        try:
+            data = json.loads(self.scan_config or "{}")
+        except (TypeError, ValueError):
+            return None
+        return data.get("llm_config_id") if isinstance(data, dict) else None
 
     # Relationships
     project = relationship("Project", back_populates="tasks")

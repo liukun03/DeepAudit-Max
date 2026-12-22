@@ -25,6 +25,7 @@ from app.models import (
     User,
     UserConfig,
 )
+from app.models.llm_config import LLMConfigProfile
 from app.schemas.user import User as UserSchema
 from app.schemas.user import UserCreate, UserListResponse, UserUpdate
 from app.services import zip_storage
@@ -283,6 +284,7 @@ async def _reassign_work(
 async def _remove_personal_data(db: AsyncSession, user_id: str) -> None:
     for model in (ProjectMember, UserConfig, InstantAnalysis):
         await db.execute(delete(model).where(model.user_id == user_id))
+    await db.execute(delete(LLMConfigProfile).where(LLMConfigProfile.owner_id == user_id))
 
     # Bulk DELETE does not run the ORM's delete-orphan cascade.
     private_sets = select(AuditRuleSet.id).where(

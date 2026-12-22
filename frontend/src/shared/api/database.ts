@@ -1,4 +1,4 @@
-import type { LLMProvider, UserConfigResponse, UserConfigUpdate } from "./llmConfig";
+import type { LLMConfigProfile, LLMConfigProfileCreate, LLMConfigProfileUpdate, LLMProvider, UserConfigResponse, UserConfigUpdate } from "./llmConfig";
 import { isAxiosError } from "axios";
 import i18n, { uiLocale } from "@/i18n";
 import { apiClient } from "./serverClient";
@@ -149,6 +149,7 @@ export const api = {
       branch_name: task.branch_name,
       rule_set_id: task.scan_config?.rule_set_id,
       prompt_template_id: task.scan_config?.prompt_template_id,
+      ...(task.llm_config_id && { llm_config_id: task.llm_config_id }),
     };
     const res = await apiClient.post(`/projects/${task.project_id}/scan`, scanRequest);
     // Fetch the created task
@@ -293,6 +294,7 @@ export const api = {
     customHeaders?: string;
     model?: string;
     baseUrl?: string;
+    configId?: string;
   }): Promise<{
     success: boolean;
     message: string;
@@ -307,6 +309,27 @@ export const api = {
   async getLLMProviders(): Promise<{ providers: LLMProvider[] }> {
     const res = await apiClient.get('/config/llm-providers');
     return res.data;
+  },
+
+  async getLLMConfigs(params?: { enabled_only?: boolean }): Promise<LLMConfigProfile[]> {
+    const res = await apiClient.get('/config/llm-configs', { params });
+    const data = res.data;
+    if (Array.isArray(data)) return data;
+    return Array.isArray(data?.configs) ? data.configs : [];
+  },
+
+  async createLLMConfig(config: LLMConfigProfileCreate): Promise<LLMConfigProfile> {
+    const res = await apiClient.post('/config/llm-configs', config);
+    return res.data;
+  },
+
+  async updateLLMConfig(id: string, config: LLMConfigProfileUpdate): Promise<LLMConfigProfile> {
+    const res = await apiClient.put(`/config/llm-configs/${id}`, config);
+    return res.data;
+  },
+
+  async deleteLLMConfig(id: string): Promise<void> {
+    await apiClient.delete(`/config/llm-configs/${id}`);
   },
 
   // ==================== 数据库管理相关方法 ====================

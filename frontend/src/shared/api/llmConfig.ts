@@ -61,3 +61,31 @@ export interface UserConfigResponse {
   envProvider?: string;
   allowCustomEndpoints?: boolean;
 }
+
+
+export interface LLMConfigProfile {
+  id: string;
+  name: string;
+  owner_id: string;
+  isOwner: boolean;
+  isEnabled: boolean;
+  isPublic: boolean;
+  llmConfig: Partial<LLMSettings>;
+  hasApiKey: boolean;
+  created_at: string;
+  updated_at?: string | null;
+}
+
+export interface LLMConfigProfileCreate {
+  name: string;
+  llmConfig: Partial<LLMSettings>;
+  isEnabled?: boolean;
+  isPublic?: boolean;
+}
+
+export interface LLMConfigProfileUpdate {
+  name?: string;
+  llmConfig?: Partial<LLMSettings>;
+  isEnabled?: boolean;
+  isPublic?: boolean;
+}

@@ -21,6 +21,7 @@ import { isRepositoryProject } from "@/shared/utils/projectUtils";
 import { useAuth } from "@/shared/context/AuthContext";
 import { getProjectCapabilities } from "@/shared/utils/permissions";
 import type { Project } from "@/shared/types";
+import type { LLMConfigProfile } from "@/shared/api/llmConfig";
 
 const excludes = ["node_modules/**", ".git/**", "dist/**", "build/**", "*.log"];
 const lines = (text: string) => [...new Set(text.split(/\r?\n/).map(value => value.trim()).filter(Boolean))];
@@ -55,9 +56,25 @@ function Configuration({ projects: available, loading, close, createStaticTask }
   const [files, setFiles] = useState("");
   const [filePicker, setFilePicker] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [llmConfigs, setLLMConfigs] = useState<LLMConfigProfile[]>([]);
+  const [selectedLLMConfigId, setSelectedLLMConfigId] = useState("");
   const project = !loading ? projects.find(item => item.id === projectId) : undefined;
   const canManageSource = getProjectCapabilities(project, user).can_manage_source;
   const repo = !!project && isRepositoryProject(project);
+
+  useEffect(() => {
+    let active = true;
+    const request = api.getLLMConfigs?.({ enabled_only: true });
+    Promise.resolve(request ?? [])
+      .then(items => {
+        if (!active) return;
+        setLLMConfigs(items);
+        setSelectedLLMConfigId(previous =>
+          previous && items.some(item => item.id === previous) ? previous : (items[0]?.id || ""));
+      })
+      .catch(() => { if (active) setLLMConfigs([]); });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -109,6 +126,7 @@ function Configuration({ projects: available, loading, close, createStaticTask }
         exclude_patterns: lines(patterns),
         target_files: targetFiles.length ? targetFiles : undefined,
         target_vulnerabilities: vulnerabilities.length ? vulnerabilities : undefined,
+        ...(selectedLLMConfigId && { llm_config_id: selectedLLMConfigId }),
       });
       close();
       navigate(`/agent-audit/${task.id}`);
@@ -134,6 +152,25 @@ function Configuration({ projects: available, loading, close, createStaticTask }
               {projects.map(item => (
                 <SelectItem key={item.id} value={item.id} className="font-mono text-sm py-1.5">
                   {item.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="agent-model-config-select" className="block font-mono text-xs font-bold uppercase text-muted-foreground">
+            {translate("system:selectModelConfig")}
+          </Label>
+          <Select value={selectedLLMConfigId} onValueChange={setSelectedLLMConfigId} disabled={loading || saving || llmConfigs.length === 0}>
+            <SelectTrigger id="agent-model-config-select" aria-label={translate("system:selectModelConfig")} className="h-10 cyber-input font-mono text-sm">
+              <SelectValue placeholder={translate(llmConfigs.length ? "system:selectModelConfig" : "system:noEnabledModelConfigs")} />
+            </SelectTrigger>
+            <SelectContent className="cyber-dialog border-border max-h-72">
+              {llmConfigs.map(config => (
+                <SelectItem key={config.id} value={config.id} className="font-mono text-sm py-1.5">
+                  {config.name}
+                  {config.isPublic && !config.isOwner ? ` · ${translate("system:publicConfig")}` : ""}
                 </SelectItem>
               ))}
             </SelectContent>

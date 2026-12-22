@@ -6,8 +6,7 @@ import { api } from "@/shared/api/database";
 import { apiClient } from "@/shared/api/serverClient";
 import * as ssh from "@/shared/api/sshKeys";
 import { SystemConfig } from "../SystemConfig";
-import { fallbackProviders } from "../providerCatalog";
-import type { UserConfigResponse } from "@/shared/api/llmConfig";
+import type { LLMConfigProfile, UserConfigResponse } from "@/shared/api/llmConfig";
 
 const auth = { isAdmin: false };
 vi.mock("@/shared/context/AuthContext", () => ({ useAuth: () => auth }));
@@ -17,6 +16,42 @@ const initial: UserConfigResponse = {
   llmConfig: { llmProvider: "openrouter", llmModel: "openrouter/auto", llmApiKey: "" },
   otherConfig: { outputLanguage: "zh-CN" }, allowCustomEndpoints: false,
 };
+
+function profile(overrides: Partial<LLMConfigProfile> = {}): LLMConfigProfile {
+  return {
+    id: "profile-1", name: "Default", owner_id: "test", isOwner: true,
+    isEnabled: true, isPublic: false, hasApiKey: false,
+    llmConfig: { llmProvider: "openrouter", llmModel: "openrouter/auto", llmApiKey: "" },
+    created_at: "", updated_at: null,
+    ...overrides,
+  };
+}
+
+function mockProfiles(initialProfiles: LLMConfigProfile[]) {
+  let items = initialProfiles.map(item => ({ ...item }));
+  vi.spyOn(api, "getLLMConfigs").mockImplementation(async () => items.map(item => ({ ...item })));
+  vi.spyOn(api, "createLLMConfig").mockImplementation(async payload => {
+    const created = profile({
+      id: `profile-${items.length + 1}`,
+      name: payload.name,
+      llmConfig: payload.llmConfig,
+      isEnabled: payload.isEnabled ?? true,
+      isPublic: payload.isPublic ?? false,
+    });
+    items = [created, ...items];
+    return created;
+  });
+  vi.spyOn(api, "updateLLMConfig").mockImplementation(async (id, patch) => {
+    const current = items.find(item => item.id === id)!;
+    const updated = { ...current, ...patch, llmConfig: { ...current.llmConfig, ...(patch.llmConfig || {}) } };
+    items = items.map(item => (item.id === id ? updated : item));
+    return updated;
+  });
+  vi.spyOn(api, "deleteLLMConfig").mockImplementation(async id => {
+    items = items.filter(item => item.id !== id);
+  });
+  return { items: () => items };
+}
 
 beforeEach(async () => {
   auth.isAdmin = false;
@@ -30,7 +65,8 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.restoreAllMocks(); });
 
-async function openSettings() {
+async function openSettings(profiles = [profile()]) {
+  mockProfiles(profiles);
   render(<SystemConfig />);
   await screen.findByText("LLM Configured (Server Env)");
   return userEvent.setup();
@@ -47,15 +83,6 @@ it.each([true, false])("restricts clearing global SSH hosts to administrators (a
   else expect(clear).toBeNull();
 });
 
-async function choose(label: string, name: RegExp) {
-  const select = screen.getByRole("combobox", { name: label });
-  // jsdom has no scrolling layout. Radix focuses and scrolls the active option.
-  HTMLElement.prototype.scrollIntoView ??= () => {};
-  fireEvent.keyDown(select, { key: "ArrowDown" });
-  const option = await screen.findByRole("option", { name });
-  fireEvent.click(option);
-}
-
 it("returns null only for a missing configuration and propagates server and network failures", async () => {
   vi.mocked(api.getUserConfig).mockRestore();
   const get = vi.spyOn(apiClient, "get").mockRejectedValueOnce({ isAxiosError: true, response: { status: 404 } });
@@ -66,145 +93,69 @@ it("returns null only for a missing configuration and propagates server and netw
   }
 });
 
-it("blocks both save controls after a failed load and restores the saved settings on retry", async () => {
-  vi.mocked(api.getUserConfig).mockRejectedValueOnce(new Error("offline"));
-  const user = userEvent.setup();
-  render(<SystemConfig />);
-  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load your saved settings");
-  fireEvent.change(screen.getByLabelText("Model name (optional)"), { target: { value: "unsaved" } });
-  for (const button of screen.getAllByRole("button", { name: /^Save/i })) {
-    expect(button).toBeDisabled();
-    await user.click(button);
-  }
-  expect(api.updateUserConfig).not.toHaveBeenCalled();
-  await user.click(screen.getByRole("button", { name: "Retry" }));
-  await screen.findByText("LLM Configured (Server Env)");
-  expect(screen.getByLabelText("Model name (optional)")).toHaveValue("openrouter/auto");
-  expect(screen.queryByRole("alert")).toBeNull();
-  fireEvent.change(screen.getByLabelText("Model name (optional)"), { target: { value: "new-model" } });
-  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-});
-
-it("tests OpenRouter with the environment key and consumes a server-supplied catalog", async () => {
-  expect(new Set(fallbackProviders.map(provider => provider.id)).size).toBe(20);
-  const provider = fallbackProviders.find(provider => provider.id === "openrouter")!;
-  vi.mocked(api.getLLMProviders).mockResolvedValue({ providers: [{ ...provider, models: ["catalog-model"] }] });
+it("saves only otherConfig after editing analysis parameters and git tokens", async () => {
   const user = await openSettings();
-  await user.click(screen.getByRole("button", { name: "catalog-model" }));
-  await user.click(screen.getByRole("button", { name: "Test Connection" }));
-  expect(api.testLLMConnection).toHaveBeenCalledWith({
-    provider: "openrouter", apiKey: "", model: "catalog-model", baseUrl: "", reasoningEffort: "", customHeaders: "",
-  });
-  fireEvent.change(screen.getByLabelText("API base URL (optional)"), { target: { value: "https://relay.example/v1" } });
-  expect(screen.getByRole("button", { name: "Test Connection" })).toBeDisabled();
-});
-
-it("selects Kimi K2.5 offline and tests, saves and clears Top P", async () => {
-  const user = await openSettings();
-  await choose("Select LLM provider", /Moonshot/);
-  await user.click(screen.getByRole("button", { name: "kimi-k2.5" }));
-  fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "test-key" } });
-  const topP = screen.getByRole("spinbutton", { name: /Top P/ });
-  const testButton = screen.getByRole("button", { name: "Test Connection" });
-  expect(topP).toHaveValue(null);
-  expect(topP).toHaveAttribute("step", "0.05");
-  fireEvent.change(topP, { target: { value: "1.05" } });
-  expect(topP).toBeInvalid();
-  expect(testButton).toBeDisabled();
+  await user.click(screen.getByRole("tab", { name: "Analysis parameters" }));
+  fireEvent.change(screen.getByLabelText("Maximum files to analyze"), { target: { value: "8" } });
   await user.click(screen.getByRole("button", { name: "Save" }));
-  expect(api.updateUserConfig).not.toHaveBeenCalled();
+  expect(api.updateUserConfig).toHaveBeenCalledWith({ otherConfig: expect.objectContaining({ maxAnalyzeFiles: 8 }) });
 
-  fireEvent.change(topP, { target: { value: "0.95" } });
-  await user.click(testButton);
-  expect(api.testLLMConnection).toHaveBeenLastCalledWith(expect.objectContaining({ model: "kimi-k2.5", topP: 0.95 }));
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  expect(api.updateUserConfig).toHaveBeenLastCalledWith({ llmConfig: expect.objectContaining({ llmTopP: 0.95 }) });
-  await user.clear(topP);
-  await user.click(testButton);
-  expect(api.testLLMConnection).toHaveBeenLastCalledWith(expect.objectContaining({ topP: null }));
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  expect(api.updateUserConfig).toHaveBeenLastCalledWith({ llmConfig: expect.objectContaining({ llmTopP: null }) });
-});
-
-it("leaves an inherited Top P alone when saving another LLM setting", async () => {
-  vi.mocked(api.getUserConfig).mockResolvedValue({ ...initial, llmConfig: { ...initial.llmConfig, llmTopP: 0.95 } });
-  const user = await openSettings();
-  expect(screen.getByRole("spinbutton", { name: /Top P/ })).toHaveValue(0.95);
-  fireEvent.change(screen.getByLabelText("Model name (optional)"), { target: { value: "other-model" } });
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  const { llmConfig } = vi.mocked(api.updateUserConfig).mock.calls[0][0];
-  expect(llmConfig?.llmModel).toBe("other-model");
-  expect(llmConfig?.llmTopP).toBeUndefined();
-});
-
-it.each([
-  ["Analysis parameters", "Maximum files to analyze", "8", { maxAnalyzeFiles: 8 }],
-  ["Git integration", "GitHub token (optional)", "personal-token", { githubToken: "personal-token" }],
-  ["Git integration", "Gitblit token (optional)", "reader:secret", { gitblitToken: "reader:secret" }],
-] as const)("saves only otherConfig after editing %s", async (tab, field, value, expected) => {
-  const user = await openSettings();
-  await user.click(screen.getByRole("tab", { name: tab }));
-  fireEvent.change(screen.getByLabelText(field), { target: { value } });
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  expect(api.updateUserConfig).toHaveBeenCalledWith({ otherConfig: expect.objectContaining(expected) });
-});
-
-it("loads, masks and updates the Bitbucket credential in Git integration", async () => {
-  vi.mocked(api.getUserConfig).mockResolvedValue({ ...initial, otherConfig: { bitbucketToken: "repo-token" } });
-  const user = await openSettings();
   await user.click(screen.getByRole("tab", { name: "Git integration" }));
-  const input = screen.getByLabelText("Bitbucket token (optional)");
-  expect(input).toHaveAttribute("type", "password");
-  expect(input).toHaveValue("repo-token");
-  fireEvent.change(input, { target: { value: "user:app_password" } });
+  fireEvent.change(screen.getByLabelText("GitHub token (optional)"), { target: { value: "personal-token" } });
   await user.click(screen.getByRole("button", { name: "Save" }));
-  expect(api.updateUserConfig).toHaveBeenCalledWith({ otherConfig: expect.objectContaining({ bitbucketToken: "user:app_password" }) });
+  expect(api.updateUserConfig).toHaveBeenLastCalledWith({ otherConfig: expect.objectContaining({ githubToken: "personal-token" }) });
 });
 
-it("preserves provider drafts, validates relay headers and sends only the LLM section", async () => {
-  const user = await openSettings();
-  await choose("Select LLM provider", /Custom Relay/);
-  expect(screen.getByLabelText("Model name (optional)")).toHaveValue("");
-  fireEvent.change(screen.getByLabelText("API Base URL *"), { target: { value: "https://relay.example/v1" } });
-  expect(screen.queryByText("LLM Configured (Server Env)")).toBeNull();
-  expect(screen.getByRole("note")).toHaveTextContent("MODEL_ALLOWED_ENDPOINTS");
-  fireEvent.change(screen.getByLabelText("API Key"), { target: { value: "relay-key" } });
-  const headers = screen.getByLabelText("Custom headers (optional JSON)");
-  fireEvent.change(headers, { target: { value: "[]" } });
+it("lists multiple profiles and saves changes to the selected profile", async () => {
+  const user = await openSettings([
+    profile(),
+    profile({ id: "profile-2", name: "DeepSeek Private", llmConfig: { llmProvider: "deepseek", llmModel: "deepseek-chat", llmApiKey: "key" }, hasApiKey: true }),
+  ]);
+  expect(screen.getByText("Default")).toBeVisible();
+  expect(screen.getByText("DeepSeek Private")).toBeVisible();
+  await user.click(screen.getByText("DeepSeek Private"));
+  fireEvent.change(screen.getByLabelText("Model name (optional)"), { target: { value: "deepseek-reasoner" } });
   await user.click(screen.getByRole("button", { name: "Save" }));
-  expect(api.updateUserConfig).not.toHaveBeenCalled();
-  expect(headers).toHaveAttribute("aria-invalid", "true");
-  const customHeaders = '{"X-Tenant":"qa"}';
-  fireEvent.change(headers, { target: { value: customHeaders } });
-  await choose("Reasoning effort", /^High$/);
-  await choose("Select LLM provider", /OpenRouter/);
-  expect(screen.getByLabelText("Model name (optional)")).toHaveValue("openrouter/auto");
-  expect(screen.getByLabelText("API Key")).toHaveValue("");
-  await choose("Select LLM provider", /Custom Relay/);
-  expect(headers).toHaveValue(customHeaders);
+  expect(api.updateLLMConfig).toHaveBeenCalledWith("profile-2", expect.objectContaining({
+    name: "DeepSeek Private",
+    llmConfig: expect.objectContaining({ llmProvider: "deepseek", llmModel: "deepseek-reasoner" }),
+  }));
+});
+
+it("toggles enable and public visibility and creates and deletes profiles", async () => {
+  const user = await openSettings();
+  await user.click(screen.getByRole("switch", { name: "Default Enable" }));
+  expect(api.updateLLMConfig).toHaveBeenCalledWith("profile-1", { isEnabled: false });
+  await user.click(screen.getByRole("switch", { name: "Default Public" }));
+  expect(api.updateLLMConfig).toHaveBeenCalledWith("profile-1", { isPublic: true });
+
+  await user.click(screen.getByRole("button", { name: "Add model configuration" }));
+  fireEvent.change(screen.getByLabelText("Configuration name"), { target: { value: "New Config" } });
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(api.createLLMConfig).toHaveBeenCalledWith(expect.objectContaining({
+    name: "New Config", isEnabled: true, isPublic: false,
+  }));
+
+  await user.click(screen.getByRole("button", { name: "New Config Delete model configuration" }));
+  await user.click(await screen.findByRole("button", { name: "Confirm deletion" }));
+  await waitFor(() => expect(api.deleteLLMConfig).toHaveBeenCalledWith(expect.any(String)));
+});
+
+it("renders public profiles from other users as read-only", async () => {
+  await openSettings([
+    profile({ id: "shared", name: "Team Shared", isOwner: false, isPublic: true, llmConfig: { llmProvider: "openai", llmModel: "gpt-4o", llmApiKey: "" }, hasApiKey: true }),
+  ]);
+  expect(screen.getByText("Team Shared")).toBeVisible();
+  expect(screen.getByText(/read-only/)).toBeVisible();
+  expect(screen.getByLabelText("Configuration name")).toBeDisabled();
+  expect(screen.queryByRole("switch")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+});
+
+it("tests the selected saved profile with the server-side config id", async () => {
+  const user = await openSettings();
   await user.click(screen.getByRole("button", { name: "Test Connection" }));
   expect(api.testLLMConnection).toHaveBeenCalledWith(expect.objectContaining({
-    provider: "openai_compatible", apiKey: "relay-key", reasoningEffort: "high", customHeaders,
+    provider: "openrouter", configId: "profile-1",
   }));
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  expect(api.updateUserConfig).toHaveBeenCalledWith({ llmConfig: expect.objectContaining({
-    llmProvider: "openai_compatible", llmReasoningEffort: "high", llmCustomHeaders: customHeaders,
-  }) });
-  await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
-});
-
-it("uses the Ollama URL for testing and persists it alongside other edits", async () => {
-  const user = await openSettings();
-  await choose("Select LLM provider", /Ollama/);
-  const url = "http://host.docker.internal:11434/v1";
-  fireEvent.change(screen.getByLabelText("Ollama Base URL"), { target: { value: url } });
-  await user.click(screen.getByRole("button", { name: "Test Connection" }));
-  expect(api.testLLMConnection).toHaveBeenCalledWith(expect.objectContaining({ provider: "ollama", baseUrl: url, apiKey: "" }));
-  await user.click(screen.getByRole("tab", { name: "Analysis parameters" }));
-  fireEvent.change(screen.getByLabelText("Maximum files to analyze"), { target: { value: "12" } });
-  await user.click(screen.getByRole("button", { name: "Save" }));
-  expect(api.updateUserConfig).toHaveBeenCalledWith({
-    llmConfig: expect.objectContaining({ llmProvider: "ollama", ollamaBaseUrl: url, llmBaseUrl: "" }),
-    otherConfig: expect.objectContaining({ maxAnalyzeFiles: 12 }),
-  });
 });

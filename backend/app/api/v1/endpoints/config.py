@@ -5,8 +5,8 @@
 import json
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel, field_validator
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import AliasChoices, BaseModel, Field, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -20,8 +20,16 @@ from app.core.encryption import (
     without_embedding_key,
 )
 from app.db.session import get_db
+from app.models.llm_config import LLMConfigProfile
 from app.models.user import User
 from app.models.user_config import UserConfig
+from app.services.llm.config_profiles import (
+    decrypt_profile_config,
+    encrypt_profile_config,
+    load_accessible_profiles,
+    profile_accessible,
+    serialize_llm_profile,
+)
 from app.services.llm.factory import NATIVE_ONLY_PROVIDERS, LLMFactory
 from app.services.llm.service import LLMService, _clean_api_key
 from app.services.llm.types import (
@@ -353,6 +361,145 @@ async def delete_my_config(
     return {"message": "配置已删除"}
 
 
+# ==================== 多模型配置管理 ====================
+
+
+class LLMConfigProfileCreate(BaseModel):
+    """创建模型配置"""
+
+    name: str
+    llmConfig: LLMConfigSchema
+    isEnabled: bool = Field(
+        True, validation_alias=AliasChoices("isEnabled", "is_enabled")
+    )
+    isPublic: bool = Field(
+        False, validation_alias=AliasChoices("isPublic", "is_public")
+    )
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str) -> str:
+        name = (value or "").strip()
+        if not name:
+            raise ValueError("配置名称不能为空")
+        if len(name) > 100:
+            raise ValueError("配置名称不能超过100个字符")
+        return name
+
+
+class LLMConfigProfileUpdate(BaseModel):
+    """更新模型配置"""
+
+    name: str | None = None
+    llmConfig: LLMConfigSchema | None = None
+    isEnabled: bool | None = Field(
+        None, validation_alias=AliasChoices("isEnabled", "is_enabled")
+    )
+    isPublic: bool | None = Field(
+        None, validation_alias=AliasChoices("isPublic", "is_public")
+    )
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        name = value.strip()
+        if not name:
+            raise ValueError("配置名称不能为空")
+        if len(name) > 100:
+            raise ValueError("配置名称不能超过100个字符")
+        return name
+
+
+async def _owned_profile_or_raise(
+    db: AsyncSession, profile_id: str, user: User
+) -> LLMConfigProfile:
+    profile = await db.get(LLMConfigProfile, profile_id)
+    if profile is None:
+        raise HTTPException(status_code=404, detail="模型配置不存在")
+    if profile.owner_id != user.id:
+        raise HTTPException(status_code=403, detail="无权修改该模型配置")
+    return profile
+
+
+@router.get("/llm-configs")
+async def list_llm_configs(
+    enabled_only: bool = False,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> Any:
+    """列出当前用户可见的模型配置（自己的与公开的）。"""
+    profiles = await load_accessible_profiles(db, current_user.id)
+    if enabled_only:
+        profiles = [profile for profile in profiles if profile.is_enabled]
+    return {"configs": [serialize_llm_profile(profile, current_user.id) for profile in profiles]}
+
+
+@router.post("/llm-configs")
+async def create_llm_config(
+    config_in: LLMConfigProfileCreate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> Any:
+    """创建一份新的模型配置。"""
+    llm_data = config_in.llmConfig.model_dump(exclude_none=True)
+    profile = LLMConfigProfile(
+        owner_id=current_user.id,
+        name=config_in.name,
+        llm_config=encrypt_profile_config(llm_data),
+        is_enabled=config_in.isEnabled,
+        is_public=config_in.isPublic,
+    )
+    db.add(profile)
+    await db.commit()
+    await db.refresh(profile)
+    return serialize_llm_profile(profile, current_user.id)
+
+
+@router.put("/llm-configs/{profile_id}")
+async def update_llm_config(
+    profile_id: str,
+    config_in: LLMConfigProfileUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> Any:
+    """更新自己的模型配置。"""
+    profile = await _owned_profile_or_raise(db, profile_id, current_user)
+    if config_in.name is not None:
+        profile.name = config_in.name
+    if config_in.isEnabled is not None:
+        profile.is_enabled = config_in.isEnabled
+    if config_in.isPublic is not None:
+        profile.is_public = config_in.isPublic
+    if config_in.llmConfig is not None:
+        existing = decrypt_profile_config(profile)
+        incoming = config_in.llmConfig.model_dump(exclude_none=True)
+        if (
+            "llmTopP" in config_in.llmConfig.model_fields_set
+            and config_in.llmConfig.llmTopP is None
+        ):
+            existing.pop("llmTopP", None)
+        existing.update(incoming)
+        profile.llm_config = encrypt_profile_config(existing)
+    await db.commit()
+    await db.refresh(profile)
+    return serialize_llm_profile(profile, current_user.id)
+
+
+@router.delete("/llm-configs/{profile_id}")
+async def delete_llm_config(
+    profile_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> Any:
+    """删除自己的模型配置。"""
+    profile = await _owned_profile_or_raise(db, profile_id, current_user)
+    await db.delete(profile)
+    await db.commit()
+    return {"message": "模型配置已删除"}
+
+
 class LLMTestRequest(BaseModel):
     """LLM测试请求"""
 
@@ -363,6 +510,12 @@ class LLMTestRequest(BaseModel):
     reasoningEffort: ReasoningEffort | None = None
     topP: OptionalTopP = None
     customHeaders: str | None = None
+    configId: str | None = Field(
+        None,
+        validation_alias=AliasChoices(
+            "configId", "llmConfigId", "llm_config_id", "profileId", "profile_id"
+        ),
+    )
 
     _check_headers = field_validator("customHeaders", mode="before")(_header_string)
 
@@ -398,15 +551,21 @@ async def test_llm_connection(
     # 解析用户配置
     saved_llm_config = {}
     saved_other_config = {}
-    if user_config_record:
-        if user_config_record.llm_config:
-            saved_llm_config = decrypt_config(
-                json.loads(user_config_record.llm_config), SENSITIVE_LLM_FIELDS
-            )
-        if user_config_record.other_config:
-            saved_other_config = decrypt_config(
-                json.loads(user_config_record.other_config), SENSITIVE_OTHER_FIELDS
-            )
+    if user_config_record and user_config_record.other_config:
+        saved_other_config = decrypt_config(
+            json.loads(user_config_record.other_config), SENSITIVE_OTHER_FIELDS
+        )
+    if request.configId:
+        profile = await db.get(LLMConfigProfile, request.configId)
+        if profile is None:
+            raise HTTPException(status_code=404, detail="模型配置不存在")
+        if not profile_accessible(profile, current_user.id):
+            raise HTTPException(status_code=403, detail="无权使用该模型配置")
+        saved_llm_config = decrypt_profile_config(profile)
+    elif user_config_record and user_config_record.llm_config:
+        saved_llm_config = decrypt_config(
+            json.loads(user_config_record.llm_config), SENSITIVE_LLM_FIELDS
+        )
 
     # 从保存的配置中获取参数（用于调试显示）
     saved_timeout_ms = saved_llm_config.get("llmTimeout", settings.LLM_TIMEOUT * 1000)

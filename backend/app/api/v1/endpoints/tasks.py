@@ -85,6 +85,7 @@ class AuditTaskSchema(BaseModel):
     branch_name: str | None = None
     exclude_patterns: str | None = None
     scan_config: str | None = None
+    llm_config_id: str | None = None
     total_files: int = 0
     scanned_files: int = 0
     total_lines: int = 0

@@ -20,12 +20,7 @@ from sqlalchemy import and_, delete, func, insert, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # isort: split
-from app.core.encryption import (
-    SENSITIVE_LLM_FIELDS,
-    SENSITIVE_OTHER_FIELDS,
-    decrypt_config,
-    decrypt_sensitive_data,
-)
+from app.core.encryption import decrypt_sensitive_data
 from app.core.permissions import ProjectPermission, user_has_project_permission_by_id
 from app.models.agent_task import (
     AgentCheckpoint,
@@ -42,9 +37,13 @@ from app.models.agent_task import (
     VerificationTier,
 )
 from app.models.project import Project
-from app.models.user_config import UserConfig
 from app.services.git_ssh_service import GitSSHOperations
 from app.services.llm import LLMError, LLMService
+from app.services.llm.config_profiles import (
+    LLMConfigAccessError,
+    load_legacy_other_config,
+    resolve_llm_config,
+)
 from app.services.llm.factory import LLMFactory
 from app.services.llm.types import FatalLLMError
 from app.services.report_locale import ReportLocale
@@ -1244,23 +1243,32 @@ def _keep_committed_progress(selected: dict, latest: dict) -> dict:
 
 
 async def _load_user_config_bundle(
-    session_factory: Callable, user_id: str | None
+    session_factory: Callable,
+    user_id: str | None,
+    llm_profile_id: str | None = None,
 ) -> dict[str, Any]:
     if not user_id:
         return {"llmConfig": {}, "otherConfig": {}}
     async with session_factory() as db:
-        result = await db.execute(select(UserConfig).where(UserConfig.user_id == user_id))
-        row = result.scalar_one_or_none()
-        if row is None:
-            return {"llmConfig": {}, "otherConfig": {}}
         try:
-            llm_cfg = decrypt_config(json.loads(row.llm_config or "{}"), SENSITIVE_LLM_FIELDS)
-        except Exception:
-            llm_cfg = {}
-        try:
-            other_cfg = decrypt_config(json.loads(row.other_config or "{}"), SENSITIVE_OTHER_FIELDS)
+            other_cfg = await load_legacy_other_config(db, user_id)
         except Exception:
             other_cfg = {}
+        llm_cfg: dict[str, Any] = {}
+        try:
+            if llm_profile_id:
+                llm_cfg, _ = await resolve_llm_config(
+                    db, user_id, llm_profile_id, require_enabled=False
+                )
+            else:
+                llm_cfg, _ = await resolve_llm_config(db, user_id, None)
+        except LLMConfigAccessError:
+            try:
+                llm_cfg, _ = await resolve_llm_config(db, user_id, None)
+            except LLMConfigAccessError:
+                llm_cfg = {}
+        except Exception:
+            llm_cfg = {}
         return {"llmConfig": llm_cfg, "otherConfig": other_cfg}
 
 
@@ -1497,9 +1505,12 @@ async def run_v2_task_worker(
                 else "sandbox",
                 "branch_name": task.branch_name,
                 "created_by": task.created_by,
+                "llm_config_id": task.llm_config_id,
             }
 
-        user_bundle = await _load_user_config_bundle(session_factory, task_meta["created_by"])
+        user_bundle = await _load_user_config_bundle(
+            session_factory, task_meta["created_by"], task_meta["llm_config_id"]
+        )
         other_cfg = user_bundle.get("otherConfig", {})
         ssh_private_key = None
         if project.repository_type == "gitblit" and GitSSHOperations.is_ssh_url(

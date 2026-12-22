@@ -66,6 +66,12 @@ const entries = [
     visible: true,
   },
   {
+    titleKey: "common:systemSettings",
+    path: "/system-settings",
+    page: "SystemSettings",
+    visible: true,
+  },
+  {
     titleKey: "common:userManagement",
     path: "/admin",
     page: "AdminDashboard",

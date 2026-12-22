@@ -28,6 +28,7 @@ from app.db.session import get_db
 from app.models.agent_task import AgentFinding, AgentTask, AuditSastSignal, AuditSlice
 from app.models.analysis import InstantAnalysis
 from app.models.audit import AuditIssue, AuditTask
+from app.models.llm_config import LLMConfigProfile
 from app.models.project import Project, ProjectMember
 from app.models.user import User
 from app.models.user_config import UserConfig
@@ -753,7 +754,7 @@ async def clear_database(
             await db.delete(analysis)
         deleted_count["analyses"] = len(analyses)
 
-        # 5. 删除用户配置
+        # 5. 删除用户配置与模型配置
         config_result = await db.execute(
             select(UserConfig).where(UserConfig.user_id == current_user.id)
         )
@@ -761,6 +762,13 @@ async def clear_database(
         if config:
             await db.delete(config)
             deleted_count["config"] = 1
+        profiles_result = await db.execute(
+            select(LLMConfigProfile).where(LLMConfigProfile.owner_id == current_user.id)
+        )
+        profiles = profiles_result.scalars().all()
+        for profile in profiles:
+            await db.delete(profile)
+        deleted_count["llm_configs"] = len(profiles)
 
         # 6. 删除用户的项目成员关系（作为成员）
         members_result = await db.execute(

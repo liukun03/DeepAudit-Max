@@ -19,6 +19,7 @@ const pages = {
   TaskDetail: lazy(() => import("@/pages/TaskDetail")),
   AgentAudit: lazy(() => import("@/pages/AgentAudit")),
   AdminDashboard: lazy(() => import("@/pages/AdminDashboard")),
+  SystemSettings: lazy(() => import("@/pages/SystemSettings")),
   Settings: lazy(() => import("@/pages/Settings")),
   Account: lazy(() => import("@/pages/Account")),
   AuditRules: lazy(() => import("@/pages/AuditRules")),

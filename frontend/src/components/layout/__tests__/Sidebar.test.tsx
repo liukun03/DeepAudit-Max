@@ -10,12 +10,20 @@ const auth = { isAdmin: true, isLoading: false };
 vi.mock("@/shared/context/AuthContext", () => ({ useAuth: () => auth }));
 beforeEach(() => { auth.isAdmin = true; auth.isLoading = false; });
 
-it("keeps personal settings visible but hides user management for members", () => {
+it("keeps settings visible but hides admin menus for members", () => {
   auth.isAdmin = false;
   const nav = within(renderSidebar(false));
   expect(nav.queryByRole("link", { name: i18n.t("common:userManagement") })).toBeNull();
   expect(nav.getByRole("link", { name: i18n.t("common:personalSettings") })).toHaveAttribute("href", "/settings");
+  expect(nav.getByRole("link", { name: i18n.t("common:systemSettings") })).toHaveAttribute("href", "/system-settings");
   expect(routeMetadata.filter(route => route.adminOnly).map(route => route.path)).toEqual(["/admin"]);
+});
+
+it("shows the system settings menu to administrators", () => {
+  auth.isAdmin = true;
+  const nav = within(renderSidebar(false));
+  expect(nav.getByRole("link", { name: i18n.t("common:systemSettings") })).toHaveAttribute("href", "/system-settings");
+  expect(nav.getByRole("link", { name: i18n.t("common:userManagement") })).toHaveAttribute("href", "/admin");
 });
 
 it.each([true, false])("waits for the profile and guards a direct /admin visit with admin=%s", async isAdmin => {

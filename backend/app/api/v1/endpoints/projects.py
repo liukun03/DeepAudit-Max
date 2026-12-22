@@ -26,7 +26,6 @@ from sqlalchemy.orm import selectinload
 from app.api import deps
 from app.core.config import settings
 from app.core.encryption import (
-    SENSITIVE_LLM_FIELDS,
     SENSITIVE_OTHER_FIELDS,
     decrypt_config,
     decrypt_sensitive_data,
@@ -47,6 +46,7 @@ from app.models.user import User
 from app.models.user_config import UserConfig
 from app.services.archive import MAX_ARCHIVE_BYTES
 from app.services.git_ssh_service import GitSSHOperations
+from app.services.llm.config_profiles import LLMConfigAccessError, load_user_config_dict
 from app.services.scanner import (
     get_bitbucket_branches,
     get_bitbucket_files,
@@ -597,6 +597,7 @@ class ScanRequest(BaseModel):
     branch_name: str | None = None
     rule_set_id: str | None = None
     prompt_template_id: str | None = None
+    llm_config_id: str | None = None
 
 
 @router.post("/{id}/scan")
@@ -621,6 +622,14 @@ async def scan_project(
     branch_name = scan_request.branch_name if scan_request else None
     exclude_patterns = scan_request.exclude_patterns if scan_request else None
 
+    llm_config_id = scan_request.llm_config_id if scan_request else None
+
+    # 获取用户配置（包含解密敏感字段，支持指定模型配置）
+    try:
+        user_config = await load_user_config_dict(db, current_user.id, llm_config_id)
+    except LLMConfigAccessError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
     # Create Task Record
     task = AuditTask(
         project_id=project.id,
@@ -634,21 +643,6 @@ async def scan_project(
     db.add(task)
     await db.commit()
     await db.refresh(task)
-
-    # 获取用户配置（包含解密敏感字段）
-    result = await db.execute(select(UserConfig).where(UserConfig.user_id == current_user.id))
-    config = result.scalar_one_or_none()
-    user_config = {}
-    if config:
-        llm_config = json.loads(config.llm_config) if config.llm_config else {}
-        other_config = json.loads(config.other_config) if config.other_config else {}
-        # 解密敏感字段
-        llm_config = decrypt_config(llm_config, SENSITIVE_LLM_FIELDS)
-        other_config = decrypt_config(other_config, SENSITIVE_OTHER_FIELDS)
-        user_config = {
-            "llmConfig": llm_config,
-            "otherConfig": other_config,
-        }
 
     # 将扫描配置注入到 user_config 中，以便 scan_repo_task 使用
     if scan_request:

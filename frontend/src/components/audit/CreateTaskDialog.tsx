@@ -67,6 +67,7 @@ import { isRepositoryProject, isZipProject } from "@/shared/utils/projectUtils";
 import { useAuth } from "@/shared/context/AuthContext";
 import { getProjectCapabilities } from "@/shared/utils/permissions";
 import type { Project } from "@/shared/types";
+import type { LLMConfigProfile } from "@/shared/api/llmConfig";
 
 interface CreateTaskDialogProps {
   open: boolean;
@@ -118,6 +119,8 @@ export default function CreateTaskDialog({
   const [promptTemplates, setPromptTemplates] = useState<PromptTemplate[]>([]);
   const [selectedRuleSetId, setSelectedRuleSetId] = useState<string>("");
   const [selectedPromptTemplateId, setSelectedPromptTemplateId] = useState<string>("");
+  const [llmConfigs, setLLMConfigs] = useState<LLMConfigProfile[]>([]);
+  const [selectedLLMConfigId, setSelectedLLMConfigId] = useState<string>("");
 
   const { user } = useAuth();
   const { projects: available, loading, loadProjects } = useProjects();
@@ -188,6 +191,21 @@ export default function CreateTaskDialog({
     };
     loadRulesAndPrompts();
   }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    const loadConfigs = api.getLLMConfigs?.({ enabled_only: true });
+    Promise.resolve(loadConfigs ?? [])
+      .then(items => {
+        if (!active) return;
+        setLLMConfigs(items);
+        setSelectedLLMConfigId(previous =>
+          previous && items.some(item => item.id === previous) ? previous : (items[0]?.id || ""));
+      })
+      .catch(() => { if (active) setLLMConfigs([]); });
+    return () => { active = false; };
+  }, [open]);
 
   useEffect(() => {
     if (open) {
@@ -263,6 +281,7 @@ export default function CreateTaskDialog({
           exclude_patterns: excludePatterns,
           target_files: selectedFiles,
           target_vulnerabilities: vulnerabilities.length ? vulnerabilities : undefined,
+          ...(selectedLLMConfigId && { llm_config_id: selectedLLMConfigId }),
         });
 
         onOpenChange(false);
@@ -285,6 +304,7 @@ export default function CreateTaskDialog({
             filePaths: selectedFiles,
             ruleSetId: selectedRuleSetId || undefined,
             promptTemplateId: selectedPromptTemplateId || undefined,
+            llmConfigId: selectedLLMConfigId || undefined,
           });
         } else if (canManageSource && zipState.zipFile) {
           taskId = await scanZipFile({
@@ -294,6 +314,7 @@ export default function CreateTaskDialog({
             createdBy: user?.id,
             ruleSetId: selectedRuleSetId || undefined,
             promptTemplateId: selectedPromptTemplateId || undefined,
+            llmConfigId: selectedLLMConfigId || undefined,
           });
         } else {
           toast.error(translate("audit:uploadAZipFile"));
@@ -313,6 +334,7 @@ export default function CreateTaskDialog({
           filePaths: selectedFiles,
           ruleSetId: selectedRuleSetId || undefined,
           promptTemplateId: selectedPromptTemplateId || undefined,
+          llmConfigId: selectedLLMConfigId || undefined,
         });
       }
 
@@ -473,6 +495,32 @@ export default function CreateTaskDialog({
                     uploading={uploading}
                   />
                 )}
+
+                {/* 模型配置选择 */}
+                <div className="space-y-1.5 p-3 border border-border rounded bg-emerald-50 dark:bg-emerald-950/20">
+                  <label className="block text-xs font-mono font-bold text-muted-foreground uppercase">
+                    {translate("system:selectModelConfig")}
+                  </label>
+                  <Select
+                    value={selectedLLMConfigId}
+                    onValueChange={setSelectedLLMConfigId}
+                    disabled={creating || llmConfigs.length === 0}
+                  >
+                    <SelectTrigger aria-label={translate("system:selectModelConfig")} className="h-9 cyber-input text-xs">
+                      <SelectValue placeholder={translate(
+                        llmConfigs.length ? "system:selectModelConfig" : "system:noEnabledModelConfigs"
+                      )} />
+                    </SelectTrigger>
+                    <SelectContent className="cyber-dialog border-border">
+                      {llmConfigs.map(config => (
+                        <SelectItem key={config.id} value={config.id} className="font-mono text-xs">
+                          {config.name}
+                          {config.isPublic && !config.isOwner ? ` · ${translate("system:publicConfig")}` : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
 
                 {/* Agent 引擎与预算配置 - 与 Agent 审计页新建弹窗保持一致 */}
                 {auditMode === "agent" && (

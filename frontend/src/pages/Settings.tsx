@@ -4,10 +4,8 @@
  */
 
 import { useTranslation } from "react-i18next";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DatabaseManager } from "@/components/database/DatabaseManager";
-import { SystemConfig } from "@/components/system/SystemConfig";
-import { Settings, Database, Terminal } from "lucide-react";
+import { Terminal } from "lucide-react";
 
 export default function SettingsPage() {
   const { t: translate } = useTranslation();
@@ -26,35 +24,10 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {/* Main Content Tabs */}
-      <Tabs defaultValue="config" className="w-full relative z-10">
-        <TabsList className="grid w-full grid-cols-2 bg-muted border border-border p-1 h-auto gap-1 rounded-lg mb-6">
-          <TabsTrigger
-            value="config"
-            className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground font-mono font-bold uppercase h-auto min-h-11 py-2 text-muted-foreground motion-reduce:transition-none whitespace-normal rounded text-sm flex items-center gap-2"
-          >
-            <Settings className="w-4 h-4" />
-            {translate("system:modelAndRepository")}
-          </TabsTrigger>
-          <TabsTrigger
-            value="data"
-            className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground font-mono font-bold uppercase h-auto min-h-11 py-2 text-muted-foreground motion-reduce:transition-none whitespace-normal rounded text-sm flex items-center gap-2"
-          >
-            <Database className="w-4 h-4" />
-            {translate("system:personalData")}
-          </TabsTrigger>
-        </TabsList>
-
-        {/* System Config */}
-        <TabsContent value="config" className="data-[state=active]:flex flex-col gap-6">
-          <SystemConfig />
-        </TabsContent>
-
-        {/* Data Management */}
-        <TabsContent value="data" className="space-y-6">
-          <DatabaseManager />
-        </TabsContent>
-      </Tabs>
+      {/* Personal data management */}
+      <div className="relative z-10 space-y-6">
+        <DatabaseManager />
+      </div>
     </div>
   );
 }

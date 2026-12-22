@@ -210,6 +210,7 @@ export interface CreateAuditTaskForm {
     rule_set_id?: string;
     prompt_template_id?: string;
   };
+  llm_config_id?: string;
 }
 
 export interface InstantAnalysisForm {

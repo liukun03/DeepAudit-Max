@@ -12,6 +12,7 @@ export async function scanZipFile(params: {
   filePaths?: string[];
   ruleSetId?: string;
   promptTemplateId?: string;
+  llmConfigId?: string;
 }): Promise<string> {
   const formData = new FormData();
   formData.append("file", params.zipFile);
@@ -23,6 +24,7 @@ export async function scanZipFile(params: {
     exclude_patterns: params.excludePatterns || [],
     rule_set_id: params.ruleSetId,
     prompt_template_id: params.promptTemplateId,
+    ...(params.llmConfigId && { llm_config_id: params.llmConfigId }),
   };
   formData.append("scan_config", JSON.stringify(scanConfig));
 
@@ -45,6 +47,7 @@ export async function scanStoredZipFile(params: {
   filePaths?: string[];
   ruleSetId?: string;
   promptTemplateId?: string;
+  llmConfigId?: string;
 }): Promise<string> {
   const scanRequest = {
     file_paths: params.filePaths,
@@ -52,6 +55,7 @@ export async function scanStoredZipFile(params: {
     exclude_patterns: params.excludePatterns || [],
     rule_set_id: params.ruleSetId,
     prompt_template_id: params.promptTemplateId,
+    ...(params.llmConfigId && { llm_config_id: params.llmConfigId }),
   };
   const res = await apiClient.post(`/scan/scan-stored-zip`, scanRequest, {
     params: { project_id: params.projectId },

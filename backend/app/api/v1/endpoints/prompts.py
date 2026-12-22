@@ -278,22 +278,18 @@ async def test_prompt_template(
     current_user: User = Depends(deps.get_current_user),
 ) -> Any:
     """测试提示词效果"""
-    from app.core.encryption import SENSITIVE_LLM_FIELDS, decrypt_config
-    from app.models.user_config import UserConfig
     from app.services.llm.service import LLMService
 
     start_time = time.time()
 
     try:
-        # 获取用户配置
-        user_config = {}
-        result_config = await db.execute(
-            select(UserConfig).where(UserConfig.user_id == current_user.id)
-        )
-        config = result_config.scalar_one_or_none()
-        if config:
-            llm_config = json.loads(config.llm_config or "{}")
-            user_config = {"llmConfig": decrypt_config(llm_config, SENSITIVE_LLM_FIELDS)}
+        # 获取用户配置（使用默认启用的模型配置，兼容旧版单配置）
+        from app.services.llm.config_profiles import LLMConfigAccessError, load_user_config_dict
+
+        try:
+            user_config = await load_user_config_dict(db, current_user.id)
+        except LLMConfigAccessError:
+            user_config = {}
         # 创建使用用户配置的LLM服务实例
         llm_service = LLMService(user_config=user_config)
 

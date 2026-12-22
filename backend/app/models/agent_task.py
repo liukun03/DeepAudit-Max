@@ -180,6 +180,11 @@ class AgentTask(Base):
     blackboard_notes = relationship("AuditBlackboardNote", back_populates="task", cascade="all, delete-orphan")
     tree_nodes = relationship("AgentTreeNode", back_populates="task", cascade="all, delete-orphan")
     
+    @property
+    def llm_config_id(self) -> str | None:
+        data = self.llm_config
+        return data.get("profile_id") if isinstance(data, dict) else None
+
     def __repr__(self):
         return f"<AgentTask {self.id} - {self.status}>"
     

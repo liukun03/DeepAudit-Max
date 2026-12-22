@@ -141,6 +141,7 @@ export interface AgentTask {
 
   // 错误信息
   error_message: string | null;
+  llm_config_id?: string | null;
 }
 
 export interface AgentFinding {
@@ -231,6 +232,7 @@ export interface CreateAgentTaskRequest {
   max_iterations?: number;
   token_budget?: number;
   timeout_seconds?: number;
+  llm_config_id?: string;
 }
 
 export interface AgentTaskSummary {
