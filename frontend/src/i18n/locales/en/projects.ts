@@ -7,7 +7,7 @@ export default {
   "myProjects": "My projects",
   "members": "Members",
   "addMember": "Add member",
-  "memberQuery": "Search by name or enter an email",
+  "memberQuery": "Search by name, username, or email",
   "memberRole": "Project role",
   "memberRoleFor": "Project role for {{name}}",
   "joined": "Joined {{date}}",

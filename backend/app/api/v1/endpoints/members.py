@@ -20,6 +20,7 @@ class MemberCandidateSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    username: str | None = None
     email: str | None = None
     full_name: str | None = None
     avatar_url: str | None = None
@@ -90,14 +91,18 @@ async def get_member_candidates(
     pattern = f"%{escaped}%"
     existing = select(ProjectMember.user_id).where(ProjectMember.project_id == project_id)
     result = await db.execute(
-        select(User.id, User.email, User.full_name, User.avatar_url)
+        select(User.id, User.username, User.email, User.full_name, User.avatar_url)
         .where(
             User.is_active.is_(True),
             User.id != project.owner_id,
             User.id.not_in(existing),
-            or_(User.email.ilike(pattern, escape="\\"), User.full_name.ilike(pattern, escape="\\")),
+            or_(
+                User.username.ilike(pattern, escape="\\"),
+                User.email.ilike(pattern, escape="\\"),
+                User.full_name.ilike(pattern, escape="\\"),
+            ),
         )
-        .order_by(User.email)
+        .order_by(User.username, User.email)
         .limit(limit)
     )
     return result.all()

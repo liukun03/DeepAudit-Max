@@ -21,7 +21,10 @@ import type { MemberCandidate, MemberRole, Project, ProjectMember } from "@/shar
 import { getProjectCapabilities, getProjectRole, projectRoleLabels } from "@/shared/utils/permissions";
 
 function Identity({ person, id }: { person?: MemberCandidate | null; id: string }) {
-  const name = person?.full_name || person?.email || id;
+  const name = person?.full_name || person?.username || person?.email || id;
+  const secondary = [person?.username, person?.email].filter(
+    (value): value is string => Boolean(value) && value !== name,
+  );
   return <div className="flex min-w-0 flex-1 items-center gap-3">
     <Avatar className="size-9">
       <AvatarImage src={person?.avatar_url ?? undefined} alt="" />
@@ -29,7 +32,7 @@ function Identity({ person, id }: { person?: MemberCandidate | null; id: string 
     </Avatar>
     <div className="min-w-0 text-left">
       <p className="break-words text-sm font-semibold">{name}</p>
-      {person?.full_name && person.email && <p className="break-all text-xs text-muted-foreground">{person.email}</p>}
+      {secondary.length > 0 && <p className="break-all text-xs text-muted-foreground">{secondary.join(" · ")}</p>}
     </div>
   </div>;
 }
@@ -89,7 +92,7 @@ function AddMemberDialog({ projectId, roles, busy, close, add }: {
               className="flex w-full p-3 hover:bg-muted focus-visible:bg-primary/10 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary motion-safe:transition-colors"
               onClick={() => {
                 setSelected(candidate);
-                setQuery(candidate.email || candidate.full_name || candidate.id);
+                setQuery(candidate.email || candidate.username || candidate.full_name || candidate.id);
               }}>
               <Identity person={candidate} id={candidate.id} />
             </button>)}
@@ -122,7 +125,7 @@ export function ProjectMembersTab({ project }: { project: Project }) {
   const [busy, setBusy] = useState(false);
   const canModify = (member: ProjectMember) => canManage && member.user_id !== project.owner_id &&
     (member.role !== "admin" || canAssignAdmin);
-  const name = (member: ProjectMember) => member.user?.email || member.user?.full_name || member.user_id;
+  const name = (member: ProjectMember) => member.user?.email || member.user?.username || member.user?.full_name || member.user_id;
 
   async function change(request: () => Promise<unknown>, message: string) {
     if (busy || !canManage) return;

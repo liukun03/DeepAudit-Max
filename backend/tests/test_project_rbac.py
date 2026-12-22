@@ -257,7 +257,7 @@ async def test_member_permissions_and_candidates(actor, rbac_client):
     if actor in MANAGE:
         rows = candidates.json()
         assert {row["id"] for row in rows} == {"outsider", "system_admin"}
-        assert all(set(row) == {"id", "email", "full_name", "avatar_url"} for row in rows)
+        assert all(set(row) == {"id", "username", "email", "full_name", "avatar_url"} for row in rows)
     added = await rbac_client.post(
         base + "/members", json={"email": "OUTSIDER@example.org", "role": "viewer"}
     )
@@ -279,9 +279,13 @@ async def test_member_validation_search_and_project_admin_boundaries(
     candidates = "/projects/repo/member-candidates"
     _login(rbac_client, "owner")
     async with rbac_sessions() as db:
-        await db.execute(update(User).where(User.id == "outsider").values(full_name=r"QA%_\Team"))
+        await db.execute(
+            update(User).where(User.id == "outsider").values(
+                full_name=r"QA%_\Team", username="unique_member"
+            )
+        )
         await db.commit()
-    for query in ("a%", "%_", "_\\", r"\T"):
+    for query in ("a%", "%_", "_\\", r"\T", "unique"):
         response = await rbac_client.get(candidates, params={"q": query})
         assert [item["id"] for item in response.json()] == ["outsider"]
     for params in ({"q": "a"}, {"q": "q" * 101}, {"q": "ab", "limit": 21}, {"q": "ab", "limit": 0}):
