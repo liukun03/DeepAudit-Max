@@ -21,7 +21,6 @@ import {
     Trash2,
     ChevronLeft,
     ChevronRight,
-    Github,
     UserCircle,
     Shield,
     MessageSquare,
@@ -285,21 +284,14 @@ export default function Sidebar({ collapsed, setCollapsed }: SidebarProps) {
                             )}
                         </Link>
 
-                        {/* GitHub & Status Row */}
+                        {/* Version & Status Row */}
                         <div className={`flex items-center ${collapsed ? 'flex-col gap-2' : 'justify-between'} px-3 py-2`}>
-                            <a
-                                href="https://github.com/lintsinghua/DeepAudit"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center gap-2 transition-all duration-300 group"
+                            <span
+                                className="flex items-center gap-2"
                                 style={{ color: 'var(--cyber-text-muted)' }}
-                                title="GitHub"
                             >
-                                <Github className="w-[18px] h-[18px] group-hover:text-primary transition-colors" />
-                                {!collapsed && (
-                                    <span className="text-xs font-mono text-muted-foreground">v{version}</span>
-                                )}
-                            </a>
+                                <span className="text-xs font-mono text-muted-foreground whitespace-nowrap">v{version}</span>
+                            </span>
 
                             {!collapsed && (
                                 <div className="flex items-center gap-2">
