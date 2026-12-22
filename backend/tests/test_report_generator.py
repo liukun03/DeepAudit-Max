@@ -7,11 +7,15 @@ from html.parser import HTMLParser
 from unittest.mock import patch
 
 import pytest
+
 from app.services.report_generator import ReportGenerator
 
 
 def test_task_pdf_renders_untrusted_values_as_text_and_only_fetches_its_logo():
-    from weasyprint import HTML
+    try:
+        from weasyprint import HTML
+    except Exception as exc:
+        pytest.skip(f"WeasyPrint unavailable: {exc}")
 
     class ReportText(HTMLParser):
         def __init__(self):
@@ -183,7 +187,10 @@ class TestProcessIssues:
     ],
 )
 def test_english_pdf(generate, args, title, detail):
-    from weasyprint import HTML
+    try:
+        from weasyprint import HTML
+    except Exception as exc:
+        pytest.skip(f"WeasyPrint unavailable: {exc}")
 
     with patch("weasyprint.HTML", wraps=HTML) as render:
         pdf = generate(*args, locale="en-US")

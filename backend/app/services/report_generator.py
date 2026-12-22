@@ -5,15 +5,23 @@
 import base64
 import html
 import io
+import logging
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 from datetime import datetime
+from pathlib import Path
 from typing import Any
+
+from jinja2 import Template
+from markupsafe import Markup
 
 from app.services.report_locale import ReportLocale
 from app.services.task_markdown_report import build_task_markdown_report
-from jinja2 import Template
-from markupsafe import Markup
+
+logger = logging.getLogger(__name__)
 
 
 class ReportGenerator:
@@ -21,6 +29,8 @@ class ReportGenerator:
     基于 HTML/CSS 的专业 PDF 报告生成器
     风格：严谨、高密度、企业级审计报告风格
     """
+
+    _weasyprint_unavailable = False
 
     # --- HTML 模板 ---
     _TEMPLATE = """
@@ -38,7 +48,7 @@ class ReportGenerator:
                     vertical-align: middle;
                 }
                 @top-right {
-                    content: "DeepAudit Audit Report";
+                    content: "QZAUDIT Audit Report";
                     font-size: 8pt;
                     color: #666;
                     font-family: sans-serif;
@@ -482,24 +492,71 @@ class ReportGenerator:
         return processed
 
     @classmethod
+    def _find_pdf_browser(cls) -> str | None:
+        configured = os.environ.get("REPORT_PDF_CHROME_BIN")
+        candidates = [
+            configured,
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+            shutil.which("google-chrome"),
+            shutil.which("google-chrome-stable"),
+            shutil.which("chromium"),
+            shutil.which("chromium-browser"),
+            shutil.which("microsoft-edge"),
+        ]
+        return next((path for path in candidates if path and os.path.isfile(path)), None)
+
+    @classmethod
+    def _render_pdf_with_browser(cls, html_content: str) -> bytes:
+        browser = cls._find_pdf_browser()
+        if not browser:
+            raise RuntimeError("没有可用的 PDF 渲染器（WeasyPrint 不可用且未找到 Chrome/Chromium）")
+        with tempfile.TemporaryDirectory(prefix="deepaudit-pdf-") as directory:
+            html_path = Path(directory) / "report.html"
+            pdf_path = Path(directory) / "report.pdf"
+            profile_dir = Path(directory) / "profile"
+            html_path.write_text(html_content, encoding="utf-8")
+            command = [
+                browser,
+                "--headless=new",
+                "--disable-gpu",
+                "--no-sandbox",
+                "--disable-dev-shm-usage",
+                "--no-pdf-header-footer",
+                f"--user-data-dir={profile_dir}",
+                f"--print-to-pdf={pdf_path}",
+                html_path.as_uri(),
+            ]
+            result = subprocess.run(
+                command,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
+            if result.returncode != 0 or not pdf_path.exists():
+                detail = (result.stderr or result.stdout or "").strip()[-300:]
+                raise RuntimeError(f"浏览器 PDF 渲染失败: {detail}")
+            content = pdf_path.read_bytes()
+            if not content.startswith(b"%PDF-"):
+                raise RuntimeError("浏览器未生成有效的 PDF 文件")
+            return content
+
+    @classmethod
     def _render_pdf(cls, context: dict[str, Any]) -> bytes:
         # Load the native renderer only for PDF downloads.
         if sys.platform == "darwin":
             fallback = os.environ.get("DYLD_FALLBACK_LIBRARY_PATH", "")
-            if "/opt/homebrew/lib" not in fallback.split(os.pathsep):
-                os.environ["DYLD_FALLBACK_LIBRARY_PATH"] = "/opt/homebrew/lib:" + fallback
-
-        from weasyprint import HTML
-        from weasyprint.text.fonts import FontConfiguration
-
-        try:
-            from weasyprint.urls import URLFetcherResponse
-        except ImportError:
-            URLFetcherResponse = None
+            homebrew_lib = "/opt/homebrew/lib" if os.path.isdir("/opt/homebrew/lib") else "/usr/local/lib"
+            if homebrew_lib not in fallback.split(os.pathsep):
+                os.environ["DYLD_FALLBACK_LIBRARY_PATH"] = f"{homebrew_lib}:{fallback}"
 
         # 注入 Logo
         logo_b64 = cls._get_logo_base64()
         context["logo_b64"] = logo_b64
+        template = Template(cls._TEMPLATE, autoescape=True)
+        html_content = template.render(**context)
 
         def fetch_report_resource(url):
             if logo_b64 and url == f"data:image/png;base64,{logo_b64}":
@@ -509,15 +566,31 @@ class ReportGenerator:
                 return {"string": payload, "mime_type": "image/png"}
             raise ValueError("报告仅支持内嵌的项目 Logo")
 
-        template = Template(cls._TEMPLATE, autoescape=True)
-        html_content = template.render(**context)
-        font_config = FontConfiguration()
-        pdf_file = io.BytesIO()
-        HTML(string=html_content, url_fetcher=fetch_report_resource).write_pdf(
-            pdf_file, font_config=font_config, presentational_hints=True
-        )
-        pdf_file.seek(0)
-        return pdf_file.getvalue()
+        if cls._weasyprint_unavailable:
+            return cls._render_pdf_with_browser(html_content)
+
+        URLFetcherResponse = None
+        try:
+            from weasyprint import HTML
+            from weasyprint.text.fonts import FontConfiguration
+
+            try:
+                from weasyprint.urls import URLFetcherResponse as _URLFetcherResponse
+
+                URLFetcherResponse = _URLFetcherResponse
+            except ImportError:
+                URLFetcherResponse = None
+
+            font_config = FontConfiguration()
+            pdf_file = io.BytesIO()
+            HTML(string=html_content, url_fetcher=fetch_report_resource).write_pdf(
+                pdf_file, font_config=font_config, presentational_hints=True
+            )
+            return pdf_file.getvalue()
+        except Exception as exc:
+            cls._weasyprint_unavailable = True
+            logger.warning("WeasyPrint PDF rendering unavailable, falling back to browser: %s", exc)
+            return cls._render_pdf_with_browser(html_content)
 
     @classmethod
     def generate_instant_report(
