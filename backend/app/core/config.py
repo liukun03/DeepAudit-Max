@@ -11,7 +11,7 @@ OptionalTopP = Annotated[
 
 
 class Settings(BaseSettings):
-    PROJECT_NAME: str = "DeepAudit"
+    PROJECT_NAME: str = "QZAUDIT"
     API_V1_STR: str = "/api/v1"
 
     # SECURITY

@@ -1365,7 +1365,7 @@ export const ReportExportDialog = memo(function ReportExportDialog({
       <div class="header-content">
         <div class="brand">
           <div class="brand-logo">D</div>
-          <span class="brand-text">DeepAudit</span>
+          <span class="brand-text">QZAUDIT</span>
         </div>
         <h1 class="header-title">${taskName || reportTitle}</h1>
         ${exportOptions.includeMetadata ? `<div class="header-meta">${generateDate}</div>` : ""}
@@ -1458,7 +1458,7 @@ export const ReportExportDialog = memo(function ReportExportDialog({
       <div class="footer-content">
         <div class="footer-brand">
           <div class="footer-brand-icon">D</div>
-          DeepAudit
+          QZAUDIT
         </div>
         ${exportOptions.includeMetadata ? `<span>${generateDate}</span>` : ""}
       </div>

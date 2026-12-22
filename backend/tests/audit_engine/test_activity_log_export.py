@@ -138,7 +138,7 @@ def assert_attachment(response, extension, media_type):
     assert response.headers["content-type"] == f"{media_type}; charset=utf-8"
     assert (
         response.headers["content-disposition"]
-        == f'attachment; filename="deepaudit-activity-log-abcdef01.{extension}"'
+        == f'attachment; filename="qzaudit-activity-log-abcdef01.{extension}"'
     )
     for secret in (
         "sample-token",
@@ -212,7 +212,7 @@ async def test_markdown_activity_log(recorded):
     assert_attachment(response, "md", "text/markdown")
     text = response.text
     for part in (
-        "# DeepAudit Activity Log",
+        "# QZAUDIT Activity Log",
         TASK_ID,
         "running",
         "Exported at:",

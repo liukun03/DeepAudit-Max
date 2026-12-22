@@ -272,10 +272,10 @@ async def load_project_workspace(
                 if credential:
                     git_env = {
                         **os.environ,
-                        "DEEPAUDIT_GIT_AUTH": f"Authorization: {basic_auth_header(credential)}",
+                        "QZAUDIT_GIT_AUTH": f"Authorization: {basic_auth_header(credential)}",
                     }
                     git_command.append(
-                        f"--config-env=http.{origin}/.extraHeader=DEEPAUDIT_GIT_AUTH"
+                        f"--config-env=http.{origin}/.extraHeader=QZAUDIT_GIT_AUTH"
                     )
 
             for branch in branches_to_try:

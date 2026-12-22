@@ -155,7 +155,7 @@ describe("workbench route", () => {
       <Suspense fallback={null}><AppRoutes /></Suspense>
     </MemoryRouter>);
     if (path.endsWith("/task")) expect(await screen.findByRole("tab", { name: "实时执行流" })).toBeVisible();
-    else expect(await screen.findByText("root@deepaudit:~#")).toBeVisible();
+    else expect(await screen.findByText("root@qzaudit:~#")).toBeVisible();
   });
 
   it("shows the rerun label on a superseded tree node", async () => {

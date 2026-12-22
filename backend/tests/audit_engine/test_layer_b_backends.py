@@ -19,8 +19,8 @@ from app.services.audit_engine.intelligence.backends import (
 )
 from app.services.audit_engine.sandbox import ExecResult, SandboxProtocol
 
-START = "__DEEPAUDIT_JOERN_JSON_START__"
-END = "__DEEPAUDIT_JOERN_JSON_END__"
+START = "__QZAUDIT_JOERN_JSON_START__"
+END = "__QZAUDIT_JOERN_JSON_END__"
 SARIF = ".codeql/results.sarif"
 
 

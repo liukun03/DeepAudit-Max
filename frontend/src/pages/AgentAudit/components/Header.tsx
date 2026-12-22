@@ -23,11 +23,11 @@ export function Header({ task, isRunning, canCancel, isCancelling, onCancel, can
       </Link>
       <div className="flex shrink-0 items-center gap-2 border-r border-border pr-2.5">
         <span className="relative rounded-lg border border-primary/35 bg-primary/10 p-1.5 text-primary">
-          <Cpu className="size-4" aria-label="DeepAudit" />
+          <Cpu className="size-4" aria-label="QZAUDIT" />
           {isRunning && <span className="absolute -right-1 -top-1 size-2 rounded-full bg-emerald-500"><span className="absolute inset-0 rounded-full bg-emerald-500 motion-safe:animate-ping" /></span>}
         </span>
         <span className="hidden flex-col leading-none xl:flex">
-          <strong className="text-sm tracking-widest">DEEP<span className="text-primary">AUDIT</span></strong>
+          <strong className="text-sm tracking-widest">QZ<span className="text-primary">AUDIT</span></strong>
           <span className="mt-0.5 text-[9px] uppercase tracking-[0.16em] text-muted-foreground">{translate("common:uiSecurityAgent")}</span>
         </span>
       </div>

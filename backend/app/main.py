@@ -163,7 +163,7 @@ async def lifespan(app: FastAPI):
     应用生命周期管理
     启动时检查旧版演示凭据并初始化系统模板
     """
-    logger.info("DeepAudit 后端服务启动中...")
+    logger.info("QZAUDIT 后端服务启动中...")
 
     # 先完成凭据升级，再开始接受请求。
     async with AsyncSessionLocal() as db, worker_presence(db) as first_worker:
@@ -172,7 +172,7 @@ async def lifespan(app: FastAPI):
         await _log_startup_services()
         yield
 
-    logger.info("DeepAudit 后端服务已关闭")
+    logger.info("QZAUDIT 后端服务已关闭")
 
 
 async def _log_startup_services():
@@ -190,7 +190,7 @@ async def _log_startup_services():
         logger.info("  - Agent 核心服务检查通过")
 
     logger.info("=" * 50)
-    logger.info("DeepAudit 后端服务已启动")
+    logger.info("QZAUDIT 后端服务已启动")
     logger.info("API 文档: http://localhost:8000/docs")
     logger.info("=" * 50)
 
@@ -222,6 +222,6 @@ async def health_check():
 @app.get("/")
 async def root():
     return {
-        "message": "Welcome to DeepAudit API",
+        "message": "Welcome to QZAUDIT API",
         "docs": "/docs",
     }

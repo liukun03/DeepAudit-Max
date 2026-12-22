@@ -128,8 +128,8 @@ async def test_agent_redirect_falls_back_to_origin_scoped_git_auth(monkeypatch, 
     def run_git(args, **kwargs):
         if "clone" in args:
             assert "http.followRedirects=false" in args
-            assert f"--config-env=http.{origin}/.extraHeader=DEEPAUDIT_GIT_AUTH" in args
-            assert kwargs["env"]["DEEPAUDIT_GIT_AUTH"].startswith("Authorization: Basic ")
+            assert f"--config-env=http.{origin}/.extraHeader=QZAUDIT_GIT_AUTH" in args
+            assert kwargs["env"]["QZAUDIT_GIT_AUTH"].startswith("Authorization: Basic ")
             assert args[-2] == project.repository_url
             (Path(args[-1]) / "README").touch()
         return CompletedProcess(args, 0)

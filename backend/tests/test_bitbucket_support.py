@@ -272,9 +272,9 @@ async def test_bitbucket_workspace_clone_scopes_credentials(
     def clone(args, *, env, timeout, cancel_check):
         assert not cancel_check()
         assert "http.followRedirects=false" in args
-        assert "--config-env=http.https://bitbucket.org/.extraHeader=DEEPAUDIT_GIT_AUTH" in args
+        assert "--config-env=http.https://bitbucket.org/.extraHeader=QZAUDIT_GIT_AUTH" in args
         assert args[-3:-1] == ["--", REPO + ".git"]
-        auth = env["DEEPAUDIT_GIT_AUTH"]
+        auth = env["QZAUDIT_GIT_AUTH"]
         assert auth.startswith("Authorization: Basic ")
         encoded = auth.split()[-1]
         assert b64decode(encoded).decode() == credentials
@@ -296,7 +296,7 @@ async def test_clone_error_keeps_remote_output_private(monkeypatch, public_git_d
     )
 
     def fail(args, *, env, **kwargs):
-        return CompletedProcess(args, 1, stderr="remote: " + env["DEEPAUDIT_GIT_AUTH"])
+        return CompletedProcess(args, 1, stderr="remote: " + env["QZAUDIT_GIT_AUTH"])
 
     with pytest.raises(RuntimeError, match="Bitbucket") as caught:
         await workspace_loader.load_project_workspace(

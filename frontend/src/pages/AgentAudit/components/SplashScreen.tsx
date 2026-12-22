@@ -1,6 +1,6 @@
 /**
  * Splash Screen Component
- * Classic cyberpunk terminal aesthetic upgraded for DeepAudit v4.0.0
+ * Classic cyberpunk terminal aesthetic upgraded for QZAUDIT v4.0.0
  */
 
 import { useState, useEffect, useRef, useCallback } from "react";
@@ -13,7 +13,7 @@ interface SplashScreenProps {
 }
 
 const BOOT_SEQUENCE = [
-  { text: `[INIT] Loading DeepAudit Core v${version}...`, delay: 0, type: "init" },
+  { text: `[INIT] Loading QZAUDIT Core v${version}...`, delay: 0, type: "init" },
   { text: "[INDEX] Deterministic Code Intelligence (Tree-sitter / FTS5 / Call Graph)", delay: 200, type: "index" },
   { text: "[SAST] Offline Security Suite & HardGate Validator", delay: 400, type: "sast" },
   { text: "[SYNC] 6-Phase Adversarial Multi-Agent Engine", delay: 600, type: "sync" },
@@ -251,15 +251,15 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
           <div className={`text-center mb-10 transition-all duration-1000 ${showLogo ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-8"}`}>
             <div className="logo-glitch relative inline-block">
               <div className="text-5xl sm:text-6xl md:text-7xl font-bold tracking-wider mb-3 font-mono relative logo-text">
-                <span className="text-primary">DEEP</span>
+                <span className="text-primary">QZ</span>
                 <span className="text-gray-800 dark:text-white">AUDIT</span>
               </div>
               <div className="glitch-layer glitch-layer-1 text-5xl sm:text-6xl md:text-7xl font-bold tracking-wider font-mono absolute top-0 left-0 w-full opacity-0 dark:opacity-0">
-                <span className="text-cyan-500">DEEP</span>
+                <span className="text-cyan-500">QZ</span>
                 <span className="text-white">AUDIT</span>
               </div>
               <div className="glitch-layer glitch-layer-2 text-5xl sm:text-6xl md:text-7xl font-bold tracking-wider font-mono absolute top-0 left-0 w-full opacity-0 dark:opacity-0">
-                <span className="text-red-500">DEEP</span>
+                <span className="text-red-500">QZ</span>
                 <span className="text-white">AUDIT</span>
               </div>
             </div>
@@ -296,7 +296,7 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
               <div className="flex-1 flex items-center justify-center gap-2">
                 <span className="text-primary/60 text-xs">▶</span>
                 <span className="text-xs text-gray-500 dark:text-gray-400 font-mono tracking-[0.15em] uppercase">
-                  root@deepaudit:~#
+                  root@qzaudit:~#
                 </span>
                 <span className="w-2 h-4 bg-primary/80 animate-pulse" />
               </div>
@@ -443,7 +443,7 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
 
       {/* Bottom HUD footer */}
       <div className="relative z-30 flex items-center justify-between px-6 pb-3 text-[11px] font-mono text-muted-foreground/60 pointer-events-none select-none">
-        <span>DEEPAUDIT_AGENT_v{version}</span>
+        <span>QZAUDIT_AGENT_v{version}</span>
         <span>6-PHASE // HARDGATE</span>
       </div>
 

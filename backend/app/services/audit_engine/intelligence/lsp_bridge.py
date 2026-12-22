@@ -97,7 +97,7 @@ class _Session:
         self.process: asyncio.subprocess.Process | None = None
         self.failed = False
         self.sequence = 0
-        self.tag = f"DEEPAUDIT_LSP_SESSION={uuid4().hex}"
+        self.tag = f"QZAUDIT_LSP_SESSION={uuid4().hex}"
         # Only non-BMP offsets are needed to translate subsequent Unicode columns to UTF-16.
         self.opened: dict[str, dict[int, list[int]]] = {}
 

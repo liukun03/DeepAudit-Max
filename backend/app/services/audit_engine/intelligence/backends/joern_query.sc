@@ -70,7 +70,7 @@ import scala.collection.mutable
                 "symbol" -> symbol, "code" -> node.code)
     }
 
-    println("__DEEPAUDIT_JOERN_JSON_START__")
+    println("__QZAUDIT_JOERN_JSON_START__")
     sinkRules.iterator.flatMap { model =>
       val targets = calls(model).flatMap { call =>
         val args = if (model.index < 0) call.argument.filter(_.argumentIndex > 0)
@@ -105,6 +105,6 @@ import scala.collection.mutable
         }
       }
     }.distinct.take($limit).foreach(row => println(ujson.write(row)))
-    println("__DEEPAUDIT_JOERN_JSON_END__")
+    println("__QZAUDIT_JOERN_JSON_END__")
   } finally graph.close()
 }

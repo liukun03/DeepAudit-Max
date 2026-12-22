@@ -1,4 +1,4 @@
-"""DeepAudit Agent v2 Audit Tasks REST & SSE API (with read-only legacy v1 compatibility)."""
+"""QZAUDIT Agent v2 Audit Tasks REST & SSE API (with read-only legacy v1 compatibility)."""
 
 from __future__ import annotations
 
@@ -1143,7 +1143,7 @@ async def export_agent_events(
     extension, media_type = (
         ("json", "application/json") if format == "json" else ("md", "text/markdown")
     )
-    filename = f"deepaudit-activity-log-{quote(task.id[:8], safe='')}.{extension}"
+    filename = f"qzaudit-activity-log-{quote(task.id[:8], safe='')}.{extension}"
     return StreamingResponse(
         stream_activity_log(db, task, format, agent_id),
         media_type=f"{media_type}; charset=utf-8",
