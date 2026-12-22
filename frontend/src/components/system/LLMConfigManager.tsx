@@ -14,9 +14,11 @@ import {
   Loader2,
   PlayCircle,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Settings2,
+  Star,
   Trash2,
   Zap,
 } from "lucide-react";
@@ -120,6 +122,8 @@ export function LLMConfigManager() {
   const [deleting, setDeleting] = useState(false);
   const [showApiKey, setShowApiKey] = useState(false);
   const [testingLLM, setTestingLLM] = useState(false);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [fetchedModels, setFetchedModels] = useState<string[] | null>(null);
   const [llmTestResult, setLlmTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const drafts = useRef(new Map<string, typeof providerFields>());
 
@@ -145,6 +149,7 @@ export function LLMConfigManager() {
     setIsNew(false);
     setLlmTestResult(null);
     setShowApiKey(false);
+    setFetchedModels(null);
     drafts.current.clear();
   }
 
@@ -160,6 +165,7 @@ export function LLMConfigManager() {
     setIsNew(false);
     setLlmTestResult(null);
     setShowApiKey(false);
+    setFetchedModels(null);
     drafts.current.clear();
   }
 
@@ -221,6 +227,7 @@ export function LLMConfigManager() {
   }
 
   const currentProvider = providers.find(provider => provider.id === draft.llmProvider);
+  const availableModels = fetchedModels ?? currentProvider?.models ?? [];
   const isOllama = draft.llmProvider === "ollama";
   const baseUrl = isOllama ? draft.llmBaseUrl || draft.ollamaBaseUrl : draft.llmBaseUrl;
   const url = endpoint(baseUrl);
@@ -253,6 +260,7 @@ export function LLMConfigManager() {
     });
     setShowApiKey(false);
     setLlmTestResult(null);
+    setFetchedModels(null);
   }
 
   async function saveConfig() {
@@ -330,16 +338,40 @@ export function LLMConfigManager() {
     }
   }
 
+  async function setDefaultProfile(profile: LLMConfigProfile) {
+    if (!profile.isOwner || busyId || profile.isDefault) return;
+    setBusyId(profile.id);
+    try {
+      const updated = await api.updateLLMConfig(profile.id, { isDefault: true });
+      setProfiles(previous => previous.map(item => {
+        if (item.id === updated.id) return updated;
+        if (item.isOwner && item.owner_id === updated.owner_id) {
+          return { ...item, isDefault: false };
+        }
+        return item;
+      }));
+      toast.success(translate("system:defaultModelConfigSet"));
+    } catch (error) {
+      toast.error(translate("system:modelConfigSaveFailed", {
+        value1: error instanceof Error ? error.message : translate("common:unknownError"),
+      }));
+    } finally {
+      setBusyId("");
+    }
+  }
+
   async function deleteProfile() {
     if (!deleteTarget || deleting) return;
     setDeleting(true);
     try {
       await api.deleteLLMConfig(deleteTarget.id);
       const remaining = profiles.filter(profile => profile.id !== deleteTarget.id);
-      setProfiles(remaining);
+      const items = await api.getLLMConfigs().catch(() => remaining);
+      setProfiles(items);
       if (selectedId === deleteTarget.id) {
-        setSelectedId(remaining[0]?.id ?? "");
-        if (remaining[0]) applyProfile(remaining[0]);
+        const next = items[0];
+        setSelectedId(next?.id ?? "");
+        if (next) applyProfile(next);
         else resetEditor();
       }
       toast.success(translate("system:modelConfigDeleted"));
@@ -350,6 +382,44 @@ export function LLMConfigManager() {
       }));
     } finally {
       setDeleting(false);
+    }
+  }
+
+  async function fetchModels() {
+    if (fetchingModels) return;
+    if (invalidHeaders) {
+      toast.error(translate("system:invalidHeaders"));
+      return;
+    }
+    if (requiresUrl) {
+      toast.error(translate("system:baseUrlRequired"));
+      return;
+    }
+    setFetchingModels(true);
+    try {
+      const result = await api.getLLMModels({
+        provider: draft.llmProvider,
+        apiKey: draft.llmApiKey,
+        baseUrl,
+        customHeaders: draft.llmCustomHeaders,
+        ...(!isNew && selectedId ? { configId: selectedId } : {}),
+      });
+      if (!result.success) {
+        toast.error(translate("system:modelsFetchFailed", { message: result.message }));
+        return;
+      }
+      if (!result.models?.length) {
+        toast.error(translate("system:noModelsReturned"));
+        return;
+      }
+      setFetchedModels(result.models);
+      toast.success(translate("system:modelsFetched", { count: result.models.length }));
+    } catch (error) {
+      toast.error(translate("system:modelsFetchFailed", {
+        message: error instanceof Error ? error.message : translate("common:unknownError"),
+      }));
+    } finally {
+      setFetchingModels(false);
     }
   }
 
@@ -483,6 +553,11 @@ export function LLMConfigManager() {
                           : "bg-muted text-muted-foreground border border-border font-mono text-[10px]"}>
                           {translate(profile.isPublic ? "system:publicConfig" : "system:privateConfig")}
                         </Badge>
+                        {profile.isDefault && (
+                          <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-mono text-[10px]">
+                            {translate("system:defaultBadge")}
+                          </Badge>
+                        )}
                         <Badge className={profile.isEnabled
                           ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-mono text-[10px]"
                           : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-mono text-[10px]"}>
@@ -494,38 +569,62 @@ export function LLMConfigManager() {
                         {modelName ? ` / ${modelName}` : ""}
                       </div>
                     </button>
-                    {profile.isOwner && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`${profile.name} ${translate("system:deleteModelConfig")}`}
-                        onClick={() => setDeleteTarget(profile)}
-                        className="h-8 w-8 shrink-0 text-muted-foreground hover:text-rose-600"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
-                    )}
+                    <div className="flex items-center gap-0.5 shrink-0">
+                      {profile.isOwner && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`${profile.name} ${translate(profile.isDefault ? "system:defaultBadge" : "system:setAsDefault")}`}
+                          title={translate(profile.isDefault ? "system:defaultBadge" : "system:setAsDefault")}
+                          disabled={busyId === profile.id || profile.isDefault || !profile.isEnabled}
+                          onClick={() => void setDefaultProfile(profile)}
+                          className={`h-8 w-8 ${profile.isDefault ? "text-amber-500" : "text-muted-foreground hover:text-amber-500"}`}
+                        >
+                          <Star className={`h-4 w-4 ${profile.isDefault ? "fill-amber-400 text-amber-400" : ""}`} />
+                        </Button>
+                      )}
+                      {profile.isOwner && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`${profile.name} ${translate("system:deleteModelConfig")}`}
+                          onClick={() => setDeleteTarget(profile)}
+                          className="h-8 w-8 shrink-0 text-muted-foreground hover:text-rose-600"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      )}
+                    </div>
                   </div>
                   {profile.isOwner && (
                     <div className="flex flex-wrap items-center gap-4 border-t border-border/60 pt-3">
-                      <label className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
+                      <label className="flex items-center gap-2 text-xs font-mono">
                         <Switch
                           aria-label={`${profile.name} ${translate("system:enableConfig")}`}
                           checked={profile.isEnabled}
                           disabled={busyId === profile.id}
                           onCheckedChange={() => void toggleFlag(profile, "isEnabled")}
                         />
-                        <span>{translate("system:enableConfig")}</span>
+                        <span className={profile.isEnabled
+                          ? "font-bold text-emerald-700 dark:text-emerald-400"
+                          : "font-bold text-muted-foreground"}>
+                          {translate(profile.isEnabled ? "system:enabledLabel" : "system:disabledLabel")}
+                        </span>
                       </label>
-                      <label className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
+                      <label className="flex items-center gap-2 text-xs font-mono">
                         <Switch
                           aria-label={`${profile.name} ${translate("system:publicConfig")}`}
                           checked={profile.isPublic}
                           disabled={busyId === profile.id}
                           onCheckedChange={() => void toggleFlag(profile, "isPublic")}
                         />
-                        <span>{translate("system:publicConfig")}</span>
+                        <span className={profile.isPublic
+                          ? "font-bold text-sky-700 dark:text-sky-400"
+                          : "font-bold text-muted-foreground"}>
+                          {translate(profile.isPublic ? "system:publicConfig" : "system:privateConfig")}
+                        </span>
                       </label>
                     </div>
                   )}
@@ -557,8 +656,8 @@ export function LLMConfigManager() {
           </div>
 
           <fieldset
-            disabled={loading || saving || testingLLM || !isOwner}
-            aria-busy={loading || saving}
+            disabled={loading || saving || testingLLM || fetchingModels || !isOwner}
+            aria-busy={loading || saving || fetchingModels}
             className="space-y-6 min-w-0"
           >
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -576,21 +675,29 @@ export function LLMConfigManager() {
               </div>
               {isNew && (
                 <div className="flex items-end gap-6 pb-1">
-                  <label className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
+                  <label className="flex items-center gap-2 text-xs font-mono">
                     <Switch
                       aria-label={translate("system:enableConfig")}
                       checked={isEnabled}
                       onCheckedChange={setIsEnabled}
                     />
-                    <span>{translate("system:enableConfig")}</span>
+                    <span className={isEnabled
+                      ? "font-bold text-emerald-700 dark:text-emerald-400"
+                      : "font-bold text-muted-foreground"}>
+                      {translate(isEnabled ? "system:enabledLabel" : "system:disabledLabel")}
+                    </span>
                   </label>
-                  <label className="flex items-center gap-2 text-xs font-mono text-muted-foreground">
+                  <label className="flex items-center gap-2 text-xs font-mono">
                     <Switch
                       aria-label={translate("system:publicConfig")}
                       checked={isPublic}
                       onCheckedChange={setIsPublic}
                     />
-                    <span>{translate("system:publicConfig")}</span>
+                    <span className={isPublic
+                      ? "font-bold text-sky-700 dark:text-sky-400"
+                      : "font-bold text-muted-foreground"}>
+                      {translate(isPublic ? "system:publicConfig" : "system:privateConfig")}
+                    </span>
                   </label>
                 </div>
               )}
@@ -653,9 +760,24 @@ export function LLMConfigManager() {
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label htmlFor="llm-model" className="text-xs font-bold text-muted-foreground uppercase">
-                  {translate("system:modelNameOptional")}
-                </Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="llm-model" className="text-xs font-bold text-muted-foreground uppercase">
+                    {translate("system:modelNameOptional")}
+                  </Label>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={fetchModels}
+                    disabled={fetchingModels}
+                    className="cyber-btn-outline h-7 px-2 font-mono text-[11px]"
+                  >
+                    {fetchingModels
+                      ? <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                      : <RefreshCw className="mr-1 h-3 w-3" />}
+                    {translate(fetchingModels ? "system:fetchingModels" : "system:fetchModelList")}
+                  </Button>
+                </div>
                 <Input
                   id="llm-model"
                   value={draft.llmModel}
@@ -689,27 +811,26 @@ export function LLMConfigManager() {
               </div>
             </div>
 
-            {currentProvider && currentProvider.models.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {currentProvider.models.slice(0, 6).map(model => {
-                  const selected = (draft.llmModel || currentProvider.defaultModel) === model;
-                  return (
-                    <Button
-                      key={model}
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className={`h-7 px-2.5 py-0 font-mono text-xs transition-colors ${
-                        selected
-                          ? "border-primary/60 bg-primary/15 text-primary hover:bg-primary/20"
-                          : "border-border bg-muted/40 text-muted-foreground hover:border-primary/40 hover:text-foreground"
-                      }`}
-                      onClick={() => updateConfig("llmModel", model)}
-                    >
-                      {model}
-                    </Button>
-                  );
-                })}
+            {availableModels.length > 0 && (
+              <div className="space-y-2">
+                <Label className="text-xs font-bold text-muted-foreground uppercase">
+                  {translate("system:selectModelFromList")}
+                </Label>
+                <Select
+                  value={availableModels.includes(draft.llmModel) ? draft.llmModel : ""}
+                  onValueChange={value => updateConfig("llmModel", value)}
+                >
+                  <SelectTrigger aria-label={translate("system:selectModelFromList")} className="h-10 cyber-input font-mono text-sm">
+                    <SelectValue placeholder={translate("system:selectModelFromList")} />
+                  </SelectTrigger>
+                  <SelectContent className="cyber-dialog border-border max-h-72">
+                    {availableModels.map(model => (
+                      <SelectItem key={model} value={model} className="font-mono text-sm py-1.5">
+                        {model}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             )}
 

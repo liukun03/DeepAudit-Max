@@ -417,7 +417,20 @@ export default function AuditRules() {
                                 </div>
                               </div>
                               <div className="flex items-center gap-2">
-                                <Switch aria-label={rule.name} disabled={ruleSet.is_system && !isAdmin} checked={rule.enabled} onCheckedChange={() => handleToggleRule(ruleSet.id, rule.id)} />
+                                <div className={`flex items-center gap-2 rounded-full border px-2.5 py-1 ${
+                                  rule.enabled
+                                    ? "border-emerald-500/40 bg-emerald-500/10"
+                                    : "border-border bg-muted/50"
+                                }`}>
+                                  <span className={`font-mono text-[11px] font-bold uppercase tracking-wide ${
+                                    rule.enabled
+                                      ? "text-emerald-700 dark:text-emerald-400"
+                                      : "text-muted-foreground"
+                                  }`}>
+                                    {translate(rule.enabled ? "system:enabledLabel" : "system:disabledLabel")}
+                                  </span>
+                                  <Switch aria-label={rule.name} disabled={ruleSet.is_system && !isAdmin} checked={rule.enabled} onCheckedChange={() => handleToggleRule(ruleSet.id, rule.id)} />
+                                </div>
                                 {!ruleSet.is_system && (
                                   <>
                                     <Button variant="ghost" size="icon" onClick={() => openEditRuleDialog(ruleSet, rule)} className="cyber-btn-ghost h-8 w-8"><Edit className="w-4 h-4" /></Button>

@@ -10,13 +10,13 @@ const auth = { isAdmin: true, isLoading: false };
 vi.mock("@/shared/context/AuthContext", () => ({ useAuth: () => auth }));
 beforeEach(() => { auth.isAdmin = true; auth.isLoading = false; });
 
-it("keeps settings visible but hides admin menus for members", () => {
+it("keeps personal settings visible but hides admin menus for members", () => {
   auth.isAdmin = false;
   const nav = within(renderSidebar(false));
   expect(nav.queryByRole("link", { name: i18n.t("common:userManagement") })).toBeNull();
+  expect(nav.queryByRole("link", { name: i18n.t("common:systemSettings") })).toBeNull();
   expect(nav.getByRole("link", { name: i18n.t("common:personalSettings") })).toHaveAttribute("href", "/settings");
-  expect(nav.getByRole("link", { name: i18n.t("common:systemSettings") })).toHaveAttribute("href", "/system-settings");
-  expect(routeMetadata.filter(route => route.adminOnly).map(route => route.path)).toEqual(["/admin"]);
+  expect(routeMetadata.filter(route => route.adminOnly).map(route => route.path)).toEqual(["/system-settings", "/admin"]);
 });
 
 it("shows the system settings menu to administrators", () => {

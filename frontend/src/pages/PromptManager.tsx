@@ -318,9 +318,22 @@ export default function PromptManager() {
                     {template.is_default && <Badge className="cyber-badge-success">{translate("rulesPrompts:default")}</Badge>}
                     <Badge className="cyber-badge-muted">{TEMPLATE_TYPES.find(t => t.value === template.template_type)?.label}</Badge>
                     {isAdmin && template.is_system && (
-                      <Switch className="ml-auto" checked={template.is_active} disabled={updating}
-                        aria-label={translate("rulesPrompts:toggleTemplate", { name: template.name })}
-                        onCheckedChange={() => changeSystemSetting(template, "toggle")} />
+                      <div className={`ml-auto flex items-center gap-2 rounded-full border px-2.5 py-1 ${
+                        template.is_active
+                          ? "border-emerald-500/40 bg-emerald-500/10"
+                          : "border-border bg-muted/50"
+                      }`}>
+                        <span className={`font-mono text-[11px] font-bold uppercase tracking-wide ${
+                          template.is_active
+                            ? "text-emerald-700 dark:text-emerald-400"
+                            : "text-muted-foreground"
+                        }`}>
+                          {translate(template.is_active ? "system:enabledLabel" : "system:disabledLabel")}
+                        </span>
+                        <Switch checked={template.is_active} disabled={updating}
+                          aria-label={translate("rulesPrompts:toggleTemplate", { name: template.name })}
+                          onCheckedChange={() => changeSystemSetting(template, "toggle")} />
+                      </div>
                     )}
                   </div>
                 </div>
@@ -430,7 +443,10 @@ export default function PromptManager() {
             </Tabs>
             <div className="flex items-center gap-2">
               <Switch checked={form.is_active} onCheckedChange={v => setForm({ ...form, is_active: v })} />
-              <Label className="text-xs font-bold text-muted-foreground uppercase">{translate("rulesPrompts:enableThisTemplate")}</Label>
+              <Label className={`text-xs font-bold uppercase ${form.is_active ? "text-emerald-700 dark:text-emerald-400" : "text-muted-foreground"}`}>
+                {translate(form.is_active ? "system:enabledLabel" : "system:disabledLabel")}
+              </Label>
+              <span className="text-xs text-muted-foreground">· {translate("rulesPrompts:enableThisTemplate")}</span>
             </div>
           </div>
           <DialogFooter className="flex-shrink-0 flex justify-end gap-3 px-6 py-4 bg-muted border-t border-border">

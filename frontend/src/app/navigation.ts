@@ -70,6 +70,7 @@ const entries = [
     path: "/system-settings",
     page: "SystemSettings",
     visible: true,
+    adminOnly: true,
   },
   {
     titleKey: "common:userManagement",

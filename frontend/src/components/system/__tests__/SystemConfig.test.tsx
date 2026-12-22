@@ -6,6 +6,7 @@ import { api } from "@/shared/api/database";
 import { apiClient } from "@/shared/api/serverClient";
 import * as ssh from "@/shared/api/sshKeys";
 import { SystemConfig } from "../SystemConfig";
+import { GitIntegrationConfig } from "../GitIntegrationConfig";
 import type { LLMConfigProfile, UserConfigResponse } from "@/shared/api/llmConfig";
 
 const auth = { isAdmin: false };
@@ -20,7 +21,7 @@ const initial: UserConfigResponse = {
 function profile(overrides: Partial<LLMConfigProfile> = {}): LLMConfigProfile {
   return {
     id: "profile-1", name: "Default", owner_id: "test", isOwner: true,
-    isEnabled: true, isPublic: false, hasApiKey: false,
+    isEnabled: true, isPublic: false, isDefault: false, hasApiKey: false,
     llmConfig: { llmProvider: "openrouter", llmModel: "openrouter/auto", llmApiKey: "" },
     created_at: "", updated_at: null,
     ...overrides,
@@ -61,6 +62,9 @@ beforeEach(async () => {
   vi.spyOn(api, "getLLMProviders").mockRejectedValue(new Error("offline"));
   vi.spyOn(api, "updateUserConfig").mockImplementation(async patch => ({ ...initial, ...patch }));
   vi.spyOn(api, "testLLMConnection").mockResolvedValue({ success: true, message: "OK" });
+  vi.spyOn(api, "getLLMModels").mockResolvedValue({
+    success: true, message: "", models: ["fetched-model-a", "fetched-model-b"],
+  });
   vi.spyOn(ssh, "getSSHKey").mockResolvedValue({ has_key: false });
 });
 afterEach(() => { vi.restoreAllMocks(); });
@@ -75,8 +79,7 @@ async function openSettings(profiles = [profile()]) {
 it.each([true, false])("restricts clearing global SSH hosts to administrators (admin=%s)", async isAdmin => {
   auth.isAdmin = isAdmin;
   vi.mocked(ssh.getSSHKey).mockResolvedValue({ has_key: true, public_key: "public" });
-  const user = await openSettings();
-  await user.click(screen.getByRole("tab", { name: "Git integration" }));
+  render(<GitIntegrationConfig />);
   expect(await screen.findByRole("button", { name: "Delete key" })).toBeEnabled();
   const clear = screen.queryByRole("button", { name: "Clear known_hosts" });
   if (isAdmin) expect(clear).toBeEnabled();
@@ -93,17 +96,25 @@ it("returns null only for a missing configuration and propagates server and netw
   }
 });
 
-it("saves only otherConfig after editing analysis parameters and git tokens", async () => {
+it("saves only analysis parameters from system settings", async () => {
   const user = await openSettings();
   await user.click(screen.getByRole("tab", { name: "Analysis parameters" }));
   fireEvent.change(screen.getByLabelText("Maximum files to analyze"), { target: { value: "8" } });
   await user.click(screen.getByRole("button", { name: "Save" }));
-  expect(api.updateUserConfig).toHaveBeenCalledWith({ otherConfig: expect.objectContaining({ maxAnalyzeFiles: 8 }) });
+  expect(api.updateUserConfig).toHaveBeenCalledWith({
+    otherConfig: { maxAnalyzeFiles: 8, llmConcurrency: 3, llmGapMs: 2000, outputLanguage: "zh-CN" },
+  });
+});
 
-  await user.click(screen.getByRole("tab", { name: "Git integration" }));
-  fireEvent.change(screen.getByLabelText("GitHub token (optional)"), { target: { value: "personal-token" } });
+it("saves repository tokens from personal git integration settings", async () => {
+  render(<GitIntegrationConfig />);
+  const user = userEvent.setup();
+  const input = await screen.findByLabelText("GitHub token (optional)");
+  fireEvent.change(input, { target: { value: "personal-token" } });
   await user.click(screen.getByRole("button", { name: "Save" }));
-  expect(api.updateUserConfig).toHaveBeenLastCalledWith({ otherConfig: expect.objectContaining({ githubToken: "personal-token" }) });
+  expect(api.updateUserConfig).toHaveBeenCalledWith({
+    otherConfig: expect.objectContaining({ githubToken: "personal-token" }),
+  });
 });
 
 it("lists multiple profiles and saves changes to the selected profile", async () => {
@@ -139,6 +150,26 @@ it("toggles enable and public visibility and creates and deletes profiles", asyn
   await user.click(screen.getByRole("button", { name: "New Config Delete model configuration" }));
   await user.click(await screen.findByRole("button", { name: "Confirm deletion" }));
   await waitFor(() => expect(api.deleteLLMConfig).toHaveBeenCalledWith(expect.any(String)));
+});
+
+it("fetches provider models and lets the user select one", async () => {
+  const user = await openSettings();
+  await user.click(screen.getByRole("button", { name: "Fetch model list" }));
+  expect(api.getLLMModels).toHaveBeenCalledWith(expect.objectContaining({
+    provider: "openrouter", configId: "profile-1",
+  }));
+  const select = await screen.findByRole("combobox", { name: "Select a model from the list" });
+  HTMLElement.prototype.scrollIntoView ??= () => {};
+  fireEvent.keyDown(select, { key: "ArrowDown" });
+  await user.click(await screen.findByRole("option", { name: "fetched-model-b" }));
+  expect(screen.getByLabelText("Model name (optional)")).toHaveValue("fetched-model-b");
+});
+
+it("marks a profile as the default model configuration", async () => {
+  const user = await openSettings();
+  const star = screen.getByRole("button", { name: "Default Set as default" });
+  await user.click(star);
+  expect(api.updateLLMConfig).toHaveBeenCalledWith("profile-1", { isDefault: true });
 });
 
 it("renders public profiles from other users as read-only", async () => {
