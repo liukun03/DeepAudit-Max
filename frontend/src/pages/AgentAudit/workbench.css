@@ -83,3 +83,95 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+.audit-markdown {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+
+.audit-markdown > :first-child { margin-top: 0; }
+.audit-markdown > :last-child { margin-bottom: 0; }
+.audit-markdown p { margin: 0.45rem 0; }
+.audit-markdown h1,
+.audit-markdown h2,
+.audit-markdown h3,
+.audit-markdown h4,
+.audit-markdown h5,
+.audit-markdown h6 {
+  margin: 0.75rem 0 0.4rem;
+  font-weight: 700;
+  color: hsl(var(--foreground));
+  line-height: 1.35;
+}
+.audit-markdown h1 { font-size: 1.05rem; }
+.audit-markdown h2 { font-size: 0.98rem; }
+.audit-markdown h3,
+.audit-markdown h4,
+.audit-markdown h5,
+.audit-markdown h6 { font-size: 0.9rem; }
+.audit-markdown ul,
+.audit-markdown ol {
+  margin: 0.45rem 0;
+  padding-left: 1.35rem;
+}
+.audit-markdown ul { list-style: disc; }
+.audit-markdown ol { list-style: decimal; }
+.audit-markdown li { margin: 0.2rem 0; }
+.audit-markdown blockquote {
+  margin: 0.5rem 0;
+  padding: 0.25rem 0.75rem;
+  border-left: 3px solid hsl(var(--primary) / 0.6);
+  background: hsl(var(--muted) / 0.45);
+  color: hsl(var(--muted-foreground));
+}
+.audit-markdown a {
+  color: hsl(var(--primary));
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.audit-markdown code {
+  border-radius: 0.25rem;
+  background: hsl(var(--muted));
+  padding: 0.1rem 0.3rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85em;
+}
+.audit-markdown pre {
+  margin: 0.55rem 0;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid hsl(var(--border));
+  border-radius: 0.5rem;
+  background: hsl(var(--muted) / 0.65);
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1.55;
+}
+.audit-markdown pre code {
+  padding: 0;
+  background: transparent;
+  font-size: inherit;
+  white-space: pre;
+}
+.audit-markdown table {
+  display: block;
+  margin: 0.55rem 0;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+}
+.audit-markdown th,
+.audit-markdown td {
+  border: 1px solid hsl(var(--border));
+  padding: 0.3rem 0.55rem;
+  text-align: left;
+}
+.audit-markdown th { background: hsl(var(--muted) / 0.7); font-weight: 600; }
+.audit-markdown hr {
+  margin: 0.75rem 0;
+  border: 0;
+  border-top: 1px solid hsl(var(--border));
+}
+.audit-markdown img { max-width: 100%; height: auto; border-radius: 0.375rem; }

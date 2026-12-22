@@ -34,7 +34,7 @@ function Entrypoints({ notes, extracted }: { notes: AuditBlackboardNote[]; extra
           const path = payload.file_path ?? payload.path;
           const location = locationLabel(typeof path === "string" ? path : null, typeof payload.line_start === "number" ? payload.line_start : null);
           return <tr key={i} className="align-top"><td className="p-2.5">
-            <details><summary className="cursor-pointer break-all rounded font-mono text-xs">{formatTitle(title)}</summary><RecordFields record={payload} /></details>
+            <details><summary className="select-text cursor-pointer break-all rounded font-mono text-xs">{formatTitle(title)}</summary><RecordFields record={payload} /></details>
           </td><td className="break-all p-2.5 font-mono text-xs">{location || "—"}</td><td className="break-all p-2.5 text-xs text-muted-foreground">{agent || "—"}</td></tr>;
         })}</tbody>
       </table>
@@ -64,12 +64,12 @@ export function SurfacePanel({ task, notes, signals, onSignal }: {
     return rules;
   }, [signals]);
 
-  return <div className="space-y-4">
+  return <div className="select-text space-y-4">
     {Object.keys(summary).length > 0 && <section className="rounded-lg border border-border p-4">
       <h3 className="mb-1 text-sm font-semibold">{translate("agent:attackSurfaceOverview")}</h3><RecordFields record={summary} />
     </section>}
     {task.repo_stats && Object.keys(task.repo_stats).length > 0 && <details className="rounded-lg border border-border p-3">
-      <summary className="cursor-pointer rounded text-sm font-medium">{translate("agent:repositoryStatistics")}</summary><RecordFields record={task.repo_stats} />
+      <summary className="select-text cursor-pointer rounded text-sm font-medium">{translate("agent:repositoryStatistics")}</summary><RecordFields record={task.repo_stats} />
     </details>}
     <Entrypoints notes={notes.filter(note => note.note_type === "entrypoint")} extracted={Array.isArray(extracted) ? extracted : []} />
     {!notes.length ? <Empty>{translate("agent:noSharedBlackboardEntriesYet")}</Empty> : sections.map(({ key, title, icon: Icon }) => {
@@ -81,7 +81,7 @@ export function SurfacePanel({ task, notes, signals, onSignal }: {
           const ruleId = String(note.payload.rule_id ?? note.note_key);
           const hits = key === "custom_rule" && signals ? hitsByRule.get(ruleId) ?? [] : null;
           return <details key={note.id} className="rounded-lg border border-border bg-card p-3">
-            <summary className="cursor-pointer rounded text-sm">
+            <summary className="select-text cursor-pointer rounded text-sm">
               <strong className="break-all font-medium">{formatTitle(note.note_key)}</strong>
               {hits && <span className="ml-2 text-xs text-muted-foreground">{hits.length} {translate("agent:linkedSignals")}</span>}
               {note.author_agent_id && <span className="ml-2 break-all text-xs text-muted-foreground">{note.author_agent_id}</span>}

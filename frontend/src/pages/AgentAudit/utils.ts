@@ -13,6 +13,39 @@ export function formatTitle(title: string): string {
     .trim().replace(/^[:\-–—•·]\s*/, "").replace(/\s*·\s*/g, " / ").trim();
 }
 
+function expandNestedJson(value: unknown, depth = 0): unknown {
+  if (depth > 6) return value;
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if ((trimmed.startsWith("{") || trimmed.startsWith("[")) && trimmed.length <= 1_000_000) {
+      try {
+        return expandNestedJson(JSON.parse(trimmed), depth + 1);
+      } catch {
+        return value;
+      }
+    }
+    return value;
+  }
+  if (Array.isArray(value)) return value.map(item => expandNestedJson(item, depth + 1));
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => [key, expandNestedJson(item, depth + 1)]),
+    );
+  }
+  return value;
+}
+
+/** Pretty-print JSON tool output and expand JSON-encoded string fields such as artifact previews. */
+export function formatReadableJson(text: string): string {
+  const trimmed = (text ?? "").trim();
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return text;
+  try {
+    return JSON.stringify(expandNestedJson(JSON.parse(trimmed)), null, 2);
+  } catch {
+    return text;
+  }
+}
+
 /**
  * Build tree structure from flat node list
  */

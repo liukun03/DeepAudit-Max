@@ -241,5 +241,6 @@ export default {
   "warning": "警告",
   "youDoNotHavePermissionToPerformThisAction": "没有权限执行此操作",
   "yourSessionIsMissingOrHasExpiredSignIn": "未登录或登录已过期，请重新登录",
-  "zipUpload": "ZIP上传"
+  "zipUpload": "ZIP上传",
+  "codeSnippet": "代码片段"
 };

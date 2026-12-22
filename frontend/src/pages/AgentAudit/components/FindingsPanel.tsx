@@ -7,10 +7,14 @@ import { updateAgentFinding, type AgentFinding, type EvidenceStep } from "@/shar
 import { cn } from "@/shared/utils/utils";
 import { formatTitle } from "../utils";
 import { Empty, EvidenceCode, FilterSelect, RecordFields, Severity, Tag } from "./WorkbenchUI";
+import { MarkdownContent } from "./MarkdownContent";
 import { findingGroup, groupLabels, locationLabel, orderedEvidence, severityLabels, statusLabels, tierLabel, verdictLabel, type FindingGroup } from "../workbench";
 
-const roles: Record<string, string> = {
-  source: "Source", propagator: "Propagator", sanitizer_bypass: "Sanitizer Bypass", sink: "Sink",
+const roleLabelKeys: Record<string, string> = {
+  source: "agent:evidenceRoleSource",
+  propagator: "agent:evidenceRolePropagator",
+  sanitizer_bypass: "agent:evidenceRoleSanitizerBypass",
+  sink: "agent:evidenceRoleSink",
 };
 
 const triageActions = [
@@ -24,13 +28,13 @@ const emptyFilters = { search: "", severity: "", vulnerabilityType: "", status: 
 
 export function EvidenceChainViewer({ steps }: { steps: EvidenceStep[] }) {
   const { t: translate } = useTranslation();
-  return <section aria-label={translate("agent:crossFileEvidenceChain")} className="space-y-3">
+  return <section aria-label={translate("agent:crossFileEvidenceChain")} className="select-text space-y-3">
     <h3 className="flex items-center gap-2 text-sm font-semibold"><GitPullRequest size={16} />{translate("agent:crossFileEvidenceChain")}</h3>
     <ol className="ml-2 space-y-3 border-l border-border">
       {orderedEvidence(steps).map((step, index) => <li key={`${step.step}-${index}`} className="relative pl-5">
         <span aria-hidden="true" className="absolute -left-[5px] top-2 size-2 rounded-full bg-primary ring-4 ring-card" />
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <Tag>{roles[step.role] ?? step.role}</Tag>
+          <Tag>{roleLabelKeys[step.role] ? translate(roleLabelKeys[step.role]) : step.role}</Tag>
           <span className="break-all font-mono text-xs">{locationLabel(step.file_path, step.line_start, step.line_end)}</span>
           {step.symbol && <code className="break-all text-xs text-muted-foreground">{step.symbol}</code>}
         </div>
@@ -47,7 +51,7 @@ export function EvidenceChainViewer({ steps }: { steps: EvidenceStep[] }) {
 export function CriticReviewCard({ finding }: { finding: AgentFinding }) {
   const { t: translate } = useTranslation();
   const verdict = finding.critic_verdict;
-  return <section className="space-y-3 rounded-lg border border-border bg-background/60 p-4">
+  return <section className="select-text space-y-3 rounded-lg border border-border bg-background/60 p-4">
     <div className="flex flex-wrap items-center gap-2">
       <h3 className="mr-auto flex items-center gap-2 text-sm font-semibold"><ShieldCheck size={16} />{translate("agent:criticReview")}</h3>
       <Tag className={verdict === "rejected_fp" ? "bg-amber-500/10" : verdict ? "bg-emerald-500/10" : ""}>{verdictLabel(verdict)}</Tag>
@@ -58,7 +62,7 @@ export function CriticReviewCard({ finding }: { finding: AgentFinding }) {
       {finding.original_severity && <div><dt className="text-muted-foreground">{translate("agent:originalSeverity")}</dt><dd>{severityLabels[finding.original_severity] ?? finding.original_severity}</dd></div>}
     </dl>
     {finding.attack_preconditions && <div><h4 className="text-xs font-semibold text-muted-foreground">{translate("agent:attackPrerequisites")}</h4><p className="mt-1 whitespace-pre-wrap text-sm">{finding.attack_preconditions}</p></div>}
-    {finding.critic_reasoning && <div><h4 className="text-xs font-semibold text-muted-foreground">{translate("agent:verdictRationale")}</h4><p className="mt-1 whitespace-pre-wrap text-sm">{finding.critic_reasoning}</p></div>}
+    {finding.critic_reasoning && <div><h4 className="text-xs font-semibold text-muted-foreground">{translate("agent:verdictRationale")}</h4><MarkdownContent content={finding.critic_reasoning} className="mt-1 text-sm" /></div>}
     {!!finding.counter_evidence?.length && <div><h4 className="text-xs font-semibold text-muted-foreground">{translate("agent:counterevidenceCheck")}</h4>
       <ul className="mt-1 space-y-1">{finding.counter_evidence.map((check, i) => <li key={i} className="rounded border border-border px-3"><RecordFields record={check} /></li>)}</ul>
     </div>}
@@ -94,7 +98,7 @@ function VerificationCard({ finding, legacy, canTriage, refresh }: { finding: Ag
       <ol className="mt-1 list-decimal space-y-1 pl-5 text-sm">{finding.poc_steps.map((step, idx) => <li key={idx} className="whitespace-pre-wrap">{step}</li>)}</ol>
     </div>}
     {finding.poc_output && <details><summary className="cursor-pointer rounded text-sm">{translate("agent:sandboxOutput")}</summary>
-      <pre className="mt-2 max-h-60 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 text-xs">{finding.poc_output}</pre>
+      <pre className="mt-2 max-h-60 select-text overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 text-xs">{finding.poc_output}</pre>
     </details>}
     {(finding.fix_description || finding.suggestion) && <div><h4 className="text-xs font-semibold text-muted-foreground">{translate("common:remediation")}</h4>
       <p className="mt-1 whitespace-pre-wrap text-sm">{finding.fix_description || finding.suggestion}</p></div>}
@@ -187,8 +191,18 @@ export function FindingsPanel({ findings, legacy, canTriage, focusId, refresh }:
       {items.map(item => {
         const open = expanded === item.id;
         return <article key={item.id} ref={item.id === focused?.id ? linked : undefined} className={cn("min-w-0 overflow-hidden rounded-lg border border-border bg-card", open && "border-primary/35")}>
-          <button type="button" aria-expanded={open} aria-controls={`finding-${item.id}`} className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/40 focus-visible:-outline-offset-2"
-            onClick={() => setOpenId(open ? null : item.id)}>
+          <div role="button" tabIndex={0} aria-expanded={open} aria-controls={`finding-${item.id}`}
+            className="flex w-full cursor-pointer select-text items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+            onClick={() => {
+              if (window.getSelection()?.toString()) return;
+              setOpenId(open ? null : item.id);
+            }}
+            onKeyDown={event => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                setOpenId(open ? null : item.id);
+              }
+            }}>
             <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex flex-wrap items-center gap-2"><Severity value={item.severity} /><strong className="break-words text-sm">{formatTitle(item.title) || translate("agent:vulnerabilityFindings")}</strong></div>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
@@ -198,8 +212,8 @@ export function FindingsPanel({ findings, legacy, canTriage, focusId, refresh }:
               </div>
             </div>
             <ChevronDown className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground motion-safe:transition-transform", open && "rotate-180")} />
-          </button>
-          {open && <div id={`finding-${item.id}`} className="space-y-4 border-t border-border p-4 motion-safe:animate-in motion-safe:fade-in-0">
+          </div>
+          {open && <div id={`finding-${item.id}`} className="select-text space-y-4 border-t border-border p-4 motion-safe:animate-in motion-safe:fade-in-0">
             {item.description && <p className="whitespace-pre-wrap text-sm leading-relaxed">{item.description}</p>}
             {item.evidence_chain?.length ? <EvidenceChainViewer steps={item.evidence_chain} />
               : item.code_snippet && <EvidenceCode code={item.code_snippet} start={item.line_start ?? 1} />}

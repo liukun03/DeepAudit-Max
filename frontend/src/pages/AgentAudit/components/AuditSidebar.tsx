@@ -35,7 +35,7 @@ function SliceList({ slices, selected, onAgent }: { slices: AuditSlice[]; select
     return <details key={slice.id} ref={slice.id === selected ? linked : undefined} className={cn("group/slice rounded-md border border-border bg-card p-2.5 text-xs",
       slice.status === "running" && "border-emerald-500/45 bg-emerald-500/5", slice.status === "failed" && "border-rose-500/40",
       slice.id === selected && "border-primary/50")}>
-      <summary className="cursor-pointer list-none rounded">
+      <summary className="select-text cursor-pointer list-none rounded">
         <span className="mb-1 flex items-center justify-between gap-2 font-mono text-[11px]">
           <strong className={slice.priority === "P0" ? "text-rose-700 dark:text-rose-300" : "text-amber-700 dark:text-amber-300"}>{slice.priority}</strong>
           <span className="ml-auto text-muted-foreground">{statusLabels[slice.status] ?? slice.status}</span>
@@ -56,7 +56,7 @@ function SliceList({ slices, selected, onAgent }: { slices: AuditSlice[]; select
   return <div className="space-y-2">
     {visible.map(card)}
     {!!skipped.length && <details ref={skippedGroup} open={showSkipped} className="border-t border-border pt-2">
-      <summary className="cursor-pointer rounded text-[11px] text-muted-foreground hover:text-foreground">{translate("agent:remaining")} {skipped.length} {translate("agent:slicesDeferredDueToQuota")}</summary>
+      <summary className="select-text cursor-pointer rounded text-[11px] text-muted-foreground hover:text-foreground">{translate("agent:remaining")} {skipped.length} {translate("agent:slicesDeferredDueToQuota")}</summary>
       <div className="mt-2 space-y-2">{skipped.map(card)}</div>
     </details>}
   </div>;

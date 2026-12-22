@@ -20,7 +20,7 @@ function SignalRow({ item, focused, onFinding }: { item: AuditSastSignal; focuse
     }
   }, [focused]);
   return <details ref={linked} className="rounded-lg border border-border bg-card p-3.5">
-      <summary className="cursor-pointer rounded">
+      <summary className="select-text cursor-pointer rounded">
         <span className="inline-flex flex-wrap items-center gap-2 align-middle"><Severity value={item.severity} /><strong className="break-all font-mono text-sm">{item.rule_id}</strong><Tag>{statusLabels[item.triage_status] ?? item.triage_status}</Tag></span>
         <span className="mt-2 block break-words text-sm">{formatTitle(item.message)}</span>
         <code className="block break-all text-xs leading-6 text-muted-foreground">{locationLabel(item.file_path, item.line_start, item.line_end)}</code>

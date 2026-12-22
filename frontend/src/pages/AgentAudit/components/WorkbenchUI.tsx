@@ -39,11 +39,33 @@ export function FilterSelect({ children, className, ...props }: SelectHTMLAttrib
   return <select {...props} className={cn("h-9 max-w-full rounded-md border border-input bg-background px-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary", className)}>{children}</select>;
 }
 
+const fieldLabelKeys: Record<string, string> = {
+  file_path: "agent:fieldFilePath", line_start: "agent:fieldLineStart", line_end: "agent:fieldLineEnd",
+  observation: "agent:fieldObservation", symbol: "agent:fieldSymbol", explanation: "agent:fieldExplanation",
+  code_snippet: "agent:fieldCodeSnippet", step: "agent:fieldStep", role: "agent:fieldRole",
+  severity: "agent:fieldSeverity", message: "agent:fieldMessage", snippet: "agent:fieldSnippet",
+  tool_name: "agent:fieldToolName", rule_id: "agent:fieldRuleId", kind: "agent:fieldKind",
+  output: "agent:fieldOutput", status: "agent:fieldStatus", path: "agent:fieldPath",
+  reason: "agent:fieldReason", expected: "agent:fieldExpected", actual: "agent:fieldActual",
+  title: "agent:fieldTitle", name: "agent:fieldName", vulnerability_type: "agent:fieldVulnerabilityType",
+  description: "agent:fieldDescription", suggestion: "agent:fieldSuggestion", cwe_id: "agent:fieldCweId",
+  line_number: "agent:fieldLineNumber", column_number: "agent:fieldColumnNumber",
+  languages: "agent:fieldLanguages", entrypoints_count: "agent:fieldEntrypointsCount",
+  defenses_count: "agent:fieldDefensesCount", warnings: "agent:fieldWarnings",
+  total_files: "agent:fieldTotalFiles", indexed_files: "agent:fieldIndexedFiles",
+  total_symbols: "agent:fieldTotalSymbols", total_call_edges: "agent:fieldTotalCallEdges",
+  frameworks: "agent:fieldFrameworks", top_directories: "agent:fieldTopDirectories",
+  high_risk_files: "agent:fieldHighRiskFiles", baseline_sast: "agent:fieldBaselineSast",
+  tools_executed: "agent:fieldToolsExecuted", tools_skipped: "agent:fieldToolsSkipped",
+  errors: "agent:fieldErrors", duration_ms: "agent:fieldDurationMs",
+};
+
 export function RecordFields({ record }: { record: Record<string, unknown> }) {
+  const { t } = useTranslation();
   return <dl className="divide-y divide-border/60">
     {Object.entries(record).map(([key, value]) => <div key={key} className="grid min-w-0 gap-1 py-2 text-sm sm:grid-cols-[minmax(7rem,1fr)_3fr] sm:gap-4">
-      <dt className="break-words font-mono text-xs text-muted-foreground">{key}</dt>
-      <dd className="min-w-0 whitespace-pre-wrap break-words">{typeof value === "object" && value !== null
+      <dt className="break-words font-mono text-xs text-muted-foreground">{fieldLabelKeys[key] ? t(fieldLabelKeys[key]) : key}</dt>
+      <dd className="min-w-0 whitespace-pre-wrap break-words select-text">{typeof value === "object" && value !== null
         ? <pre className="whitespace-pre-wrap break-all font-mono text-xs leading-relaxed">{JSON.stringify(value, null, 2)}</pre>
         : String(value ?? "—")}</dd>
     </div>)}
@@ -53,7 +75,7 @@ export function RecordFields({ record }: { record: Record<string, unknown> }) {
 const syntaxTokens = /("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\/.*$|#.*$|\b(?:function|class|def|return|const|let|var|if|else|for|while|import|from|export|async|await|try|catch|throw|new|public|private|static|void|int|true|false|null|None|SELECT|WHERE|FROM)\b|\b\d+(?:\.\d+)?\b)/g;
 
 export function EvidenceCode({ code, start = 1, diff = false }: { code: string; start?: number; diff?: boolean }) {
-  return <pre className="max-h-80 overflow-auto rounded-lg border border-border bg-muted/50 py-2 text-xs leading-6" tabIndex={0}>
+  return <pre className="max-h-80 select-text overflow-auto rounded-lg border border-border bg-muted/50 py-2 text-xs leading-6" tabIndex={0}>
     <code>{code.split(/\r?\n/).map((line, index) => <span key={index} className={cn("flex min-w-max",
       diff && line.startsWith("+") && "bg-emerald-500/10", diff && line.startsWith("-") && "bg-rose-500/10")}>
       <span aria-hidden="true" className="mr-3 inline-block w-12 shrink-0 select-none border-r border-border pr-2 text-right text-muted-foreground">{start + index}</span>

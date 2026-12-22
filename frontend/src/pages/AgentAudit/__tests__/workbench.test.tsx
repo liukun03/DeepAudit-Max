@@ -49,7 +49,7 @@ describe("audit presentation", () => {
       expect(findingGroup(finding({ verification_tier: tier, critic_verdict: null }), false)).toBe("review");
       expect(findingGroup(finding({ verification_tier: tier, critic_verdict: "rejected_fp" }), false)).toBe("rejected");
     }
-    expect(tierLabel("tier_b_script")).toContain("Tier B");
+    expect(tierLabel("tier_b_script")).toContain("B 级");
     expect(tierLabel("unverified")).toBe("待验证");
     expect(verdictLabel("rejected_fp")).toBe("拦截误报");
     expect(verdictLabel(null)).toBe("待审查");
@@ -71,7 +71,7 @@ describe("audit presentation", () => {
     expect(locationLabel("a.ts", 2, 2)).toBe("a.ts:2");
     render(<EvidenceChainViewer steps={steps} />);
     const entries = screen.getAllByRole("listitem");
-    expect(entries[0]).toHaveTextContent("Source");
+    expect(entries[0]).toHaveTextContent("污点源");
     expect(entries[1]).toHaveTextContent("b.ts:12-13");
     const summary = screen.getByText("查看代码");
     await userEvent.click(summary);
@@ -432,18 +432,18 @@ describe("workbench route", () => {
     renderTask();
     expect(await screen.findByText("复核结果")).toBeVisible();
     const entries = within(screen.getByLabelText("执行流记录")).getAllByRole("listitem");
-    const tags = ["TOOL", "THINK", "TOOL", "CRITIC", "VULN"];
+    const tags = ["工具", "思考", "工具", "评审", "漏洞"];
     expect(entries).toHaveLength(tags.length);
     tags.forEach((tag, i) => expect(within(entries[i]).getByText(tag)).toBeVisible());
     expect(within(entries[1]).getByText("已记录")).toBeVisible();
-    expect(within(entries[0]).getByText("Done")).toBeVisible();
+    expect(within(entries[0]).getByText("已完成")).toBeVisible();
     expect(within(entries[0]).getByText("0 ms")).toBeVisible();
     await userEvent.click(within(entries[0]).getByRole("button", { name: "展开 read" }));
     expect(within(entries[0]).getByText("file content")).toBeVisible();
-    expect(within(entries[0]).getByText("Input")).toBeVisible();
-    expect(within(entries[2]).getByText("Running")).toBeVisible();
+    expect(within(entries[0]).getByText("输入")).toBeVisible();
+    expect(within(entries[2]).getByText("运行中")).toBeVisible();
     expect(within(entries[4]).getByText("校验缺失")).toBeVisible();
-    expect(within(entries[4]).getByText("high")).toBeVisible();
+    expect(within(entries[4]).getByText("高危")).toBeVisible();
     await userEvent.click(within(entries[3]).getByRole("button", { name: "展开 复核结果" }));
     expect(within(entries[3]).getByText("边界已验证")).toBeVisible();
     await userEvent.click(within(entries[3]).getByRole("button", { name: "查看证据链" }));
@@ -544,7 +544,7 @@ describe("workbench route", () => {
     expect(await screen.findByText("已检查边界")).toBeVisible();
     expect(screen.queryByLabelText("正在输出")).toBeNull();
     expect(screen.queryByText("正在检查")).toBeNull();
-    expect(screen.getAllByText("OUTPUT")).toHaveLength(1);
+    expect(screen.getAllByText("输出")).toHaveLength(1);
     expect(screen.getByRole("button", { name: "自动滚动" })).toHaveAttribute("aria-pressed", "false");
     await userEvent.click(screen.getByRole("button", { name: "按严重度查看漏洞与证据链" }));
     expect(screen.getByText("校验缺失")).toBeVisible();
@@ -632,7 +632,7 @@ describe("workbench route", () => {
     expect(api.getAgentEvents).toHaveBeenCalledWith("task", { after_sequence: 1, limit: 500 });
     expect(api.streamAgentEvents).toHaveBeenCalledWith("task", 1, expect.any(AbortSignal), expect.any(Function));
     expect(await screen.findByText("历史回放")).toBeVisible();
-    expect(await screen.findByText("COMPLETED")).toBeVisible();
+    expect((await screen.findAllByText("已完成")).length).toBeGreaterThan(0);
   });
 
   it("discards a live delta whose durable result was already applied during gap backfill", async () => {

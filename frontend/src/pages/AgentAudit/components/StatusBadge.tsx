@@ -91,7 +91,7 @@ export const StatusBadge = memo(function StatusBadge({ status, size = "default" 
       `}
     >
       {isSmall ? config.iconSm : config.icon}
-      <span className="font-semibold">{config.label}</span>
+      <span className="font-semibold">{label}</span>
     </div>
   );
 });

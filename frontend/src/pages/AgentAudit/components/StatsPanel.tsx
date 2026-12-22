@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, Check, Clock3, Coins, Layers3, ListChecks, ShieldCheck } from "lucide-react";
 import type { AgentFinding, AgentTask } from "@/shared/api/agentTasks";
 import { cn } from "@/shared/utils/utils";
-import { auditTokens, elapsedTime, findingGroup, isV2Task, percent, phases } from "../workbench";
+import { auditTokens, elapsedTime, findingGroup, isV2Task, percent, phases, severityLabels } from "../workbench";
 import { isTaskRunning } from "../utils";
 import { SEVERITY_COLORS } from "../constants";
 
@@ -39,10 +39,10 @@ export function StatsPanel({ task, findings, onFindings }: { task: AgentTask; fi
   const progress = Math.min(100, Math.max(0, Math.round(task.progress_percentage || 0)));
   const confirmed = findings?.filter(item => findingGroup(item, !v2) === "confirmed").length;
   const severities = [
-    { key: "critical", label: "CRIT", count: task.critical_count, color: "bg-rose-500" },
-    { key: "high", label: "HIGH", count: task.high_count, color: "bg-orange-500" },
-    { key: "medium", label: "MED", count: task.medium_count, color: "bg-amber-500" },
-    { key: "low", label: "LOW", count: task.low_count, color: "bg-sky-500" },
+    { key: "critical", label: severityLabels.critical, count: task.critical_count, color: "bg-rose-500" },
+    { key: "high", label: severityLabels.high, count: task.high_count, color: "bg-orange-500" },
+    { key: "medium", label: severityLabels.medium, count: task.medium_count, color: "bg-amber-500" },
+    { key: "low", label: severityLabels.low, count: task.low_count, color: "bg-sky-500" },
   ];
   return <section aria-label={translate("common:auditProgress")} className="custom-scrollbar shrink-0 space-y-2 bg-card p-3 leading-tight lg:max-h-[42%] lg:overflow-y-auto">
     <div className="flex items-center gap-2.5 rounded-lg border border-border bg-background p-2">

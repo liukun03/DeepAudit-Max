@@ -421,7 +421,7 @@ public class Example {
               <div className="w-4 h-4 bg-primary rounded flex items-center justify-center">
                 <Code className="w-2 h-2 text-foreground" />
               </div>
-              <span className="text-emerald-600 dark:text-emerald-400 text-xs font-bold font-mono uppercase">CODE_SNIPPET</span>
+              <span className="text-emerald-600 dark:text-emerald-400 text-xs font-bold font-mono uppercase">{translate("common:codeSnippet")}</span>
             </div>
             <span className="text-muted-foreground text-xs font-mono">{translate("common:uiLine")} {issue.line}</span>
           </div>
