@@ -99,7 +99,7 @@ class LiteLLMAdapter(BaseLLMAdapter):
     - Qwen (qwen/qwen-turbo) - 通过 OpenAI 兼容模式
     - Zhipu (zhipu/glm-4-flash) - 通过 OpenAI 兼容模式
     - Moonshot (moonshot/moonshot-v1-8k) - 通过 OpenAI 兼容模式
-    - Ollama (ollama/llama3)
+    - Ollama (openai/llama3 via its OpenAI-compatible /v1 API)
     """
 
     # LiteLLM 模型前缀映射
@@ -120,7 +120,9 @@ class LiteLLMAdapter(BaseLLMAdapter):
         LLMProvider.QWEN: "openai",  # 使用 OpenAI 兼容模式
         LLMProvider.ZHIPU: "openai",  # 使用 OpenAI 兼容模式
         LLMProvider.MOONSHOT: "openai",  # 使用 OpenAI 兼容模式
-        LLMProvider.OLLAMA: "ollama",
+        # LiteLLM's native Ollama adapter probes /api/show synchronously and
+        # ignores the configured endpoint. Ollama's /v1 API avoids that path.
+        LLMProvider.OLLAMA: "openai",
     }
 
     # 需要自定义 base_url 的提供商
