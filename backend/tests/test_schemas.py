@@ -16,7 +16,13 @@ from app.schemas.prompt_template import (
     PromptTestRequest,
 )
 from app.schemas.token import Token, TokenPayload
-from app.schemas.user import User, UserCreate, UserListResponse, UserUpdate
+from app.schemas.user import (
+    DEFAULT_INITIAL_PASSWORD,
+    User,
+    UserCreate,
+    UserListResponse,
+    UserUpdate,
+)
 
 # ==================== Token Schemas ====================
 
@@ -61,12 +67,12 @@ class TestUserCreate:
                 full_name="Test User",
             )
 
-    def test_user_create_missing_password(self):
-        with pytest.raises(ValidationError):
-            UserCreate(
-                email="test@example.com",
-                full_name="Test User",
-            )
+    def test_user_create_missing_password_uses_default(self):
+        user = UserCreate(
+            email="test@example.com",
+            full_name="Test User",
+        )
+        assert user.password == DEFAULT_INITIAL_PASSWORD
 
 
 class TestUserUpdate:

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 
 from app.api.v1.endpoints.auth import RegisterRequest, login, register
 
@@ -84,7 +85,7 @@ class TestRegisterRequestValidation:
         assert req.full_name == "Alice"
 
     def test_invalid_email_fails(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             # "not-an-email" is not a valid EmailStr
             RegisterRequest(
                 email="not-an-email",
@@ -93,7 +94,7 @@ class TestRegisterRequestValidation:
             )
 
     def test_missing_password_fails(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             RegisterRequest(
                 email="alice@example.com",
                 full_name="Alice",
@@ -101,7 +102,7 @@ class TestRegisterRequestValidation:
             )
 
     def test_missing_full_name_fails(self):
-        with pytest.raises(Exception):
+        with pytest.raises(ValidationError):
             RegisterRequest(
                 email="alice@example.com",
                 password="secret123",
@@ -186,6 +187,13 @@ class TestLoginEndpoint:
 
 class TestRegisterEndpoint:
     """Tests for the register async endpoint function."""
+
+    @pytest.fixture(autouse=True)
+    def _enable_public_registration(self, monkeypatch):
+        monkeypatch.setattr(
+            "app.api.v1.endpoints.auth.get_public_registration_enabled",
+            AsyncMock(return_value=True),
+        )
 
     @pytest.mark.asyncio
     async def test_successful_registration_returns_user(self):
