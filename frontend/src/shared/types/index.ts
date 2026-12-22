@@ -11,11 +11,13 @@ export interface Option {
 // 用户相关类型
 export interface Profile {
   id: string;
+  username?: string | null;
   phone?: string;
-  email?: string;
+  email?: string | null;
   full_name?: string;
   avatar_url?: string;
   role: 'admin' | 'member';
+  must_change_password?: boolean;
   github_username?: string;
   gitlab_username?: string;
   created_at: string;
@@ -23,7 +25,8 @@ export interface Profile {
 }
 
 export interface UserRecord extends Profile {
-  email: string;
+  username?: string | null;
+  email?: string | null;
   full_name: string;
   is_superuser: boolean;
   is_active: boolean;
@@ -31,6 +34,7 @@ export interface UserRecord extends Profile {
 
 export interface MemberCandidate {
   id: string;
+  username?: string | null;
   email?: string | null;
   full_name?: string | null;
   avatar_url?: string | null;
@@ -135,6 +139,10 @@ export interface AuditIssue {
 export interface InstantAnalysis {
   id: string;
   user_id: string;
+  username?: string | null;
+  full_name?: string | null;
+  email?: string | null;
+  sequence?: number;
   language: string;
   code_content: string;
   analysis_result: string;

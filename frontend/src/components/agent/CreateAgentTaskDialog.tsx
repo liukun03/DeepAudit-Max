@@ -69,8 +69,9 @@ function Configuration({ projects: available, loading, close, createStaticTask }
       .then(items => {
         if (!active) return;
         setLLMConfigs(items);
+        const preferred = items.find(item => item.isDefault) ?? items[0];
         setSelectedLLMConfigId(previous =>
-          previous && items.some(item => item.id === previous) ? previous : (items[0]?.id || ""));
+          previous && items.some(item => item.id === previous) ? previous : (preferred?.id || ""));
       })
       .catch(() => { if (active) setLLMConfigs([]); });
     return () => { active = false; };

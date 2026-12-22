@@ -7,6 +7,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import AliasChoices, BaseModel, Field, field_validator
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -31,6 +32,7 @@ from app.services.llm.config_profiles import (
     serialize_llm_profile,
 )
 from app.services.llm.factory import NATIVE_ONLY_PROVIDERS, LLMFactory
+from app.services.llm.model_discovery import fetch_provider_models, load_saved_llm_config
 from app.services.llm.service import LLMService, _clean_api_key
 from app.services.llm.types import (
     DEFAULT_BASE_URLS,
@@ -42,6 +44,10 @@ from app.services.llm.types import (
     parse_custom_headers,
     sanitized_llm_detail,
     trusted_model_endpoint,
+)
+from app.services.system_settings import (
+    get_public_registration_enabled,
+    set_public_registration_enabled,
 )
 
 router = APIRouter()
@@ -210,12 +216,47 @@ def _merge_llm_defaults(defaults: dict, saved: dict) -> dict:
 
 
 @router.get("/defaults")
-async def get_default_config_endpoint() -> Any:
+async def get_default_config_endpoint(db: AsyncSession = Depends(get_db)) -> Any:
     """获取系统默认配置（无需认证）"""
+    public_registration = settings.PUBLIC_REGISTRATION_ENABLED
+    if db is not None and hasattr(db, "get"):
+        public_registration = await get_public_registration_enabled(db)
     return {
         **get_default_config(),
-        "publicRegistrationEnabled": settings.PUBLIC_REGISTRATION_ENABLED,
+        "publicRegistrationEnabled": public_registration,
     }
+
+
+class SystemSettingsResponse(BaseModel):
+    publicRegistrationEnabled: bool
+
+
+class SystemSettingsUpdate(BaseModel):
+    publicRegistrationEnabled: bool = Field(
+        validation_alias=AliasChoices("publicRegistrationEnabled", "public_registration_enabled")
+    )
+
+
+@router.get("/system-settings", response_model=SystemSettingsResponse)
+async def get_system_settings(
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_admin),
+) -> Any:
+    """获取系统级运行配置（仅管理员）。"""
+    return SystemSettingsResponse(
+        publicRegistrationEnabled=await get_public_registration_enabled(db)
+    )
+
+
+@router.put("/system-settings", response_model=SystemSettingsResponse)
+async def update_system_settings(
+    config_in: SystemSettingsUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_admin),
+) -> Any:
+    """更新系统级运行配置（仅管理员）。"""
+    await set_public_registration_enabled(db, config_in.publicRegistrationEnabled)
+    return SystemSettingsResponse(publicRegistrationEnabled=config_in.publicRegistrationEnabled)
 
 
 @router.get("/me", response_model=UserConfigResponse)
@@ -375,6 +416,9 @@ class LLMConfigProfileCreate(BaseModel):
     isPublic: bool = Field(
         False, validation_alias=AliasChoices("isPublic", "is_public")
     )
+    isDefault: bool = Field(
+        False, validation_alias=AliasChoices("isDefault", "is_default")
+    )
 
     @field_validator("name")
     @classmethod
@@ -397,6 +441,9 @@ class LLMConfigProfileUpdate(BaseModel):
     )
     isPublic: bool | None = Field(
         None, validation_alias=AliasChoices("isPublic", "is_public")
+    )
+    isDefault: bool | None = Field(
+        None, validation_alias=AliasChoices("isDefault", "is_default")
     )
 
     @field_validator("name")
@@ -443,6 +490,22 @@ async def create_llm_config(
     current_user: User = Depends(deps.get_current_user),
 ) -> Any:
     """创建一份新的模型配置。"""
+    if config_in.isDefault and not config_in.isEnabled:
+        raise HTTPException(status_code=400, detail="默认模型配置必须启用")
+    existing_profiles = (
+        await db.execute(
+            select(LLMConfigProfile).where(LLMConfigProfile.owner_id == current_user.id)
+        )
+    ).scalars().all()
+    make_default = config_in.isDefault or (
+        not existing_profiles and config_in.isEnabled
+    )
+    if make_default and existing_profiles:
+        await db.execute(
+            update(LLMConfigProfile)
+            .where(LLMConfigProfile.owner_id == current_user.id)
+            .values(is_default=False)
+        )
     llm_data = config_in.llmConfig.model_dump(exclude_none=True)
     profile = LLMConfigProfile(
         owner_id=current_user.id,
@@ -450,6 +513,7 @@ async def create_llm_config(
         llm_config=encrypt_profile_config(llm_data),
         is_enabled=config_in.isEnabled,
         is_public=config_in.isPublic,
+        is_default=make_default,
     )
     db.add(profile)
     await db.commit()
@@ -472,6 +536,25 @@ async def update_llm_config(
         profile.is_enabled = config_in.isEnabled
     if config_in.isPublic is not None:
         profile.is_public = config_in.isPublic
+    if config_in.isDefault is True:
+        resulting_enabled = (
+            config_in.isEnabled if config_in.isEnabled is not None else profile.is_enabled
+        )
+        if not resulting_enabled:
+            raise HTTPException(status_code=400, detail="默认模型配置必须启用")
+        await db.execute(
+            update(LLMConfigProfile)
+            .where(
+                LLMConfigProfile.owner_id == current_user.id,
+                LLMConfigProfile.id != profile.id,
+            )
+            .values(is_default=False)
+        )
+        profile.is_default = True
+    elif config_in.isDefault is False:
+        profile.is_default = False
+    elif config_in.isEnabled is False and profile.is_default:
+        profile.is_default = False
     if config_in.llmConfig is not None:
         existing = decrypt_profile_config(profile)
         incoming = config_in.llmConfig.model_dump(exclude_none=True)
@@ -495,9 +578,128 @@ async def delete_llm_config(
 ) -> Any:
     """删除自己的模型配置。"""
     profile = await _owned_profile_or_raise(db, profile_id, current_user)
+    was_default = bool(profile.is_default)
     await db.delete(profile)
+    await db.flush()
+    if was_default:
+        remaining = (
+            await db.execute(
+                select(LLMConfigProfile)
+                .where(LLMConfigProfile.owner_id == current_user.id)
+                .order_by(
+                    LLMConfigProfile.is_enabled.desc(),
+                    LLMConfigProfile.created_at.desc(),
+                )
+            )
+        ).scalars().all()
+        if remaining:
+            remaining[0].is_default = True
     await db.commit()
     return {"message": "模型配置已删除"}
+
+
+class LLMModelsRequest(BaseModel):
+    """获取可用模型列表请求"""
+
+    provider: str
+    apiKey: str | None = ""
+    baseUrl: str | None = None
+    customHeaders: str | None = None
+    configId: str | None = Field(
+        None,
+        validation_alias=AliasChoices(
+            "configId", "llmConfigId", "llm_config_id", "profileId", "profile_id"
+        ),
+    )
+
+    _check_headers = field_validator("customHeaders", mode="before")(_header_string)
+    _check_endpoint = field_validator("baseUrl")(trusted_model_endpoint)
+
+
+class LLMModelsResponse(BaseModel):
+    """可用模型列表响应"""
+
+    success: bool
+    message: str
+    models: list[str] = []
+
+
+@router.post("/llm-models", response_model=LLMModelsResponse)
+async def list_llm_models(
+    request: LLMModelsRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> Any:
+    """从所选 LLM 提供商拉取当前凭据可用的模型列表。"""
+    try:
+        try:
+            provider = LLMService._parse_provider(request.provider)
+        except ValueError:
+            return LLMModelsResponse(
+                success=False, message=f"不支持的LLM提供商: {request.provider}"
+            )
+
+        saved_llm_config: dict[str, Any] = {}
+        if request.configId:
+            profile = await db.get(LLMConfigProfile, request.configId)
+            if profile is None:
+                raise HTTPException(status_code=404, detail="模型配置不存在")
+            if not profile_accessible(profile, current_user.id):
+                raise HTTPException(status_code=403, detail="无权使用该模型配置")
+            saved_llm_config = decrypt_profile_config(profile)
+        else:
+            try:
+                saved_llm_config = await load_saved_llm_config(db, current_user.id)
+            except Exception:
+                saved_llm_config = {}
+
+        effective = saved_llm_config.copy()
+        saved_provider = effective.get("llmProvider") or settings.LLM_PROVIDER
+        try:
+            same_provider = provider == LLMService._parse_provider(saved_provider)
+        except ValueError:
+            same_provider = False
+        if not same_provider:
+            for field in ("llmApiKey", "llmModel", "llmBaseUrl", "llmCustomHeaders"):
+                effective.pop(field, None)
+        effective["llmProvider"] = provider.value
+        if _clean_api_key(request.apiKey):
+            effective["llmApiKey"] = request.apiKey
+        for field, value in (
+            ("llmBaseUrl", request.baseUrl),
+            ("llmCustomHeaders", request.customHeaders),
+        ):
+            if value is not None:
+                effective[field] = value
+        config = LLMService({"llmConfig": effective}).config
+        secrets = (config.api_key, *config.custom_headers.values())
+        try:
+            models = await fetch_provider_models(config)
+        except Exception as exc:
+            if provider in {LLMProvider.BAIDU, LLMProvider.MINIMAX, LLMProvider.DOUBAO}:
+                fallback = LLMFactory.get_available_models(provider)
+                if fallback:
+                    return LLMModelsResponse(
+                        success=True,
+                        models=fallback,
+                        message=f"使用内置模型列表 ({len(fallback)})",
+                    )
+            detail = sanitized_llm_detail(str(exc), *secrets)
+            if not detail:
+                detail = "无法获取模型列表，请检查网络或服务地址"
+            return LLMModelsResponse(success=False, message=detail)
+        if not models:
+            return LLMModelsResponse(success=False, message="未获取到可用模型")
+        return LLMModelsResponse(
+            success=True, models=models, message=f"获取到 {len(models)} 个模型"
+        )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        detail = sanitized_llm_detail(str(exc), request.apiKey or "")
+        return LLMModelsResponse(
+            success=False, message=detail or "获取模型列表失败"
+        )
 
 
 class LLMTestRequest(BaseModel):

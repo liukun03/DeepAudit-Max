@@ -326,11 +326,17 @@ async def export_database(
         )
         analyses = analyses_result.scalars().all()
 
-        # 5. 获取用户的配置
+        # 5. 获取用户的配置与模型配置
         config_result = await db.execute(
             select(UserConfig).where(UserConfig.user_id == current_user.id)
         )
         config = config_result.scalar_one_or_none()
+        llm_profiles_result = await db.execute(
+            select(LLMConfigProfile)
+            .where(LLMConfigProfile.owner_id == current_user.id)
+            .order_by(LLMConfigProfile.created_at.asc(), LLMConfigProfile.id.asc())
+        )
+        llm_profiles = llm_profiles_result.scalars().all()
 
         # 6. 获取用户参与的项目（作为成员）
         members_result = await db.execute(
@@ -440,6 +446,19 @@ async def export_database(
             }
             if config
             else {},
+            "llm_configs": [
+                {
+                    "id": profile.id,
+                    "name": profile.name,
+                    "llm_config": json.loads(profile.llm_config or "{}"),
+                    "is_enabled": bool(profile.is_enabled),
+                    "is_public": bool(profile.is_public),
+                    "is_default": bool(profile.is_default),
+                    "created_at": profile.created_at.isoformat() if profile.created_at else None,
+                    "updated_at": profile.updated_at.isoformat() if profile.updated_at else None,
+                }
+                for profile in llm_profiles
+            ],
             "project_members": [
                 {
                     "id": m.id,
@@ -493,6 +512,7 @@ async def import_database(
             "issues": 0,
             "analyses": 0,
             "config": 0,
+            "llm_configs": 0,
         }
 
         # 1. 导入项目（跳过已存在的）
@@ -673,6 +693,79 @@ async def import_database(
             )
 
             imported_count["config"] = 1
+
+        # 6. 导入多模型配置（保留所属关系在当前用户名下）
+        incoming_profiles = data.get("llm_configs", [])
+        if incoming_profiles is not None:
+            if not isinstance(incoming_profiles, list):
+                raise HTTPException(status_code=400, detail="备份中的模型配置无效")
+            for p_data in incoming_profiles:
+                if not isinstance(p_data, dict):
+                    raise HTTPException(status_code=400, detail="备份中的模型配置无效")
+                profile_name = p_data.get("name")
+                if not isinstance(profile_name, str) or not profile_name.strip():
+                    raise HTTPException(status_code=400, detail="备份中的模型配置名称无效")
+                raw_llm = p_data.get("llm_config", {})
+                if not isinstance(raw_llm, dict):
+                    raise HTTPException(status_code=400, detail="备份中的模型配置无效")
+                is_enabled = p_data.get("is_enabled", True)
+                is_public = p_data.get("is_public", False)
+                is_default = p_data.get("is_default", False)
+                if (
+                    not isinstance(is_enabled, bool)
+                    or not isinstance(is_public, bool)
+                    or not isinstance(is_default, bool)
+                ):
+                    raise HTTPException(status_code=400, detail="备份中的模型配置无效")
+                original_id = p_data.get("id")
+                if original_id is not None and (
+                    not isinstance(original_id, str) or len(original_id) > 36
+                ):
+                    raise HTTPException(status_code=400, detail="无效的模型配置 ID")
+                profile_id = original_id or str(uuid4())
+                existing_profile = await db.get(LLMConfigProfile, profile_id)
+                if existing_profile is not None and existing_profile.owner_id != current_user.id:
+                    profile_id = _remapped_backup_id(
+                        "llm_configs", current_user.id, original_id
+                    )
+                    existing_profile = await db.get(LLMConfigProfile, profile_id)
+                if existing_profile is not None and existing_profile.owner_id != current_user.id:
+                    raise HTTPException(status_code=409, detail="导入模型配置 ID 冲突")
+                encrypted_llm = json.dumps(
+                    encrypt_config(raw_llm, SENSITIVE_LLM_FIELDS, accept_encrypted=True)
+                )
+                if is_default:
+                    owned = (
+                        await db.execute(
+                            select(LLMConfigProfile).where(
+                                LLMConfigProfile.owner_id == current_user.id
+                            )
+                        )
+                    ).scalars().all()
+                    for other_profile in owned:
+                        if other_profile.id != profile_id:
+                            other_profile.is_default = False
+                if existing_profile is not None:
+                    existing_profile.name = profile_name.strip()[:100]
+                    existing_profile.llm_config = encrypted_llm
+                    existing_profile.is_enabled = is_enabled
+                    existing_profile.is_public = is_public
+                    existing_profile.is_default = is_default and is_enabled
+                else:
+                    db.add(
+                        LLMConfigProfile(
+                            id=profile_id,
+                            owner_id=current_user.id,
+                            name=profile_name.strip()[:100],
+                            llm_config=encrypted_llm,
+                            is_enabled=is_enabled,
+                            is_public=is_public,
+                            is_default=is_default and is_enabled,
+                            created_at=_restore_timestamp(p_data.get("created_at")),
+                            updated_at=_restore_timestamp(p_data.get("updated_at")),
+                        )
+                    )
+                    imported_count["llm_configs"] += 1
 
         # The flushed inserts reserve these IDs. The backup contains no ZIP bytes.
         with stage_project_zip_deletions(project.id for project in new_projects):

@@ -276,5 +276,9 @@ export default {
   "viewTaskDetails": "View task details",
   "waitInitializingAuditEnvironment": "[WAIT] Initializing audit environment…",
   "warnNewIssuesTotal": "[WARN] {{newIssues}} new issues (total: {{issues_count}})",
-  "warnUserCancelledTask": "[WARN] User cancelled task"
+  "warnUserCancelledTask": "[WARN] User cancelled task",
+  "allAnalyses": "All users",
+  "myAnalyses": "My records",
+  "analysisInitiator": "Initiated by",
+  "sequenceNumber": "No."
 };

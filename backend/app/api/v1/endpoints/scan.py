@@ -6,17 +6,19 @@ import tempfile
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from sqlalchemy.orm import selectinload
 
 from app.api import deps
 from app.core.config import settings
 from app.core.permissions import (
     ProjectPermission,
+    is_system_admin,
     require_project_permission,
     user_has_project_permission_by_id,
 )
@@ -356,6 +358,10 @@ class InstantAnalysisRequest(BaseModel):
 class InstantAnalysisResponse(BaseModel):
     id: str
     user_id: str
+    username: str | None = None
+    full_name: str | None = None
+    email: str | None = None
+    sequence: int = 0
     language: str
     issues_count: int
     quality_score: float
@@ -431,22 +437,45 @@ async def instant_analysis(
     return {**result, "analysis_id": analysis.id, "analysis_time": duration}
 
 
+def _serialize_instant_analysis(analysis: InstantAnalysis, sequence: int) -> dict[str, Any]:
+    owner = analysis.user
+    return {
+        "id": analysis.id,
+        "user_id": analysis.user_id,
+        "username": owner.username if owner else None,
+        "full_name": owner.full_name if owner else None,
+        "email": owner.email if owner else None,
+        "sequence": sequence,
+        "language": analysis.language,
+        "issues_count": analysis.issues_count,
+        "quality_score": analysis.quality_score,
+        "analysis_time": analysis.analysis_time,
+        "analysis_result": analysis.analysis_result,
+        "created_at": analysis.created_at,
+    }
+
+
 @router.get("/instant/history", response_model=list[InstantAnalysisResponse])
 async def get_instant_analysis_history(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
-    limit: int = 20,
+    scope: Literal["mine", "all"] | None = None,
+    limit: int = 100,
 ) -> Any:
     """
-    Get user's instant analysis history.
+    Get instant analysis history.
+    Regular users only see their own records; administrators can view all users' records.
     """
+    is_admin = is_system_admin(current_user)
+    effective_scope = "all" if is_admin and scope != "mine" else "mine"
+    query = select(InstantAnalysis).options(selectinload(InstantAnalysis.user))
+    if effective_scope != "all":
+        query = query.where(InstantAnalysis.user_id == current_user.id)
     result = await db.execute(
-        select(InstantAnalysis)
-        .where(InstantAnalysis.user_id == current_user.id)
-        .order_by(InstantAnalysis.created_at.desc())
-        .limit(limit)
+        query.order_by(InstantAnalysis.created_at.desc(), InstantAnalysis.id.desc()).limit(limit)
     )
-    return result.scalars().all()
+    rows = result.scalars().all()
+    return [_serialize_instant_analysis(row, index) for index, row in enumerate(rows, start=1)]
 
 
 @router.delete("/instant/history/{analysis_id}")
@@ -504,15 +533,15 @@ async def export_instant_report_pdf(
 
     from app.services.report_generator import ReportGenerator
 
-    # 获取即时分析记录
+    # 获取即时分析记录（管理员可查看全局记录）
     result = await db.execute(
-        select(InstantAnalysis)
-        .where(InstantAnalysis.id == analysis_id)
-        .where(InstantAnalysis.user_id == current_user.id)
+        select(InstantAnalysis).where(InstantAnalysis.id == analysis_id)
     )
     analysis = result.scalar_one_or_none()
 
-    if not analysis:
+    if not analysis or (
+        analysis.user_id != current_user.id and not is_system_admin(current_user)
+    ):
         raise HTTPException(status_code=404, detail="分析记录不存在")
 
     # 解析分析结果

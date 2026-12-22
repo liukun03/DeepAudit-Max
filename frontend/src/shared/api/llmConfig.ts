@@ -70,6 +70,7 @@ export interface LLMConfigProfile {
   isOwner: boolean;
   isEnabled: boolean;
   isPublic: boolean;
+  isDefault: boolean;
   llmConfig: Partial<LLMSettings>;
   hasApiKey: boolean;
   created_at: string;
@@ -81,6 +82,7 @@ export interface LLMConfigProfileCreate {
   llmConfig: Partial<LLMSettings>;
   isEnabled?: boolean;
   isPublic?: boolean;
+  isDefault?: boolean;
 }
 
 export interface LLMConfigProfileUpdate {
@@ -88,4 +90,5 @@ export interface LLMConfigProfileUpdate {
   llmConfig?: Partial<LLMSettings>;
   isEnabled?: boolean;
   isPublic?: boolean;
+  isDefault?: boolean;
 }

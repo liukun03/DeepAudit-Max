@@ -64,6 +64,7 @@ def serialize_llm_profile(profile: LLMConfigProfile, user_id: str) -> dict[str, 
         "isOwner": is_owner,
         "isEnabled": bool(profile.is_enabled),
         "isPublic": bool(profile.is_public),
+        "isDefault": bool(getattr(profile, "is_default", False)),
         "llmConfig": decrypted if is_owner else redact_llm_config(decrypted),
         "hasApiKey": has_llm_secret(decrypted),
         "created_at": profile.created_at.isoformat() if profile.created_at else "",
@@ -84,6 +85,7 @@ async def load_accessible_profiles(
         )
         .order_by(
             case((LLMConfigProfile.owner_id == user_id, 0), else_=1),
+            LLMConfigProfile.is_default.desc(),
             LLMConfigProfile.created_at.desc(),
         )
     )
@@ -125,9 +127,11 @@ def _select_default_from(profiles: list[LLMConfigProfile], user_id: str) -> LLMC
     enabled = [profile for profile in profiles if profile.is_enabled]
     own = [profile for profile in enabled if profile.owner_id == user_id]
     if own:
-        return own[0]
+        return next((profile for profile in own if profile.is_default), own[0])
     public = [profile for profile in enabled if profile.is_public]
-    return public[0] if public else None
+    if not public:
+        return None
+    return next((profile for profile in public if profile.is_default), public[0])
 
 
 async def find_default_profile(db: AsyncSession, user_id: str) -> LLMConfigProfile | None:

@@ -276,5 +276,9 @@ export default {
   "viewTaskDetails": "查看任务详情",
   "waitInitializingAuditEnvironment": "[WAIT] 正在初始化审计环境...",
   "warnNewIssuesTotal": "[WARN] 发现 {{newIssues}} 个新问题 (总计: {{issues_count}})",
-  "warnUserCancelledTask": "[WARN] 用户已取消任务"
+  "warnUserCancelledTask": "[WARN] 用户已取消任务",
+  "allAnalyses": "全局记录",
+  "myAnalyses": "我的记录",
+  "analysisInitiator": "发起人",
+  "sequenceNumber": "序号"
 };

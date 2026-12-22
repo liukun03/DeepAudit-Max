@@ -32,7 +32,8 @@ import {
   History,
   ChevronRight,
   MessageSquare,
-  Terminal
+  Terminal,
+  User
 } from "lucide-react";
 import { CodeAnalysisEngine } from "@/features/analysis/services";
 import { api } from "@/shared/config/database";
@@ -40,10 +41,13 @@ import type { CodeAnalysisResult, InstantAnalysis as InstantAnalysisType } from 
 import { toast } from "sonner";
 import InstantExportDialog from "@/components/reports/InstantExportDialog";
 import { getPromptTemplates, type PromptTemplate } from "@/shared/api/prompts";
+import type { LLMConfigProfile } from "@/shared/api/llmConfig";
 import { parseAiExplain } from "@/shared/utils/parseAiExplain";
+import { useAuth } from "@/shared/context/AuthContext";
 
 export default function InstantAnalysis() {
   const { t: translate } = useTranslation();
+  const { user, isAdmin } = useAuth();
   const [code, setCode] = useState("");
   const [language, setLanguage] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
@@ -59,10 +63,15 @@ export default function InstantAnalysis() {
   const [historyRecords, setHistoryRecords] = useState<InstantAnalysisType[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
+  const [historyScope, setHistoryScope] = useState<"mine" | "all">(isAdmin ? "all" : "mine");
 
   // Prompt templates
   const [promptTemplates, setPromptTemplates] = useState<PromptTemplate[]>([]);
   const [selectedPromptTemplateId, setSelectedPromptTemplateId] = useState<string>("");
+
+  // Enabled LLM configurations
+  const [llmConfigs, setLLMConfigs] = useState<LLMConfigProfile[]>([]);
+  const [selectedLLMConfigId, setSelectedLLMConfigId] = useState<string>("");
 
   const supportedLanguages = CodeAnalysisEngine.getSupportedLanguages();
 
@@ -85,11 +94,31 @@ export default function InstantAnalysis() {
     loadPromptTemplates();
   }, []);
 
+  // Load enabled model configurations
+  useEffect(() => {
+    let active = true;
+    const request = api.getLLMConfigs?.({ enabled_only: true });
+    Promise.resolve(request ?? [])
+      .then(items => {
+        if (!active) return;
+        setLLMConfigs(items);
+        const preferred = items.find(item => item.isDefault) ?? items[0];
+        setSelectedLLMConfigId(previous =>
+          previous && items.some(item => item.id === previous) ? previous : (preferred?.id || ""));
+      })
+      .catch(() => { if (active) setLLMConfigs([]); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!isAdmin) setHistoryScope("mine");
+  }, [isAdmin]);
+
   // Load history
-  const loadHistory = async () => {
+  const loadHistory = async (scope: "mine" | "all" = historyScope) => {
     setLoadingHistory(true);
     try {
-      const records = await api.getInstantAnalyses();
+      const records = await api.getInstantAnalyses(scope);
       setHistoryRecords(records);
     } catch (error) {
       console.error('Failed to load history:', error);
@@ -162,9 +191,14 @@ export default function InstantAnalysis() {
   // Toggle history panel
   const toggleHistory = () => {
     if (!showHistory) {
-      loadHistory();
+      void loadHistory();
     }
     setShowHistory(!showHistory);
+  };
+
+  const changeHistoryScope = (scope: "mine" | "all") => {
+    setHistoryScope(scope);
+    void loadHistory(scope);
   };
 
   // Auto scroll to loading card when analyzing
@@ -257,7 +291,12 @@ public class Example {
       }, 100);
 
       const startTime = Date.now();
-      const analysisResult = await CodeAnalysisEngine.analyzeCode(code, language, selectedPromptTemplateId || undefined);
+      const analysisResult = await CodeAnalysisEngine.analyzeCode(
+        code,
+        language,
+        selectedPromptTemplateId || undefined,
+        selectedLLMConfigId || undefined,
+      );
       const endTime = Date.now();
       const duration = (endTime - startTime) / 1000;
 
@@ -481,8 +520,32 @@ public class Example {
           <div className="cyber-card-header">
             <History className="w-5 h-5 text-primary" />
             <h3 className="text-lg font-bold uppercase tracking-wider text-foreground">{translate("audit:analysisHistory")}</h3>
-            <div className="ml-auto flex items-center gap-2">
-              {historyRecords.length > 0 && (
+            <div className="ml-auto flex items-center gap-2 flex-wrap">
+              {isAdmin && (
+                <div className="flex items-center gap-0.5 rounded-md border border-border bg-muted/60 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => changeHistoryScope("all")}
+                    aria-pressed={historyScope === "all"}
+                    className={`rounded px-2 py-1 font-mono text-xs transition-colors ${
+                      historyScope === "all" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {translate("audit:allAnalyses")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => changeHistoryScope("mine")}
+                    aria-pressed={historyScope === "mine"}
+                    className={`rounded px-2 py-1 font-mono text-xs transition-colors ${
+                      historyScope === "mine" ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {translate("audit:myAnalyses")}
+                  </button>
+                </div>
+              )}
+              {historyRecords.length > 0 && historyScope === "mine" && (
                 <Button
                   variant="outline"
                   onClick={clearAllHistory}
@@ -517,7 +580,7 @@ public class Example {
             ) : (
               <ScrollArea className="h-[400px]">
                 <div className="space-y-3">
-                  {historyRecords.map((record) => (
+                  {historyRecords.map((record, index) => (
                     <div
                       key={record.id}
                       className={`p-4 rounded-lg border transition-colors cursor-pointer ${
@@ -528,7 +591,13 @@ public class Example {
                       onClick={() => viewHistoryRecord(record)}
                     >
                       <div className="flex items-center justify-between mb-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            aria-label={translate("audit:sequenceNumber")}
+                            className="inline-flex h-6 min-w-6 items-center justify-center rounded border border-primary/40 bg-primary/10 px-2 font-mono text-xs font-bold text-primary"
+                          >
+                            {translate("audit:sequenceNumber")} {record.sequence ?? index + 1}
+                          </span>
                           <Badge className="cyber-badge-muted">{record.language}</Badge>
                           <span className="text-sm font-mono text-muted-foreground">{formatDate(record.created_at)}</span>
                         </div>
@@ -540,18 +609,20 @@ public class Example {
                           }`}>
                             {translate("audit:score")} {(record.quality_score ?? 0).toFixed(1)}
                           </Badge>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            onClick={(e) => deleteHistoryRecord(e, record.id)}
-                            className="h-6 w-6 p-0 hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-400"
-                          >
-                            <X className="w-3 h-3" />
-                          </Button>
+                          {record.user_id === user?.id && (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={(e) => deleteHistoryRecord(e, record.id)}
+                              className="h-6 w-6 p-0 hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-400"
+                            >
+                              <X className="w-3 h-3" />
+                            </Button>
+                          )}
                           <ChevronRight className="w-4 h-4 text-muted-foreground" />
                         </div>
                       </div>
-                      <div className="flex items-center gap-4 text-xs font-mono text-muted-foreground">
+                      <div className="flex items-center gap-4 flex-wrap text-xs font-mono text-muted-foreground">
                         <span className="flex items-center gap-1">
                           <AlertTriangle className="w-3 h-3" />
                           {record.issues_count} {translate("audit:issues")}
@@ -559,6 +630,12 @@ public class Example {
                         <span className="flex items-center gap-1">
                           <Clock className="w-3 h-3" />
                           {(record.analysis_time ?? 0).toFixed(2)}s
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <User className="w-3 h-3" />
+                          {translate("audit:analysisInitiator")}:
+                          {record.full_name || record.username || record.email || record.user_id}
+                          {record.username && record.full_name ? ` (${record.username})` : ""}
                         </span>
                       </div>
                     </div>
@@ -625,6 +702,31 @@ public class Example {
                   {promptTemplates.map((pt) => (
                     <SelectItem key={pt.id} value={pt.id}>
                       {pt.name} {pt.is_default && translate("audit:default")}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex-1 space-y-1">
+              <label className="text-xs font-bold text-muted-foreground uppercase">{translate("system:selectModelConfig")}</label>
+              <Select
+                value={selectedLLMConfigId}
+                onValueChange={setSelectedLLMConfigId}
+                disabled={analyzing || llmConfigs.length === 0}
+              >
+                <SelectTrigger aria-label={translate("system:selectModelConfig")} className="cyber-input h-10">
+                  <div className="flex items-center gap-2">
+                    <Zap className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
+                    <SelectValue placeholder={translate(
+                      llmConfigs.length ? "system:selectModelConfig" : "system:noEnabledModelConfigs"
+                    )} />
+                  </div>
+                </SelectTrigger>
+                <SelectContent className="cyber-dialog border-border">
+                  {llmConfigs.map((config) => (
+                    <SelectItem key={config.id} value={config.id}>
+                      {config.name}
+                      {config.isPublic && !config.isOwner ? ` · ${translate("system:publicConfig")}` : ""}
                     </SelectItem>
                   ))}
                 </SelectContent>

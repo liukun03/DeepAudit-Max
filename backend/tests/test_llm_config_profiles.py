@@ -1,5 +1,6 @@
 """Multi-profile LLM configuration access control and task selection."""
 
+import httpx
 import pytest
 from sqlalchemy import select
 
@@ -141,3 +142,116 @@ async def test_only_owner_can_delete_and_removed_profile_is_unlinked(project_set
     async with rbac_sessions() as db:
         row = await db.get(AgentTask, task_id)
         assert row is not None
+
+
+async def test_backup_export_import_round_trips_llm_profiles(project_setup, rbac_client, rbac_sessions):
+    _login(rbac_client, "owner")
+    created = await rbac_client.post(
+        "/config/llm-configs",
+        json=_payload(name="Backup Model", api_key="backup-secret", isPublic=True),
+    )
+    assert created.status_code == 200, created.text
+    profile_id = created.json()["id"]
+
+    exported = (await rbac_client.get("/database/export")).json()["data"]
+    exported_profiles = exported["llm_configs"]
+    assert len(exported_profiles) == 1
+    assert exported_profiles[0]["id"] == profile_id
+    assert exported_profiles[0]["name"] == "Backup Model"
+    assert exported_profiles[0]["is_public"] is True
+    assert exported_profiles[0]["is_enabled"] is True
+    assert "backup-secret" not in str(exported_profiles)
+
+    assert (await rbac_client.delete("/database/clear")).status_code == 200
+    async with rbac_sessions() as db:
+        assert await db.get(LLMConfigProfile, profile_id) is None
+
+    imported = await rbac_client.post(
+        "/database/import",
+        files={"file": ("backup.json", __import__("json").dumps({"data": exported}), "application/json")},
+    )
+    assert imported.status_code == 200, imported.text
+    assert imported.json()["imported"]["llm_configs"] == 1
+
+    listed = (await rbac_client.get("/config/llm-configs")).json()["configs"]
+    restored = next(item for item in listed if item["id"] == profile_id)
+    assert restored["name"] == "Backup Model"
+    assert restored["isPublic"] is True
+    assert restored["isOwner"] is True
+    assert restored["llmConfig"]["llmApiKey"] == "backup-secret"
+
+    async with rbac_sessions() as db:
+        row = await db.get(LLMConfigProfile, profile_id)
+        assert row is not None and row.owner_id == "owner"
+        assert "backup-secret" not in row.llm_config
+
+
+async def test_default_profile_is_used_for_tasks_and_prompt_tests(project_setup, rbac_client, rbac_sessions):
+    from app.services.llm.config_profiles import load_user_config_dict
+
+    _login(rbac_client, "owner")
+    first = (await rbac_client.post("/config/llm-configs", json=_payload(name="First", api_key="key-1"))).json()
+    assert first["isDefault"] is True
+    second = (await rbac_client.post("/config/llm-configs", json=_payload(name="Second", api_key="key-2"))).json()
+    assert second["isDefault"] is False
+
+    promoted = await rbac_client.put(
+        f"/config/llm-configs/{second['id']}", json={"isDefault": True}
+    )
+    assert promoted.status_code == 200 and promoted.json()["isDefault"] is True
+    listed = (await rbac_client.get("/config/llm-configs")).json()["configs"]
+    flags = {item["id"]: item["isDefault"] for item in listed}
+    assert flags[first["id"]] is False and flags[second["id"]] is True
+
+    default_task = await _can_create_agent_task(rbac_client)
+    assert default_task.status_code == 200
+    assert default_task.json()["llm_config_id"] == second["id"]
+
+    async with rbac_sessions() as db:
+        bundle = await load_user_config_dict(db, "owner")
+    assert bundle["llmConfig"]["llmApiKey"] == "key-2"
+
+    disabled = await rbac_client.put(
+        f"/config/llm-configs/{first['id']}", json={"isDefault": True, "isEnabled": False}
+    )
+    assert disabled.status_code == 400
+
+    # Deleting the default promotes another owned profile.
+    deleted = await rbac_client.delete(f"/config/llm-configs/{second['id']}")
+    assert deleted.status_code == 200
+    listed = (await rbac_client.get("/config/llm-configs")).json()["configs"]
+    assert next(item for item in listed if item["id"] == first["id"])["isDefault"] is True
+
+
+async def test_fetch_model_list_uses_saved_profile_credentials(project_setup, rbac_client, monkeypatch):
+    requests = []
+
+    async def send(_, request):
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={"data": [{"id": "model-z"}, {"id": "model-a"}]},
+        )
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    _login(rbac_client, "owner")
+    created = await rbac_client.post(
+        "/config/llm-configs", json=_payload(name="Catalog", api_key="profile-secret")
+    )
+    profile_id = created.json()["id"]
+    response = await rbac_client.post(
+        "/config/llm-models",
+        json={"provider": "openai", "apiKey": "", "configId": profile_id},
+    )
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["success"] is True
+    assert payload["models"] == ["model-a", "model-z"]
+    assert str(requests[0].url) == "https://api.openai.com/v1/models"
+    assert requests[0].headers["authorization"] == "Bearer profile-secret"
+
+    unsupported = await rbac_client.post(
+        "/config/llm-models", json={"provider": "not-a-provider"}
+    )
+    assert unsupported.status_code == 200
+    assert unsupported.json()["success"] is False

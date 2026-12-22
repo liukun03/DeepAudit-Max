@@ -175,9 +175,11 @@ export const api = {
 
   // ==================== InstantAnalysis 相关方法 ====================
 
-  async getInstantAnalyses(_userId?: string): Promise<InstantAnalysis[]> {
+  async getInstantAnalyses(scope?: "mine" | "all"): Promise<InstantAnalysis[]> {
     try {
-      const res = await apiClient.get('/scan/instant/history');
+      const res = await apiClient.get('/scan/instant/history', {
+        params: scope ? { scope } : undefined,
+      });
       return res.data;
     } catch (e) {
       return [];
@@ -328,6 +330,27 @@ export const api = {
     return res.data;
   },
 
+  async getSystemSettings(): Promise<{ publicRegistrationEnabled: boolean }> {
+    const res = await apiClient.get('/config/system-settings');
+    return res.data;
+  },
+
+  async updateSystemSettings(settings: { publicRegistrationEnabled: boolean }): Promise<{ publicRegistrationEnabled: boolean }> {
+    const res = await apiClient.put('/config/system-settings', settings);
+    return res.data;
+  },
+
+  async getLLMModels(params: {
+    provider: string;
+    apiKey?: string;
+    baseUrl?: string;
+    customHeaders?: string;
+    configId?: string;
+  }): Promise<{ success: boolean; message: string; models: string[] }> {
+    const res = await apiClient.post('/config/llm-models', params);
+    return res.data;
+  },
+
   async deleteLLMConfig(id: string): Promise<void> {
     await apiClient.delete(`/config/llm-configs/${id}`);
   },
@@ -351,6 +374,7 @@ export const api = {
       issues: number;
       analyses: number;
       config: number;
+      llm_configs: number;
     };
   }> {
     const formData = new FormData();
@@ -372,6 +396,7 @@ export const api = {
       issues: number;
       analyses: number;
       config: number;
+      llm_configs: number;
     };
   }> {
     const res = await apiClient.delete('/database/clear');
