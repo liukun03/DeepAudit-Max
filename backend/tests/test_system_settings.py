@@ -1,8 +1,19 @@
 """Administrator-controlled public registration setting and registration defaults."""
 
+import json
+
+import pytest
+
 from app.core import security
 from app.core.security import create_access_token
-from app.models import AuditTask, InstantAnalysis, Project, User
+from app.models import AuditTask, InstantAnalysis, Project, SystemSetting, User
+from app.services.llm import types
+from app.services.llm.types import trusted_model_endpoint
+from app.services.system_settings import (
+    MODEL_ALLOWED_ENDPOINTS_KEY,
+    load_runtime_model_allowed_endpoints,
+    normalize_model_allowed_endpoints,
+)
 
 
 def _headers(user_id: str) -> dict[str, str]:
@@ -115,6 +126,7 @@ async def test_registration_approval_setting_permissions_defaults_and_partial_up
     assert saved.json() == {
         "publicRegistrationEnabled": True,
         "registrationApprovalRequired": False,
+        "modelAllowedEndpoints": [],
     }
 
     approval_enabled = await rbac_client.put(
@@ -124,6 +136,7 @@ async def test_registration_approval_setting_permissions_defaults_and_partial_up
     assert approval_enabled.json() == {
         "publicRegistrationEnabled": True,
         "registrationApprovalRequired": True,
+        "modelAllowedEndpoints": [],
     }
     defaults = (await rbac_client.get("/config/defaults")).json()
     assert defaults["publicRegistrationEnabled"] is True
@@ -136,7 +149,161 @@ async def test_registration_approval_setting_permissions_defaults_and_partial_up
     assert registration_closed.json() == {
         "publicRegistrationEnabled": False,
         "registrationApprovalRequired": True,
+        "modelAllowedEndpoints": [],
     }
+
+
+async def test_admin_manages_model_allowlist_and_it_applies_without_restart(
+    rbac_client, monkeypatch
+):
+    monkeypatch.setattr(types.settings, "MODEL_ALLOWED_ENDPOINTS", "")
+    monkeypatch.setattr(types.settings, "ALLOW_CUSTOM_MODEL_ENDPOINTS", True)
+    private_endpoint = "http://172.172.32.231:8080/proxy/api/v1"
+    member_headers = _headers("member")
+    assert (
+        await rbac_client.put(
+            "/config/system-settings",
+            json={"modelAllowedEndpoints": [private_endpoint]},
+            headers=member_headers,
+        )
+    ).status_code == 403
+
+    saved = await rbac_client.put(
+        "/config/system-settings",
+        json={
+            "publicRegistrationEnabled": True,
+            "registrationApprovalRequired": False,
+            "modelAllowedEndpoints": [
+                " http://172.172.32.231:8080/proxy/api/v1/ ",
+                "https://relay.example.com/v1/",
+                private_endpoint,
+            ],
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json() == {
+        "publicRegistrationEnabled": True,
+        "registrationApprovalRequired": False,
+        "modelAllowedEndpoints": [
+            private_endpoint,
+            "https://relay.example.com/v1",
+        ],
+    }
+    assert trusted_model_endpoint(private_endpoint + "/") == private_endpoint
+    with pytest.raises(ValueError):
+        trusted_model_endpoint("http://172.172.32.231:8080/proxy/api/v2")
+    with pytest.raises(ValueError):
+        trusted_model_endpoint(private_endpoint + "/extra")
+    assert trusted_model_endpoint("https://public-relay.example.com/v1/") == (
+        "https://public-relay.example.com/v1"
+    )
+
+    current = await rbac_client.get("/config/system-settings")
+    assert current.status_code == 200
+    assert current.json()["modelAllowedEndpoints"] == saved.json()["modelAllowedEndpoints"]
+
+    cleared = await rbac_client.put(
+        "/config/system-settings", json={"modelAllowedEndpoints": []}
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["modelAllowedEndpoints"] == []
+    with pytest.raises(ValueError):
+        trusted_model_endpoint(private_endpoint)
+    assert types.runtime_allowed_endpoints() == frozenset()
+
+
+async def test_origin_model_allowlist_authorizes_paths_on_the_same_origin(
+    rbac_client, monkeypatch
+):
+    monkeypatch.setattr(types.settings, "MODEL_ALLOWED_ENDPOINTS", "")
+    monkeypatch.setattr(types.settings, "ALLOW_CUSTOM_MODEL_ENDPOINTS", True)
+    origin = "http://172.172.32.231:8080"
+
+    saved = await rbac_client.put(
+        "/config/system-settings",
+        json={"modelAllowedEndpoints": [origin]},
+    )
+    assert saved.status_code == 200, saved.text
+
+    candidate = f"{origin}/proxy/api/v1"
+    assert trusted_model_endpoint(candidate) == candidate
+    assert types.is_allowlisted_endpoint(candidate) is True
+    assert trusted_model_endpoint(f"{origin}/proxy/api") == f"{origin}/proxy/api"
+    with pytest.raises(ValueError):
+        trusted_model_endpoint("http://172.172.32.231:8081/proxy/api/v1")
+    assert types.is_allowlisted_endpoint("https://172.172.32.231:8080/proxy/api/v1") is False
+    with pytest.raises(ValueError):
+        trusted_model_endpoint("http://172.172.32.232:8080/proxy/api/v1")
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "",
+        "   ",
+        "*",
+        "models.example.com/v1",
+        "file:///tmp/models",
+        "http://user:password@models.example.com/v1",
+        "http://models.example.com/v1?token=secret",
+        "http://models.example.com/v1#fragment",
+        "http://models.example.com:0/v1",
+    ],
+)
+def test_model_allowlist_rejects_invalid_entries(value):
+    with pytest.raises(ValueError, match="白名单地址格式无效|不能为空"):
+        normalize_model_allowed_endpoints([value])
+
+
+async def test_invalid_model_allowlist_update_is_atomic(rbac_client):
+    before = await rbac_client.put(
+        "/config/system-settings",
+        json={
+            "publicRegistrationEnabled": True,
+            "registrationApprovalRequired": False,
+            "modelAllowedEndpoints": ["http://172.172.32.231:8080/proxy/api/v1"],
+        },
+    )
+    assert before.status_code == 200, before.text
+
+    rejected = await rbac_client.put(
+        "/config/system-settings",
+        json={
+            "publicRegistrationEnabled": False,
+            "modelAllowedEndpoints": ["http://models.example.com/v1?token=secret"],
+        },
+    )
+    assert rejected.status_code == 400
+    assert "白名单地址格式无效" in rejected.json()["detail"]
+
+    current = await rbac_client.get("/config/system-settings")
+    assert current.json() == before.json()
+    assert types.runtime_allowed_endpoints() == frozenset(
+        {"http://172.172.32.231:8080/proxy/api/v1"}
+    )
+
+
+async def test_saved_model_allowlist_survives_restart_and_skips_corrupt_entries(rbac_sessions):
+    async with rbac_sessions() as db:
+        db.add(
+            SystemSetting(
+                key=MODEL_ALLOWED_ENDPOINTS_KEY,
+                value=json.dumps(
+                    [
+                        "http://172.172.32.231:8080/proxy/api/v1/",
+                        "not-a-url",
+                        "http://172.172.32.231:8080/proxy/api/v1",
+                    ]
+                ),
+            )
+        )
+        await db.commit()
+
+    async with rbac_sessions() as db:
+        loaded = await load_runtime_model_allowed_endpoints(db)
+
+    assert loaded == ["http://172.172.32.231:8080/proxy/api/v1"]
+    assert types.runtime_allowed_endpoints() == frozenset(loaded)
 
 
 async def test_pending_registration_is_blocked_until_an_administrator_approves_it(

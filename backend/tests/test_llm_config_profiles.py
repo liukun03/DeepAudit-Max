@@ -368,6 +368,28 @@ async def test_fetch_model_list_uses_saved_profile_credentials(
     assert unsupported.json()["success"] is False
 
 
+async def test_fetch_model_list_surfaces_relay_business_error(
+    project_setup, rbac_client, monkeypatch
+):
+    async def send(_, request):
+        return httpx.Response(
+            200,
+            json={"code": 401, "msg": "登录状态已过期或您已在其他地方登录"},
+        )
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    _login(rbac_client, "owner")
+    response = await rbac_client.post(
+        "/config/llm-models",
+        json={"provider": "openai", "apiKey": "relay-secret"},
+    )
+
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["success"] is False
+    assert payload["message"] == "登录状态已过期或您已在其他地方登录"
+
+
 def test_public_model_migration_revokes_member_and_null_role_configs(monkeypatch):
     path = Path(__file__).parents[1] / "alembic/versions/018_restrict_public_llm_configs.py"
     spec = importlib.util.spec_from_file_location("public_model_migration", path)

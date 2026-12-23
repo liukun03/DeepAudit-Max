@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+import httpx
+
 from app.core.encryption import SENSITIVE_LLM_FIELDS, decrypt_config
 from app.models.user_config import UserConfig
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -70,6 +72,29 @@ def _extract_model_ids(payload: Any, provider: LLMProvider) -> list[str]:
     return sorted(models, key=str.lower)
 
 
+def _extract_error_detail(response: httpx.Response) -> str | None:
+    try:
+        payload = response.json()
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+
+    for key in ("msg", "message", "detail"):
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+
+    error = payload.get("error")
+    if isinstance(error, str) and error.strip():
+        return error.strip()
+    if isinstance(error, dict):
+        value = error.get("message")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
 async def fetch_provider_models(config: LLMConfig) -> list[str]:
     """Query the provider's model listing endpoint using its effective credentials."""
     url = _models_endpoint(config)
@@ -78,6 +103,10 @@ async def fetch_provider_models(config: LLMConfig) -> list[str]:
         config.base_url or DEFAULT_BASE_URLS.get(config.provider), timeout
     ) as client:
         response = await client.get(url, headers=_model_headers(config))
+        if response.is_error:
+            detail = _extract_error_detail(response)
+            if detail:
+                raise ValueError(detail)
         response.raise_for_status()
         try:
             payload = response.json()

@@ -47,9 +47,10 @@ from app.services.llm.types import (
     trusted_model_endpoint,
 )
 from app.services.system_settings import (
+    get_model_allowed_endpoints,
     get_public_registration_enabled,
     get_registration_approval_required,
-    set_registration_settings,
+    set_system_settings,
 )
 
 router = APIRouter()
@@ -235,6 +236,7 @@ async def get_default_config_endpoint(db: AsyncSession = Depends(get_db)) -> Any
 class SystemSettingsResponse(BaseModel):
     publicRegistrationEnabled: bool
     registrationApprovalRequired: bool
+    modelAllowedEndpoints: list[str]
 
 
 class SystemSettingsUpdate(BaseModel):
@@ -248,6 +250,10 @@ class SystemSettingsUpdate(BaseModel):
             "registrationApprovalRequired", "registration_approval_required"
         ),
     )
+    modelAllowedEndpoints: list[str] | None = Field(
+        None,
+        validation_alias=AliasChoices("modelAllowedEndpoints", "model_allowed_endpoints"),
+    )
 
 
 @router.get("/system-settings", response_model=SystemSettingsResponse)
@@ -259,6 +265,7 @@ async def get_system_settings(
     return SystemSettingsResponse(
         publicRegistrationEnabled=await get_public_registration_enabled(db),
         registrationApprovalRequired=await get_registration_approval_required(db),
+        modelAllowedEndpoints=await get_model_allowed_endpoints(db),
     )
 
 
@@ -275,14 +282,22 @@ async def update_system_settings(
     registration_approval = config_in.registrationApprovalRequired
     if registration_approval is None:
         registration_approval = await get_registration_approval_required(db)
-    await set_registration_settings(
-        db,
-        public_registration_enabled=public_registration,
-        registration_approval_required=registration_approval,
-    )
+    model_allowed_endpoints = config_in.modelAllowedEndpoints
+    if model_allowed_endpoints is None:
+        model_allowed_endpoints = await get_model_allowed_endpoints(db)
+    try:
+        model_allowed_endpoints = await set_system_settings(
+            db,
+            public_registration_enabled=public_registration,
+            registration_approval_required=registration_approval,
+            model_allowed_endpoints=model_allowed_endpoints,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     return SystemSettingsResponse(
         publicRegistrationEnabled=public_registration,
         registrationApprovalRequired=registration_approval,
+        modelAllowedEndpoints=model_allowed_endpoints or [],
     )
 
 

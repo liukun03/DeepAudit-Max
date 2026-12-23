@@ -485,6 +485,34 @@ def test_allowlist_lockdown_and_wildcard(monkeypatch):
     assert trusted_model_endpoint(DEFAULT_BASE_URLS[LLMProvider.GROQ])
 
 
+@pytest.mark.parametrize("allowlisted", [False, True])
+def test_model_http_client_ignores_system_proxy_configuration(monkeypatch, allowlisted):
+    monkeypatch.setattr(settings, "MODEL_ALLOWED_ENDPOINTS", RELAY if allowlisted else "")
+    captured = {}
+
+    def fake_async_client(**kwargs):
+        captured.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(httpx, "AsyncClient", fake_async_client)
+    model_http_client(RELAY, 5)
+    assert captured["trust_env"] is False
+
+
+async def test_relay_business_error_is_exposed_as_http_failure():
+    async with model_http_client(RELAY, 1) as client:
+        response = httpx.Response(
+            200,
+            json={"code": 401, "msg": "登录状态已过期或您已在其他地方登录"},
+            request=httpx.Request("POST", RELAY + "/chat/completions"),
+        )
+        for hook in client.event_hooks["response"]:
+            await hook(response)
+
+    assert response.status_code == 401
+    assert "登录状态已过期" in response.text
+
+
 async def test_dns_mixed_answers_rebinding_and_lookup_failure(monkeypatch):
     lookup = MagicMock(
         side_effect=[

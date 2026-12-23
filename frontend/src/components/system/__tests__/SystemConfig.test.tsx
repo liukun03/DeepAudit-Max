@@ -1,8 +1,8 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
-import { api } from "@/shared/api/database";
+import { api, type SystemSettings } from "@/shared/api/database";
 import { apiClient } from "@/shared/api/serverClient";
 import * as ssh from "@/shared/api/sshKeys";
 import { SystemConfig } from "../SystemConfig";
@@ -99,6 +99,11 @@ it("returns null only for a missing configuration and propagates server and netw
 it("saves only analysis parameters from system settings", async () => {
   const user = await openSettings();
   await user.click(screen.getByRole("tab", { name: "Analysis parameters" }));
+  expect(screen.getByText("File-by-File Scan only")).toBeVisible();
+  expect(screen.getByText("File-by-File Scan parameters")).toBeVisible();
+  expect(
+    screen.getByText(/These three settings only affect file scope, request concurrency/)
+  ).toBeVisible();
   fireEvent.change(screen.getByLabelText("Maximum files to analyze"), { target: { value: "8" } });
   await user.click(screen.getByRole("button", { name: "Save" }));
   expect(api.updateUserConfig).toHaveBeenCalledWith({
@@ -117,6 +122,12 @@ it("saves repository tokens from personal git integration settings", async () =>
   });
 });
 
+it("keeps runtime database diagnostics out of system settings", async () => {
+  await openSettings();
+  expect(screen.queryByRole("tab", { name: "Database health" })).not.toBeInTheDocument();
+  expect(screen.getByRole("tab", { name: "Model endpoint allowlist" })).toBeVisible();
+});
+
 it("lists multiple profiles and saves changes to the selected profile", async () => {
   const user = await openSettings([
     profile(),
@@ -125,7 +136,7 @@ it("lists multiple profiles and saves changes to the selected profile", async ()
   expect(screen.getByText("Default")).toBeVisible();
   expect(screen.getByText("DeepSeek Private")).toBeVisible();
   await user.click(screen.getByText("DeepSeek Private"));
-  fireEvent.change(screen.getByLabelText("Model name (optional)"), { target: { value: "deepseek-reasoner" } });
+  fireEvent.change(screen.getByLabelText("Model name"), { target: { value: "deepseek-reasoner" } });
   await user.click(screen.getByRole("button", { name: "Save" }));
   expect(api.updateLLMConfig).toHaveBeenCalledWith("profile-2", expect.objectContaining({
     name: "DeepSeek Private",
@@ -175,17 +186,26 @@ it("lets administrators create public profiles", async () => {
   }));
 });
 
-it("fetches provider models and lets the user select one", async () => {
+it("fetches provider models and selects one from a dialog", async () => {
   const user = await openSettings();
+  expect(screen.getByLabelText("Model name")).toBeVisible();
+  expect(screen.queryByRole("combobox", { name: "Select a model from the list" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Fetch model list" }));
   expect(api.getLLMModels).toHaveBeenCalledWith(expect.objectContaining({
     provider: "openrouter", configId: "profile-1",
   }));
-  const select = await screen.findByRole("combobox", { name: "Select a model from the list" });
-  HTMLElement.prototype.scrollIntoView ??= () => {};
-  fireEvent.keyDown(select, { key: "ArrowDown" });
-  await user.click(await screen.findByRole("option", { name: "fetched-model-b" }));
-  expect(screen.getByLabelText("Model name (optional)")).toHaveValue("fetched-model-b");
+
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("Choose one of the 2 available models to fill the model name.")).toBeVisible();
+  await user.type(within(dialog).getByRole("searchbox", { name: "Search models" }), "model-b");
+  expect(within(dialog).queryByRole("checkbox", { name: "Select fetched-model-a" })).toBeNull();
+  const option = within(dialog).getByRole("checkbox", { name: "Select fetched-model-b" });
+  await user.click(option);
+  expect(option).toBeChecked();
+  await user.click(within(dialog).getByRole("button", { name: "Use selected model" }));
+
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Model name")).toHaveValue("fetched-model-b");
 });
 
 it("marks a profile as the default model configuration", async () => {
@@ -215,14 +235,19 @@ it("tests the selected saved profile with the server-side config id", async () =
 });
 
 it("saves registration approval together with public registration", async () => {
-  let settings = { publicRegistrationEnabled: false, registrationApprovalRequired: false };
+  let settings: SystemSettings = {
+    publicRegistrationEnabled: false,
+    registrationApprovalRequired: false,
+    modelAllowedEndpoints: [],
+  };
   vi.spyOn(api, "getSystemSettings").mockImplementation(async () => ({ ...settings }));
   const update = vi.spyOn(api, "updateSystemSettings").mockImplementation(async changes => {
     settings = {
       publicRegistrationEnabled: changes.publicRegistrationEnabled ?? settings.publicRegistrationEnabled,
       registrationApprovalRequired: changes.registrationApprovalRequired ?? settings.registrationApprovalRequired,
+      modelAllowedEndpoints: changes.modelAllowedEndpoints ?? settings.modelAllowedEndpoints,
     };
-    return { ...settings };
+    return { ...settings, modelAllowedEndpoints: [...settings.modelAllowedEndpoints] };
   });
   const user = await openSettings();
 
@@ -247,4 +272,80 @@ it("saves registration approval together with public registration", async () => 
     registrationApprovalRequired: true,
   }));
   expect(screen.getByText("Approval required")).toBeVisible();
+});
+
+it("saves, normalizes, resets, and clears the model endpoint allowlist", async () => {
+  let settings: SystemSettings = {
+    publicRegistrationEnabled: true,
+    registrationApprovalRequired: false,
+    modelAllowedEndpoints: ["https://existing.example.com/v1"],
+  };
+  vi.spyOn(api, "getSystemSettings").mockImplementation(async () => ({
+    ...settings,
+    modelAllowedEndpoints: [...settings.modelAllowedEndpoints],
+  }));
+  const update = vi.spyOn(api, "updateSystemSettings").mockImplementation(async changes => {
+    const requested = changes.modelAllowedEndpoints ?? settings.modelAllowedEndpoints;
+    const normalized = [...new Set(requested.map(item => item.trim().replace(/\/+$/, "")))];
+    settings = { ...settings, ...changes, modelAllowedEndpoints: normalized };
+    return { ...settings, modelAllowedEndpoints: [...settings.modelAllowedEndpoints] };
+  });
+  const user = await openSettings();
+
+  await user.click(screen.getByRole("tab", { name: "Model endpoint allowlist" }));
+  const textarea = await screen.findByLabelText("Allowed model service URLs");
+  expect(textarea).toHaveValue("https://existing.example.com/v1");
+
+  const privateEndpoint = "http://172.172.32.231:8080/proxy/api/v1";
+  fireEvent.change(textarea, {
+    target: {
+      value: `  ${privateEndpoint}/  \n\nhttps://second.example.com/v1/\n${privateEndpoint}`,
+    },
+  });
+  expect(screen.getByText("Unsaved changes")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Reset" }));
+  expect(textarea).toHaveValue("https://existing.example.com/v1");
+
+  fireEvent.change(textarea, {
+    target: {
+      value: `  ${privateEndpoint}/  \n\nhttps://second.example.com/v1/\n${privateEndpoint}`,
+    },
+  });
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(update).toHaveBeenLastCalledWith({
+    modelAllowedEndpoints: [
+      `${privateEndpoint}/`,
+      "https://second.example.com/v1/",
+      privateEndpoint,
+    ],
+  }));
+  await waitFor(() => expect(textarea).toHaveValue(
+    `${privateEndpoint}\nhttps://second.example.com/v1`,
+  ));
+  expect(screen.getByText("2 saved")).toBeVisible();
+
+  fireEvent.change(textarea, { target: { value: "" } });
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(update).toHaveBeenLastCalledWith({ modelAllowedEndpoints: [] }));
+  await waitFor(() => expect(screen.getByText("0 saved")).toBeVisible());
+});
+
+it("shows the backend validation error when an allowlist entry is rejected", async () => {
+  vi.spyOn(api, "getSystemSettings").mockResolvedValue({
+    publicRegistrationEnabled: true,
+    registrationApprovalRequired: false,
+    modelAllowedEndpoints: [],
+  });
+  vi.spyOn(api, "updateSystemSettings").mockRejectedValue({
+    isAxiosError: true,
+    response: { data: { detail: "白名单地址格式无效" } },
+  });
+  const user = await openSettings();
+
+  await user.click(screen.getByRole("tab", { name: "Model endpoint allowlist" }));
+  const textarea = await screen.findByLabelText("Allowed model service URLs");
+  fireEvent.change(textarea, { target: { value: "not-a-url" } });
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("白名单地址格式无效");
+  expect(textarea).toHaveAttribute("aria-invalid", "true");
 });

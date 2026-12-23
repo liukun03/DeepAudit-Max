@@ -23,6 +23,12 @@ interface ProjectListParams extends ProjectFilters {
   limit?: number;
 }
 
+export interface SystemSettings {
+  publicRegistrationEnabled: boolean;
+  registrationApprovalRequired: boolean;
+  modelAllowedEndpoints: string[];
+}
+
 export const api = {
   // ==================== Project 相关方法 ====================
 
@@ -334,21 +340,12 @@ export const api = {
     return res.data;
   },
 
-  async getSystemSettings(): Promise<{
-    publicRegistrationEnabled: boolean;
-    registrationApprovalRequired: boolean;
-  }> {
+  async getSystemSettings(): Promise<SystemSettings> {
     const res = await apiClient.get('/config/system-settings');
     return res.data;
   },
 
-  async updateSystemSettings(settings: {
-    publicRegistrationEnabled?: boolean;
-    registrationApprovalRequired?: boolean;
-  }): Promise<{
-    publicRegistrationEnabled: boolean;
-    registrationApprovalRequired: boolean;
-  }> {
+  async updateSystemSettings(settings: Partial<SystemSettings>): Promise<SystemSettings> {
     const res = await apiClient.put('/config/system-settings', settings);
     return res.data;
   },

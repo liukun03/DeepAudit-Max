@@ -1,49 +1,65 @@
 /**
  * System Config Component (administrator view)
- * Model configurations, analysis parameters and database health diagnostics.
+ * Model configurations, analysis parameters and registration policy.
  */
 
 import { useTranslation } from "react-i18next";
-import { Database, Settings, UserPlus, Zap } from "lucide-react";
-import { DatabaseHealthCheck } from "@/components/database/DatabaseHealthCheck";
+import { Settings, ShieldCheck, UserPlus, Zap } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AnalysisParametersConfig } from "./AnalysisParametersConfig";
+import { ModelEndpointAllowlist } from "./ModelEndpointAllowlist";
 import { RegistrationSettings } from "./RegistrationSettings";
 import { LLMConfigManager } from "./LLMConfigManager";
 
 export function SystemConfig() {
   const { t: translate } = useTranslation();
   return (
-    <Tabs defaultValue="llm" className="w-full">
-      <TabsList className="grid w-full grid-cols-2 sm:grid-cols-4 bg-muted border border-border p-1 h-auto gap-1 rounded-lg mb-6">
-        <TabsTrigger value="llm" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground font-mono font-bold uppercase py-2.5 text-muted-foreground transition-all rounded text-xs flex items-center gap-2">
-          <Zap className="w-3 h-3" /> {translate("system:llmSettings")}
+    <Tabs defaultValue="llm" className="w-full min-w-0">
+      <TabsList className="mb-4 grid h-auto w-full grid-cols-2 gap-1 rounded-lg border border-border bg-muted/45 p-1 lg:grid-cols-4">
+        <TabsTrigger
+          value="llm"
+          className="h-auto min-h-10 flex-row gap-2 rounded-md border border-transparent bg-transparent px-3 py-2 text-xs font-semibold normal-case tracking-normal text-muted-foreground shadow-none transition-colors hover:bg-background/60 hover:text-foreground data-[state=active]:border-primary/35 data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:shadow-none"
+        >
+          <Zap className="size-4 shrink-0" />
+          <span className="truncate">{translate("system:llmSettings")}</span>
         </TabsTrigger>
-        <TabsTrigger value="analysis" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground font-mono font-bold uppercase py-2.5 text-muted-foreground transition-all rounded text-xs flex items-center gap-2">
-          <Settings className="w-3 h-3" /> {translate("system:analysisParameters")}
+        <TabsTrigger
+          value="analysis"
+          className="h-auto min-h-10 flex-row gap-2 rounded-md border border-transparent bg-transparent px-3 py-2 text-xs font-semibold normal-case tracking-normal text-muted-foreground shadow-none transition-colors hover:bg-background/60 hover:text-foreground data-[state=active]:border-primary/35 data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:shadow-none"
+        >
+          <Settings className="size-4 shrink-0" />
+          <span className="truncate">{translate("system:analysisParameters")}</span>
         </TabsTrigger>
-        <TabsTrigger value="registration" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground font-mono font-bold uppercase py-2.5 text-muted-foreground transition-all rounded text-xs flex items-center gap-2">
-          <UserPlus className="w-3 h-3" /> {translate("system:registrationSettings")}
+        <TabsTrigger
+          value="allowlist"
+          className="h-auto min-h-10 flex-row gap-2 rounded-md border border-transparent bg-transparent px-3 py-2 text-xs font-semibold normal-case tracking-normal text-muted-foreground shadow-none transition-colors hover:bg-background/60 hover:text-foreground data-[state=active]:border-primary/35 data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:shadow-none"
+        >
+          <ShieldCheck className="size-4 shrink-0" />
+          <span className="truncate">{translate("system:modelEndpointAllowlist")}</span>
         </TabsTrigger>
-        <TabsTrigger value="database" className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground font-mono font-bold uppercase py-2.5 text-muted-foreground transition-all rounded text-xs flex items-center gap-2">
-          <Database className="w-3 h-3" /> {translate("system:databaseHealth")}
+        <TabsTrigger
+          value="registration"
+          className="h-auto min-h-10 flex-row gap-2 rounded-md border border-transparent bg-transparent px-3 py-2 text-xs font-semibold normal-case tracking-normal text-muted-foreground shadow-none transition-colors hover:bg-background/60 hover:text-foreground data-[state=active]:border-primary/35 data-[state=active]:bg-primary/10 data-[state=active]:text-primary data-[state=active]:shadow-none"
+        >
+          <UserPlus className="size-4 shrink-0" />
+          <span className="truncate">{translate("system:registrationSettings")}</span>
         </TabsTrigger>
       </TabsList>
 
-      <TabsContent value="llm" className="space-y-6">
+      <TabsContent value="llm" className="min-w-0 outline-none">
         <LLMConfigManager />
       </TabsContent>
 
-      <TabsContent value="analysis" className="space-y-6">
+      <TabsContent value="analysis" className="min-w-0 outline-none">
         <AnalysisParametersConfig />
       </TabsContent>
 
-      <TabsContent value="registration" className="space-y-6">
-        <RegistrationSettings />
+      <TabsContent value="allowlist" className="min-w-0 outline-none">
+        <ModelEndpointAllowlist />
       </TabsContent>
 
-      <TabsContent value="database" className="space-y-6">
-        <DatabaseHealthCheck />
+      <TabsContent value="registration" className="min-w-0 outline-none">
+        <RegistrationSettings />
       </TabsContent>
     </Tabs>
   );

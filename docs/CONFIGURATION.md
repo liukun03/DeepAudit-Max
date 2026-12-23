@@ -21,7 +21,7 @@
 | `LLM_PROVIDER`、`LLM_MODEL` | 选择提供商和模型 ID。模型留空时使用适配器的默认值，固定模型 ID 可重复同一路由的评测。 |
 | `LLM_API_KEY`、`OPENROUTER_API_KEY` | 通用密钥优先于平台专用密钥。使用 OpenRouter 专用密钥时清空模板中的通用示例值，并选择 `openrouter`。 |
 | `LLM_BASE_URL` | 部署者指定的模型服务完整基础地址，含所需路径。OpenRouter 默认使用 `https://openrouter.ai/api/v1`。 |
-| `MODEL_ALLOWED_ENDPOINTS` | 额外允许用户在运行时选择的完整基础 URL，以逗号分隔。匹配包含协议、主机、端口和路径，末尾斜杠会被忽略。 |
+| `MODEL_ALLOWED_ENDPOINTS` | 部署级模型服务白名单，额外允许用户在运行时选择模型服务地址，以逗号分隔。仅填写根地址（协议、主机和端口）时会放行该来源下全部路径；包含路径时按完整地址精确匹配。末尾斜杠会被忽略。管理员也可在 Web 后台“系统配置 → 模型地址白名单”中维护额外地址，保存后立即对当前后端生效，无需重启；Web 名单与这里的部署级名单同时生效。 |
 | `LLM_MAX_TOKENS` | 单次请求的配置输出长度，后端默认值为 4096。未显式指定本次请求的长度时，适配器还会按推理模式和提供商设置下限。 |
 | `LLM_REASONING_EFFORT` | 支持该参数的模型可使用推理强度，例如 `high`。OpenRouter 的适配器将其写入原生 `reasoning.effort`。 |
 | `LLM_TIMEOUT` | 环境变量以秒计，默认 150。该值作用于模型请求，任务总时限单独配置。 |

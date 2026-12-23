@@ -30,6 +30,15 @@ def mock_settings():
                 yield test_settings
 
 
+@pytest.fixture(autouse=True)
+def reset_runtime_model_endpoints():
+    from app.services.llm.types import set_runtime_allowed_endpoints
+
+    set_runtime_allowed_endpoints(set())
+    yield
+    set_runtime_allowed_endpoints(set())
+
+
 @pytest.fixture
 def temp_dir():
     """Provide a clean temporary directory (cleaned up after test)."""

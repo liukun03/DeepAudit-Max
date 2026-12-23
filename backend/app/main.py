@@ -21,6 +21,7 @@ from app.services.audit_engine.persistence import (
     worker_presence,
 )
 from app.services.scanner import record_scan_failure, task_control
+from app.services.system_settings import load_runtime_model_allowed_endpoints
 
 # 配置日志
 logging.basicConfig(level=logging.INFO)
@@ -168,6 +169,7 @@ async def lifespan(app: FastAPI):
     # 先完成凭据升级，再开始接受请求。
     async with AsyncSessionLocal() as db, worker_presence(db) as first_worker:
         await init_db(db)
+        await load_runtime_model_allowed_endpoints(db)
         await recover_interrupted_v2_tasks(db, first_worker=first_worker)
         await _log_startup_services()
         yield

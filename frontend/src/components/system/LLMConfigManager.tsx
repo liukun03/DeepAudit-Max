@@ -8,15 +8,16 @@ import { useTranslation } from "react-i18next";
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
   Eye,
   EyeOff,
-  Info,
   Loader2,
   PlayCircle,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
+  Search,
   Settings2,
   Star,
   Trash2,
@@ -26,6 +27,8 @@ import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -126,6 +129,9 @@ export function LLMConfigManager() {
   const [testingLLM, setTestingLLM] = useState(false);
   const [fetchingModels, setFetchingModels] = useState(false);
   const [fetchedModels, setFetchedModels] = useState<string[] | null>(null);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [modelQuery, setModelQuery] = useState("");
+  const [selectedModelCandidate, setSelectedModelCandidate] = useState<string | null>(null);
   const [llmTestResult, setLlmTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const drafts = useRef(new Map<string, typeof providerFields>());
 
@@ -137,6 +143,13 @@ export function LLMConfigManager() {
   const dirtyDraft = (Object.keys(draft) as (keyof LLMSettings)[]).some(key => draft[key] !== savedDraft[key]);
   const dirtyFlags = isEnabled !== savedEnabled || (isAdmin && isPublic !== savedPublic);
   const hasChanges = isNew || name !== savedName || dirtyDraft || dirtyFlags;
+
+  function resetModelPicker() {
+    setModelPickerOpen(false);
+    setFetchedModels(null);
+    setModelQuery("");
+    setSelectedModelCandidate(null);
+  }
 
   function applyProfile(profile: LLMConfigProfile) {
     const config = readSection(defaultLlm, profile.llmConfig);
@@ -152,7 +165,7 @@ export function LLMConfigManager() {
     setIsNew(false);
     setLlmTestResult(null);
     setShowApiKey(false);
-    setFetchedModels(null);
+    resetModelPicker();
     drafts.current.clear();
   }
 
@@ -168,7 +181,7 @@ export function LLMConfigManager() {
     setIsNew(false);
     setLlmTestResult(null);
     setShowApiKey(false);
-    setFetchedModels(null);
+    resetModelPicker();
     drafts.current.clear();
   }
 
@@ -230,7 +243,10 @@ export function LLMConfigManager() {
   }
 
   const currentProvider = providers.find(provider => provider.id === draft.llmProvider);
-  const availableModels = fetchedModels ?? currentProvider?.models ?? [];
+  const filteredModels = useMemo(() => {
+    const query = modelQuery.trim().toLowerCase();
+    return (fetchedModels ?? []).filter(model => model.toLowerCase().includes(query));
+  }, [fetchedModels, modelQuery]);
   const isOllama = draft.llmProvider === "ollama";
   const baseUrl = isOllama ? draft.llmBaseUrl || draft.ollamaBaseUrl : draft.llmBaseUrl;
   const url = endpoint(baseUrl);
@@ -263,7 +279,7 @@ export function LLMConfigManager() {
     });
     setShowApiKey(false);
     setLlmTestResult(null);
-    setFetchedModels(null);
+    resetModelPicker();
   }
 
   async function saveConfig() {
@@ -399,6 +415,7 @@ export function LLMConfigManager() {
       toast.error(translate("system:baseUrlRequired"));
       return;
     }
+    resetModelPicker();
     setFetchingModels(true);
     try {
       const result = await api.getLLMModels({
@@ -416,7 +433,10 @@ export function LLMConfigManager() {
         toast.error(translate("system:noModelsReturned"));
         return;
       }
-      setFetchedModels(result.models);
+      const models = result.models;
+      setFetchedModels(models);
+      setSelectedModelCandidate(models.includes(draft.llmModel) ? draft.llmModel : null);
+      setModelPickerOpen(true);
       toast.success(translate("system:modelsFetched", { count: result.models.length }));
     } catch (error) {
       toast.error(translate("system:modelsFetchFailed", {
@@ -425,6 +445,12 @@ export function LLMConfigManager() {
     } finally {
       setFetchingModels(false);
     }
+  }
+
+  function applySelectedModel() {
+    if (!selectedModelCandidate) return;
+    updateConfig("llmModel", selectedModelCandidate);
+    resetModelPicker();
   }
 
   async function testLLMConnection() {
@@ -458,23 +484,21 @@ export function LLMConfigManager() {
   const editing = isNew || !!selectedProfile;
 
   return (
-    <div className="space-y-6 min-w-0">
-      {/* Status / actions bar */}
-      <div className={`cyber-card p-4 ${loadError ? "border-destructive/50" : isConfigured ? "border-emerald-500/30" : "border-amber-500/30"}`}>
-        <div className="flex items-center justify-between flex-wrap gap-4">
+    <div className="min-w-0">
+      <div className={`cyber-card min-w-0 ${loadError ? "border-destructive/50" : isConfigured ? "border-emerald-500/30" : "border-amber-500/30"}`}>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/20 px-4 py-3">
           {loadError ? (
             <div role="alert" className="flex items-center gap-3 text-sm">
-              <AlertCircle className="h-5 w-5 shrink-0 text-destructive" />
+              <AlertCircle className="size-4 shrink-0 text-destructive" />
               <span>{translate("system:modelConfigLoadFailed")}</span>
               <Button onClick={() => loadProfiles()} size="sm" variant="outline">{translate("common:retry")}</Button>
             </div>
           ) : (
-            <div className="flex items-center gap-4 flex-wrap">
-              <Info className="h-5 w-5 text-sky-700 dark:text-sky-400" />
+            <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
               <span className="font-mono text-sm">
                 {isConfigured ? (
-                  <span className="text-emerald-700 dark:text-emerald-400 flex items-center gap-2">
-                    <CheckCircle2 className="h-4 w-4" />
+                  <span className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400">
+                    <CheckCircle2 className="size-4 shrink-0" />
                     {serverKey
                       ? translate("system:envConfigured")
                       : translate("system:providerConfigured", {
@@ -482,573 +506,669 @@ export function LLMConfigManager() {
                       })}
                   </span>
                 ) : (
-                  <span className="text-amber-700 dark:text-amber-400 flex items-center gap-2">
-                    <AlertCircle className="h-4 w-4" />
+                  <span className="flex items-center gap-2 text-amber-700 dark:text-amber-400">
+                    <AlertCircle className="size-4 shrink-0" />
                     {translate(requiresUrl ? "system:baseUrlRequired" : "system:configureAnLlmApiKey")}
                   </span>
                 )}
               </span>
-              <Badge className="cyber-badge-muted font-mono text-xs">
+              <Badge className="cyber-badge-muted font-mono text-[11px] normal-case tracking-normal">
                 {translate("system:enabledConfigsCount", { count: enabledCount })}
               </Badge>
             </div>
           )}
-          <div className="flex gap-2">
-            <Button onClick={startNewProfile} size="sm" variant="outline" className="cyber-btn-outline h-8">
-              <Plus className="w-3 h-3 mr-2" /> {translate("system:addModelConfig")}
-            </Button>
-            {editing && isOwner && (hasChanges || isNew) && (
-              <Button onClick={saveConfig} disabled={saving || loading || !name.trim()} size="sm" className="cyber-btn-primary h-8">
-                <Save className="w-3 h-3 mr-2" /> {translate("common:save")}
-              </Button>
-            )}
-            {editing && isOwner && !isNew && hasChanges && (
-              <Button onClick={resetConfig} disabled={saving} variant="outline" size="sm" className="cyber-btn-ghost h-8">
-                <RotateCcw className="w-3 h-3 mr-2" /> {translate("common:reset")}
-              </Button>
-            )}
-          </div>
+          <Button onClick={startNewProfile} size="sm" variant="outline" className="cyber-btn-outline h-8">
+            <Plus className="size-4" /> {translate("system:addModelConfig")}
+          </Button>
         </div>
-      </div>
 
-      {/* Configuration list */}
-      <div className="cyber-card p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <Settings2 className="w-4 h-4 text-primary" />
-          <h3 className="text-sm font-bold uppercase tracking-wider text-foreground">
-            {translate("system:modelConfigurations")}
-          </h3>
-        </div>
         {loading ? (
-          <div className="flex items-center justify-center py-6 text-muted-foreground">
-            <Loader2 className="w-5 h-5 animate-spin" />
+          <div className="flex min-h-64 items-center justify-center gap-2 text-sm text-muted-foreground" role="status">
+            <Loader2 className="size-4 animate-spin" />
+            {translate("common:loading")}
           </div>
-        ) : profiles.length === 0 ? (
-          <p className="text-sm text-muted-foreground text-center py-4">
-            {translate("system:noModelConfigs")}
-          </p>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            {profiles.map(profile => {
-              const profileProvider = fallbackProviders.find(item => item.id === profile.llmConfig.llmProvider);
-              const modelName = profile.llmConfig.llmModel
-                || profileProvider?.defaultModel
-                || "";
-              const active = !isNew && profile.id === selectedId;
-              return (
-                <div
-                  key={profile.id}
-                  className={`rounded-lg border p-3 space-y-3 transition-colors ${
-                    active ? "border-primary/60 bg-primary/10" : "border-border bg-muted/30"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => selectProfile(profile)}
-                      className="flex-1 min-w-0 text-left focus-ring rounded"
-                    >
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono text-sm font-bold text-foreground truncate">
-                          {profile.name}
-                        </span>
-                        <Badge className={profile.isPublic
-                          ? "bg-sky-500/15 text-sky-700 dark:text-sky-300 border border-sky-500/30 font-mono text-[10px]"
-                          : "bg-muted text-muted-foreground border border-border font-mono text-[10px]"}>
-                          {translate(profile.isPublic ? "system:publicConfig" : "system:privateConfig")}
-                        </Badge>
-                        {profile.isDefault && (
-                          <Badge className="bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-mono text-[10px]">
+          <div className="grid min-w-0 xl:grid-cols-[240px_minmax(0,1fr)] 2xl:grid-cols-[292px_minmax(0,1fr)]">
+            <aside className="min-w-0 border-b border-border xl:border-b-0 xl:border-r">
+              <div className="flex items-center justify-between gap-2 px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Settings2 className="size-4 shrink-0 text-primary" />
+                  <h2 className="truncate text-xs font-semibold tracking-normal text-foreground">
+                    {translate("system:modelConfigurations")}
+                  </h2>
+                </div>
+                <Badge className="cyber-badge-muted shrink-0 font-mono text-[10px] normal-case tracking-normal">
+                  {profiles.length}
+                </Badge>
+              </div>
+
+              {profiles.length === 0 ? (
+                <p className="px-4 py-6 text-center text-xs text-muted-foreground">
+                  {translate("system:noModelConfigs")}
+                </p>
+              ) : (
+                <div className="flex gap-2 overflow-x-auto p-3 xl:flex-col xl:overflow-visible">
+                  {profiles.map(profile => {
+                    const profileProvider = fallbackProviders.find(item => item.id === profile.llmConfig.llmProvider);
+                    const modelName = profile.llmConfig.llmModel
+                      || profileProvider?.defaultModel
+                      || "";
+                    const active = !isNew && profile.id === selectedId;
+                    return (
+                      <div
+                        key={profile.id}
+                        className={`flex w-[264px] shrink-0 items-stretch rounded-md border transition-colors xl:w-auto xl:min-w-0 ${
+                          active
+                            ? "border-primary/60 bg-primary/10 shadow-[inset_3px_0_0_hsl(var(--primary))]"
+                            : "border-border bg-muted/20 hover:border-border/90 hover:bg-muted/40"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => selectProfile(profile)}
+                          aria-current={active ? "true" : undefined}
+                          className="focus-ring min-w-0 flex-1 rounded-md px-3 py-2.5 text-left"
+                        >
+                          <span className="flex items-center gap-2">
+                            <span
+                              className={`size-2 shrink-0 rounded-full ${
+                                profile.isEnabled ? "bg-emerald-500" : "bg-muted-foreground/50"
+                              }`}
+                            />
+                            <span className="truncate font-mono text-sm font-semibold text-foreground">
+                              {profile.name}
+                            </span>
+                          </span>
+                          <span className="mt-1 block truncate text-[11px] font-mono text-muted-foreground">
+                            {providerLabel(translate, profile.llmConfig.llmProvider || defaultLlm.llmProvider)}
+                            {modelName ? ` / ${modelName}` : ""}
+                          </span>
+                          {(profile.isDefault || profile.isPublic || !profile.isEnabled) && (
+                            <span className="mt-1.5 flex flex-wrap gap-1">
+                              {profile.isDefault && (
+                                <span className="rounded border border-amber-500/30 bg-amber-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                                  {translate("system:defaultBadge")}
+                                </span>
+                              )}
+                              {profile.isPublic && (
+                                <span className="rounded border border-sky-500/30 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                                  {translate("system:publicConfig")}
+                                </span>
+                              )}
+                              {!profile.isEnabled && (
+                                <span className="rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-semibold text-muted-foreground">
+                                  {translate("system:disabledLabel")}
+                                </span>
+                              )}
+                            </span>
+                          )}
+                        </button>
+                        {profile.isOwner && (
+                          <div className="flex shrink-0 flex-col justify-center gap-0.5 pr-1">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`${profile.name} ${translate(profile.isDefault ? "system:defaultBadge" : "system:setAsDefault")}`}
+                              title={translate(profile.isDefault ? "system:defaultBadge" : "system:setAsDefault")}
+                              disabled={busyId === profile.id || profile.isDefault || !profile.isEnabled}
+                              onClick={() => void setDefaultProfile(profile)}
+                              className={`h-7 w-7 rounded-md ${profile.isDefault ? "text-amber-500" : "text-muted-foreground hover:text-amber-500"}`}
+                            >
+                              <Star className={`size-3.5 ${profile.isDefault ? "fill-amber-400 text-amber-400" : ""}`} />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`${profile.name} ${translate("system:deleteModelConfig")}`}
+                              title={translate("system:deleteModelConfig")}
+                              onClick={() => setDeleteTarget(profile)}
+                              className="h-7 w-7 rounded-md text-muted-foreground hover:text-rose-600"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <p className="hidden border-t border-border px-4 py-3 text-[11px] leading-4 text-muted-foreground xl:block">
+                {translate("system:publicConfigHint")} · {translate("system:privateConfigHint")}
+              </p>
+            </aside>
+
+            <section className="min-w-0">
+              {editing ? (
+                <>
+                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border px-4 py-4 sm:px-5">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Zap className="size-4 shrink-0 text-primary" />
+                        <h3 className="text-sm font-semibold tracking-normal text-foreground">
+                          {translate(isNew ? "system:newModelConfig" : "system:editModelConfig")}
+                        </h3>
+                        {!isNew && selectedProfile?.isDefault && (
+                          <Badge className="border border-amber-500/30 bg-amber-500/10 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
                             {translate("system:defaultBadge")}
                           </Badge>
                         )}
-                        <Badge className={profile.isEnabled
-                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 font-mono text-[10px]"
-                          : "bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30 font-mono text-[10px]"}>
-                          {translate(profile.isEnabled ? "system:enabledLabel" : "system:disabledLabel")}
-                        </Badge>
+                        {!isNew && selectedProfile && !selectedProfile.isOwner && (
+                          <Badge className="border border-sky-500/30 bg-sky-500/10 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                            {translate("system:publicConfig")}
+                          </Badge>
+                        )}
                       </div>
-                      <div className="mt-1 text-xs font-mono text-muted-foreground truncate">
-                        {providerLabel(translate, profile.llmConfig.llmProvider || defaultLlm.llmProvider)}
-                        {modelName ? ` / ${modelName}` : ""}
-                      </div>
-                    </button>
-                    <div className="flex items-center gap-0.5 shrink-0">
-                      {profile.isOwner && (
+                      <p className={`text-xs leading-5 ${
+                        !isNew && selectedProfile && !selectedProfile.isOwner
+                          ? "text-amber-700 dark:text-amber-400"
+                          : hasChanges
+                            ? "text-amber-700 dark:text-amber-400"
+                            : "text-muted-foreground"
+                      }`}>
+                        {!isNew && selectedProfile && !selectedProfile.isOwner
+                          ? translate("system:readOnlyPublicConfig")
+                          : hasChanges
+                            ? translate("system:unsavedChanges")
+                            : translate("system:profileProviderModel", {
+                              provider: providerLabel(translate, draft.llmProvider),
+                              model: draft.llmModel || currentProvider?.defaultModel || "auto",
+                            })}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isOwner && (
                         <Button
                           type="button"
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`${profile.name} ${translate(profile.isDefault ? "system:defaultBadge" : "system:setAsDefault")}`}
-                          title={translate(profile.isDefault ? "system:defaultBadge" : "system:setAsDefault")}
-                          disabled={busyId === profile.id || profile.isDefault || !profile.isEnabled}
-                          onClick={() => void setDefaultProfile(profile)}
-                          className={`h-8 w-8 ${profile.isDefault ? "text-amber-500" : "text-muted-foreground hover:text-amber-500"}`}
+                          onClick={testLLMConnection}
+                          disabled={testingLLM || !canTestLlm}
+                          variant="outline"
+                          size="sm"
+                          className="cyber-btn-outline h-8"
                         >
-                          <Star className={`h-4 w-4 ${profile.isDefault ? "fill-amber-400 text-amber-400" : ""}`} />
+                          {testingLLM
+                            ? <Loader2 className="size-3.5 animate-spin" />
+                            : <PlayCircle className="size-3.5" />}
+                          {translate(testingLLM ? "system:testing" : "system:testConnection")}
                         </Button>
                       )}
-                      {profile.isOwner && (
+                      {isOwner && !isNew && hasChanges && (
                         <Button
                           type="button"
-                          variant="ghost"
-                          size="icon"
-                          aria-label={`${profile.name} ${translate("system:deleteModelConfig")}`}
-                          onClick={() => setDeleteTarget(profile)}
-                          className="h-8 w-8 shrink-0 text-muted-foreground hover:text-rose-600"
+                          onClick={resetConfig}
+                          disabled={saving}
+                          variant="outline"
+                          size="sm"
+                          className="cyber-btn-ghost h-8"
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <RotateCcw className="size-3.5" />
+                          {translate("common:reset")}
+                        </Button>
+                      )}
+                      {isOwner && (hasChanges || isNew) && (
+                        <Button
+                          type="button"
+                          onClick={saveConfig}
+                          disabled={saving || loading || !name.trim()}
+                          size="sm"
+                          className="cyber-btn-primary h-8"
+                        >
+                          <Save className="size-3.5" />
+                          {translate("common:save")}
                         </Button>
                       )}
                     </div>
                   </div>
-                  {profile.isOwner && (
-                    <div className="flex flex-wrap items-center gap-4 border-t border-border/60 pt-3">
-                      <label className="flex items-center gap-2 text-xs font-mono">
-                        <Switch
-                          aria-label={`${profile.name} ${translate("system:enableConfig")}`}
-                          checked={profile.isEnabled}
-                          disabled={busyId === profile.id}
-                          onCheckedChange={() => void toggleFlag(profile, "isEnabled")}
+
+                  <fieldset
+                    disabled={loading || saving || testingLLM || fetchingModels || !isOwner}
+                    aria-busy={loading || saving || fetchingModels}
+                    className="min-w-0 space-y-5 p-4 sm:p-5"
+                  >
+                    <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+                      <div className="min-w-0 space-y-1.5">
+                        <Label htmlFor="model-config-name" className="text-xs font-semibold text-muted-foreground">
+                          {translate("system:configName")}
+                        </Label>
+                        <Input
+                          id="model-config-name"
+                          value={name}
+                          onChange={event => setName(event.target.value)}
+                          placeholder={translate("system:configNamePlaceholder")}
+                          className="cyber-input h-10 font-mono text-sm"
                         />
-                        <span className={profile.isEnabled
-                          ? "font-bold text-emerald-700 dark:text-emerald-400"
-                          : "font-bold text-muted-foreground"}>
-                          {translate(profile.isEnabled ? "system:enabledLabel" : "system:disabledLabel")}
-                        </span>
-                      </label>
-                      {isAdmin && (
-                        <label className="flex items-center gap-2 text-xs font-mono">
-                          <Switch
-                            aria-label={`${profile.name} ${translate("system:publicConfig")}`}
-                            checked={profile.isPublic}
-                            disabled={busyId === profile.id}
-                            onCheckedChange={() => void toggleFlag(profile, "isPublic")}
-                          />
-                          <span className={profile.isPublic
-                            ? "font-bold text-sky-700 dark:text-sky-400"
-                            : "font-bold text-muted-foreground"}>
-                            {translate(profile.isPublic ? "system:publicConfig" : "system:privateConfig")}
-                          </span>
-                        </label>
-                      )}
+                      </div>
+                      <div className="min-w-0 space-y-1.5">
+                        <Label htmlFor="llm-provider" className="text-xs font-semibold text-muted-foreground">
+                          {translate("system:selectLlmProvider")}
+                        </Label>
+                        <Select value={draft.llmProvider} onValueChange={selectProvider}>
+                          <SelectTrigger
+                            id="llm-provider"
+                            aria-label={translate("system:selectLlmProvider")}
+                            className="cyber-input h-10 font-mono text-sm"
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="cyber-dialog max-h-80 border-border">
+                            {categories.map(category => (
+                              <SelectGroup key={category}>
+                                <SelectLabel className="px-2 py-1.5 text-xs font-semibold tracking-normal text-muted-foreground">
+                                  {translate(`system:category_${category}`)}
+                                </SelectLabel>
+                                {providers.filter(provider => provider.category === category).map(provider => (
+                                  <SelectItem key={provider.id} value={provider.id} className="font-mono text-sm py-1.5">
+                                    {providerLabel(translate, provider.id)}
+                                  </SelectItem>
+                                ))}
+                              </SelectGroup>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
                     </div>
-                  )}
+
+                    <div className="flex flex-wrap items-center gap-x-6 gap-y-3 rounded-md border border-border/70 bg-muted/20 px-3 py-2.5">
+                      {isNew ? (
+                        <>
+                          <label className="flex items-center gap-2 text-xs font-mono">
+                            <Switch
+                              aria-label={translate("system:enableConfig")}
+                              checked={isEnabled}
+                              onCheckedChange={setIsEnabled}
+                            />
+                            <span className={isEnabled
+                              ? "font-semibold text-emerald-700 dark:text-emerald-400"
+                              : "font-semibold text-muted-foreground"}>
+                              {translate(isEnabled ? "system:enabledLabel" : "system:disabledLabel")}
+                            </span>
+                          </label>
+                          {isAdmin && (
+                            <label className="flex items-center gap-2 text-xs font-mono">
+                              <Switch
+                                aria-label={translate("system:publicConfig")}
+                                checked={isPublic}
+                                onCheckedChange={setIsPublic}
+                              />
+                              <span className={isPublic
+                                ? "font-semibold text-sky-700 dark:text-sky-400"
+                                : "font-semibold text-muted-foreground"}>
+                                {translate(isPublic ? "system:publicConfig" : "system:privateConfig")}
+                              </span>
+                            </label>
+                          )}
+                        </>
+                      ) : selectedProfile?.isOwner ? (
+                        <>
+                          <label className="flex items-center gap-2 text-xs font-mono">
+                            <Switch
+                              aria-label={`${selectedProfile.name} ${translate("system:enableConfig")}`}
+                              checked={isEnabled}
+                              disabled={busyId === selectedProfile.id}
+                              onCheckedChange={() => void toggleFlag(selectedProfile, "isEnabled")}
+                            />
+                            <span className={isEnabled
+                              ? "font-semibold text-emerald-700 dark:text-emerald-400"
+                              : "font-semibold text-muted-foreground"}>
+                              {translate(isEnabled ? "system:enabledLabel" : "system:disabledLabel")}
+                            </span>
+                          </label>
+                          {isAdmin && (
+                            <label className="flex items-center gap-2 text-xs font-mono">
+                              <Switch
+                                aria-label={`${selectedProfile.name} ${translate("system:publicConfig")}`}
+                                checked={isPublic}
+                                disabled={busyId === selectedProfile.id}
+                                onCheckedChange={() => void toggleFlag(selectedProfile, "isPublic")}
+                              />
+                              <span className={isPublic
+                                ? "font-semibold text-sky-700 dark:text-sky-400"
+                                : "font-semibold text-muted-foreground"}>
+                                {translate(isPublic ? "system:publicConfig" : "system:privateConfig")}
+                              </span>
+                            </label>
+                          )}
+                        </>
+                      ) : null}
+                    </div>
+
+                    {currentProvider?.requiresApiKey && (
+                      <div className="space-y-1.5">
+                        <Label htmlFor="llm-api-key" className="text-xs font-semibold text-muted-foreground">
+                          API Key
+                        </Label>
+                        <div className="flex min-w-0 gap-2">
+                          <Input
+                            id="llm-api-key"
+                            type={showApiKey ? "text" : "password"}
+                            aria-label="API Key"
+                            value={draft.llmApiKey}
+                            onChange={event => updateConfig("llmApiKey", event.target.value)}
+                            placeholder={draft.llmProvider === "baidu"
+                              ? translate("system:apiKeySecretKeyFormat")
+                              : (selectedProfile && !selectedProfile.isOwner
+                                ? (selectedProfile.hasApiKey ? translate("system:apiKeyConfiguredByOwner") : translate("system:enterYourApiKey"))
+                                : translate("system:enterYourApiKey"))}
+                            className="cyber-input h-10 min-w-0 font-mono text-sm"
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            aria-label={translate(showApiKey ? "system:hideKey" : "system:showKey")}
+                            onClick={() => setShowApiKey(!showApiKey)}
+                            className="cyber-btn-ghost h-10 w-10 shrink-0"
+                          >
+                            {showApiKey ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+                      <div className="min-w-0 space-y-1.5">
+                        <Label htmlFor="llm-base-url" className="text-xs font-semibold text-muted-foreground">
+                          {isOllama
+                            ? translate("system:ollamaUrl")
+                            : currentProvider?.requiresBaseUrl
+                              ? "API Base URL *"
+                              : translate("system:apiBaseUrlOptional")}
+                        </Label>
+                        <Input
+                          id="llm-base-url"
+                          value={baseUrl}
+                          required={currentProvider?.requiresBaseUrl}
+                          onChange={event => {
+                            const value = event.target.value;
+                            if (isOllama) {
+                              setDraft(previous => ({ ...previous, llmBaseUrl: "", ollamaBaseUrl: value }));
+                              setLlmTestResult(null);
+                            } else updateConfig("llmBaseUrl", value);
+                          }}
+                          placeholder={currentProvider?.defaultBaseUrl || "https://your-relay.com/v1"}
+                          className="cyber-input h-10 font-mono text-sm"
+                        />
+                      </div>
+                      <div className="min-w-0 space-y-1.5">
+                        <Label htmlFor="llm-model" className="text-xs font-semibold text-muted-foreground">
+                          {translate("system:modelName")}
+                        </Label>
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Input
+                            id="llm-model"
+                            value={draft.llmModel}
+                            onChange={event => updateConfig("llmModel", event.target.value)}
+                            placeholder={translate("system:default", { value1: currentProvider?.defaultModel || "auto" })}
+                            className="cyber-input h-10 min-w-0 flex-1 font-mono text-sm"
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={fetchModels}
+                            disabled={fetchingModels}
+                            className="cyber-btn-outline h-10 shrink-0 px-2.5 font-mono text-[11px]"
+                          >
+                            {fetchingModels
+                              ? <Loader2 className="size-3.5 animate-spin" />
+                              : <RefreshCw className="size-3.5" />}
+                            {translate(fetchingModels ? "system:fetchingModels" : "system:fetchModelList")}
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <details className="rounded-md bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+                      <summary className="cursor-pointer select-none font-medium text-muted-foreground transition-colors hover:text-foreground">
+                        {translate("system:endpointRules")}
+                      </summary>
+                      <div className="mt-2 space-y-1 leading-5">
+                        <p>{translate("system:publicRelayHelp")}</p>
+                        <p>{translate("system:privateRelayHelp")}</p>
+                      </div>
+                    </details>
+                    {metadata.allowCustomEndpoints === false && (
+                      <p role="note" className="flex items-start gap-2 text-xs font-medium leading-5 text-amber-700 dark:text-amber-400">
+                        <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+                        {translate("system:restrictedEndpoints")}
+                      </p>
+                    )}
+
+                    <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+                      <div className="min-w-0 space-y-1.5">
+                        <Label htmlFor="llm-effort" className="text-xs font-semibold text-muted-foreground">
+                          {translate("system:reasoningEffort")}
+                        </Label>
+                        <Select
+                          value={draft.llmReasoningEffort || "default"}
+                          disabled={!currentProvider?.supportsReasoningEffort}
+                          onValueChange={value => updateConfig(
+                            "llmReasoningEffort",
+                            value === "default" ? "" : value as LLMSettings["llmReasoningEffort"],
+                          )}
+                        >
+                          <SelectTrigger id="llm-effort" className="cyber-input h-10 font-mono text-sm">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="cyber-dialog border-border">
+                            {(["default", "none", "low", "medium", "high", "xhigh", "max"] as const).map(value => (
+                              <SelectItem key={value} value={value} className="py-1.5 font-mono text-sm">
+                                {translate(`system:effort_${value}`)}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="min-w-0 space-y-1.5">
+                        <Label htmlFor="llm-headers" className="text-xs font-semibold text-muted-foreground">
+                          {translate("system:customHeaders")}
+                        </Label>
+                        <Textarea
+                          id="llm-headers"
+                          rows={1}
+                          className="cyber-input min-h-10 font-mono text-sm"
+                          value={draft.llmCustomHeaders}
+                          aria-invalid={invalidHeaders}
+                          aria-describedby={invalidHeaders ? "llm-headers-error" : undefined}
+                          placeholder='{"X-Gateway-ID": "example"}'
+                          onChange={event => updateConfig("llmCustomHeaders", event.target.value)}
+                        />
+                        {invalidHeaders && (
+                          <p role="alert" id="llm-headers-error" className="text-xs text-destructive">
+                            {translate("system:invalidHeaders")}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {llmTestResult && (
+                      <div
+                        role={llmTestResult.success ? "status" : "alert"}
+                        className={`flex items-start gap-2 rounded-md border px-3 py-2.5 text-xs leading-5 ${
+                          llmTestResult.success
+                            ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                            : "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                        }`}
+                      >
+                        {llmTestResult.success ? (
+                          <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+                        ) : (
+                          <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                        )}
+                        <span className="min-w-0 break-words">{llmTestResult.message}</span>
+                      </div>
+                    )}
+
+                    <details className="group overflow-hidden rounded-md border border-border/80 bg-muted/15">
+                      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2.5 text-xs font-semibold text-foreground marker:hidden transition-colors hover:bg-muted/35 [&::-webkit-details-marker]:hidden">
+                        <span>{translate("system:advancedParameters")}</span>
+                        <ChevronDown className="size-3.5 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
+                      </summary>
+                      <div className="space-y-5 border-t border-border/70 px-3 py-4">
+                        <div>
+                          <span className="text-xs font-semibold tracking-normal text-muted-foreground">
+                            {translate("system:llmParameters")}
+                          </span>
+                          <div className="mt-3 grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-4">
+                            <div className="min-w-0 space-y-1.5">
+                              <Label htmlFor="llmTimeout" className="text-xs font-semibold text-muted-foreground">
+                                {translate("system:requestTimeoutMs")}
+                              </Label>
+                              <Input
+                                id="llmTimeout"
+                                type="number"
+                                value={draft.llmTimeout}
+                                onChange={event => updateConfig("llmTimeout", Number(event.target.value))}
+                                className="h-10 cyber-input"
+                              />
+                              <p className="text-xs leading-4 text-muted-foreground">{translate("system:timeLimitForASingleLlmRequest")}</p>
+                            </div>
+                            <div className="min-w-0 space-y-1.5">
+                              <Label htmlFor="llmTemperature" className="text-xs font-semibold text-muted-foreground">
+                                {translate("system:temperature02")}
+                              </Label>
+                              <Input
+                                id="llmTemperature"
+                                type="number"
+                                step="0.1"
+                                min="0"
+                                max="2"
+                                value={draft.llmTemperature}
+                                onChange={event => updateConfig("llmTemperature", Number(event.target.value))}
+                                className="h-10 cyber-input"
+                              />
+                              <p className="text-xs leading-4 text-muted-foreground">{translate("system:lowerValuesMakeOutputMoreDeterministic")}</p>
+                            </div>
+                            <div className="min-w-0 space-y-1.5">
+                              <Label htmlFor="llmTopP" className="text-xs font-semibold text-muted-foreground">
+                                {translate("system:topP")}
+                              </Label>
+                              <Input
+                                id="llmTopP"
+                                type="number"
+                                min="0"
+                                max="1"
+                                step="0.05"
+                                value={draft.llmTopP ?? ""}
+                                onChange={event => updateConfig("llmTopP", event.target.value === "" ? null : event.target.valueAsNumber)}
+                                aria-invalid={invalidTopP}
+                                aria-describedby="llmTopP-help"
+                                className="h-10 cyber-input"
+                              />
+                              <p id="llmTopP-help" className={invalidTopP ? "text-xs leading-4 text-destructive" : "text-xs leading-4 text-muted-foreground"}>
+                                {translate(invalidTopP ? "system:topPRangeError" : "system:topPDefault")}
+                              </p>
+                            </div>
+                            <div className="min-w-0 space-y-1.5">
+                              <Label htmlFor="llmMaxTokens" className="text-xs font-semibold text-muted-foreground">
+                                {translate("system:maxOutputTokens")}
+                              </Label>
+                              <Input
+                                id="llmMaxTokens"
+                                type="number"
+                                value={draft.llmMaxTokens}
+                                onChange={event => updateConfig("llmMaxTokens", Number(event.target.value))}
+                                className="h-10 cyber-input"
+                              />
+                              <p className="text-xs leading-4 text-muted-foreground">{translate("system:maximumOutputTokensPerRequest")}</p>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="border-t border-border/60 pt-4">
+                          <span className="text-xs font-semibold tracking-normal text-muted-foreground">
+                            {translate("system:agentTimeouts")}
+                          </span>
+                          <p className="mt-1 text-xs leading-4 text-muted-foreground">{translate("system:engineTimeouts")}</p>
+                          <div className="mt-3 grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+                            <div className="min-w-0 space-y-1.5">
+                              <Label htmlFor="llmFirstTokenTimeout" className="text-xs font-semibold text-muted-foreground">
+                                {translate("system:firstTokenTimeoutSeconds")}
+                              </Label>
+                              <Input
+                                id="llmFirstTokenTimeout"
+                                type="number"
+                                value={draft.llmFirstTokenTimeout}
+                                onChange={event => updateConfig("llmFirstTokenTimeout", Number(event.target.value))}
+                                className="h-10 cyber-input"
+                              />
+                              <p className="text-xs leading-4 text-muted-foreground">{translate("system:timeToWaitForTheFirstToken")}</p>
+                            </div>
+                            <div className="min-w-0 space-y-1.5">
+                              <Label htmlFor="llmStreamTimeout" className="text-xs font-semibold text-muted-foreground">
+                                {translate("system:streamTimeoutSeconds")}
+                              </Label>
+                              <Input
+                                id="llmStreamTimeout"
+                                type="number"
+                                value={draft.llmStreamTimeout}
+                                onChange={event => updateConfig("llmStreamTimeout", Number(event.target.value))}
+                                className="h-10 cyber-input"
+                              />
+                              <p className="text-xs leading-4 text-muted-foreground">{translate("system:maximumTimeBetweenStreamedTokens")}</p>
+                            </div>
+                            <div className="min-w-0 space-y-1.5">
+                              <Label htmlFor="toolTimeout" className="text-xs font-semibold text-muted-foreground">
+                                {translate("system:toolTimeoutSeconds")}
+                              </Label>
+                              <Input
+                                id="toolTimeout"
+                                type="number"
+                                value={draft.toolTimeout}
+                                onChange={event => updateConfig("toolTimeout", Number(event.target.value))}
+                                className="h-10 cyber-input"
+                              />
+                              <p className="text-xs leading-4 text-muted-foreground">{translate("system:defaultTimeLimitForOneToolInvocation")}</p>
+                            </div>
+                            <div className="min-w-0 space-y-1.5">
+                              <Label htmlFor="subAgentTimeout" className="text-xs font-semibold text-muted-foreground">
+                                {translate("system:subAgentTimeoutArchitectHunterCriticVerifier")}
+                              </Label>
+                              <Input
+                                id="subAgentTimeout"
+                                type="number"
+                                value={draft.subAgentTimeout}
+                                onChange={event => updateConfig("subAgentTimeout", Number(event.target.value))}
+                                className="h-10 cyber-input"
+                              />
+                              <p className="text-xs leading-4 text-muted-foreground">{translate("system:subAgentSeconds")}</p>
+                            </div>
+                            <div className="min-w-0 space-y-1.5">
+                              <Label htmlFor="agentTimeout" className="text-xs font-semibold text-muted-foreground">
+                                {translate("system:totalTimeoutSeconds")}
+                              </Label>
+                              <Input
+                                id="agentTimeout"
+                                type="number"
+                                value={draft.agentTimeout}
+                                onChange={event => updateConfig("agentTimeout", Number(event.target.value))}
+                                className="h-10 cyber-input"
+                              />
+                              <p className="text-xs leading-4 text-muted-foreground">{translate("system:maximumDurationOfTheAuditTask")}</p>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    </details>
+                  </fieldset>
+                </>
+              ) : (
+                <div className="flex min-h-72 flex-col items-center justify-center px-6 py-10 text-center">
+                  <div className="flex size-11 items-center justify-center rounded-md border border-border bg-muted/30 text-muted-foreground">
+                    <Settings2 className="size-5" />
+                  </div>
+                  <p className="mt-3 text-sm text-muted-foreground">
+                    {translate("system:noModelConfigs")}
+                  </p>
                 </div>
-              );
-            })}
+              )}
+            </section>
           </div>
         )}
-        <p className="text-xs text-muted-foreground">
-          {translate("system:publicConfigHint")} · {translate("system:privateConfigHint")}
-        </p>
       </div>
-
-      {/* Editor */}
-      {editing && (
-        <div className="cyber-card p-6 space-y-6">
-          <div className="flex items-center justify-between gap-3 flex-wrap">
-            <div className="flex items-center gap-2">
-              <Zap className="w-4 h-4 text-primary" />
-              <h3 className="text-sm font-bold uppercase tracking-wider text-foreground">
-                {translate(isNew ? "system:newModelConfig" : "system:modelConfigurations")}
-              </h3>
-            </div>
-            {!isNew && selectedProfile && !selectedProfile.isOwner && (
-              <span className="text-xs font-mono text-amber-700 dark:text-amber-400">
-                {translate("system:readOnlyPublicConfig")}
-              </span>
-            )}
-          </div>
-
-          <fieldset
-            disabled={loading || saving || testingLLM || fetchingModels || !isOwner}
-            aria-busy={loading || saving || fetchingModels}
-            className="space-y-6 min-w-0"
-          >
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="model-config-name" className="text-xs font-bold text-muted-foreground uppercase">
-                  {translate("system:configName")}
-                </Label>
-                <Input
-                  id="model-config-name"
-                  value={name}
-                  onChange={event => setName(event.target.value)}
-                  placeholder={translate("system:configNamePlaceholder")}
-                  className="h-10 cyber-input font-mono text-sm"
-                />
-              </div>
-              {isNew && (
-                <div className="flex items-end gap-6 pb-1">
-                  <label className="flex items-center gap-2 text-xs font-mono">
-                    <Switch
-                      aria-label={translate("system:enableConfig")}
-                      checked={isEnabled}
-                      onCheckedChange={setIsEnabled}
-                    />
-                    <span className={isEnabled
-                      ? "font-bold text-emerald-700 dark:text-emerald-400"
-                      : "font-bold text-muted-foreground"}>
-                      {translate(isEnabled ? "system:enabledLabel" : "system:disabledLabel")}
-                    </span>
-                  </label>
-                  {isAdmin && (
-                    <label className="flex items-center gap-2 text-xs font-mono">
-                      <Switch
-                        aria-label={translate("system:publicConfig")}
-                        checked={isPublic}
-                        onCheckedChange={setIsPublic}
-                      />
-                      <span className={isPublic
-                        ? "font-bold text-sky-700 dark:text-sky-400"
-                        : "font-bold text-muted-foreground"}>
-                        {translate(isPublic ? "system:publicConfig" : "system:privateConfig")}
-                      </span>
-                    </label>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <Label className="text-xs font-bold text-muted-foreground uppercase">
-                {translate("system:selectLlmProvider")}
-              </Label>
-              <Select value={draft.llmProvider} onValueChange={selectProvider}>
-                <SelectTrigger aria-label={translate("system:selectLlmProvider")} className="h-10 cyber-input font-mono text-sm">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="cyber-dialog border-border max-h-80">
-                  {categories.map(category => (
-                    <SelectGroup key={category}>
-                      <SelectLabel className="px-2 py-1.5 text-xs font-bold uppercase tracking-wider text-muted-foreground">
-                        {translate(`system:category_${category}`)}
-                      </SelectLabel>
-                      {providers.filter(provider => provider.category === category).map(provider => (
-                        <SelectItem key={provider.id} value={provider.id} className="font-mono text-sm py-1.5">
-                          {providerLabel(translate, provider.id)}
-                        </SelectItem>
-                      ))}
-                    </SelectGroup>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {currentProvider?.requiresApiKey && (
-              <div className="space-y-2">
-                <Label className="text-xs font-bold text-muted-foreground uppercase">API Key</Label>
-                <div className="flex gap-2">
-                  <Input
-                    type={showApiKey ? "text" : "password"}
-                    aria-label="API Key"
-                    value={draft.llmApiKey}
-                    onChange={event => updateConfig("llmApiKey", event.target.value)}
-                    placeholder={draft.llmProvider === "baidu"
-                      ? translate("system:apiKeySecretKeyFormat")
-                      : (selectedProfile && !selectedProfile.isOwner
-                        ? (selectedProfile.hasApiKey ? translate("system:apiKeyConfiguredByOwner") : translate("system:enterYourApiKey"))
-                        : translate("system:enterYourApiKey"))}
-                    className="h-10 cyber-input font-mono text-sm"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="icon"
-                    aria-label={translate(showApiKey ? "system:hideKey" : "system:showKey")}
-                    onClick={() => setShowApiKey(!showApiKey)}
-                    className="h-10 w-10 shrink-0 cyber-btn-ghost"
-                  >
-                    {showApiKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <Label htmlFor="llm-model" className="text-xs font-bold text-muted-foreground uppercase">
-                    {translate("system:modelNameOptional")}
-                  </Label>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={fetchModels}
-                    disabled={fetchingModels}
-                    className="cyber-btn-outline h-7 px-2 font-mono text-[11px]"
-                  >
-                    {fetchingModels
-                      ? <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                      : <RefreshCw className="mr-1 h-3 w-3" />}
-                    {translate(fetchingModels ? "system:fetchingModels" : "system:fetchModelList")}
-                  </Button>
-                </div>
-                <Input
-                  id="llm-model"
-                  value={draft.llmModel}
-                  onChange={event => updateConfig("llmModel", event.target.value)}
-                  placeholder={translate("system:default", { value1: currentProvider?.defaultModel || "auto" })}
-                  className="h-10 cyber-input font-mono text-sm"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="llm-base-url" className="text-xs font-bold text-muted-foreground uppercase">
-                  {isOllama
-                    ? translate("system:ollamaUrl")
-                    : currentProvider?.requiresBaseUrl
-                      ? "API Base URL *"
-                      : translate("system:apiBaseUrlOptional")}
-                </Label>
-                <Input
-                  id="llm-base-url"
-                  value={baseUrl}
-                  required={currentProvider?.requiresBaseUrl}
-                  onChange={event => {
-                    const value = event.target.value;
-                    if (isOllama) {
-                      setDraft(previous => ({ ...previous, llmBaseUrl: "", ollamaBaseUrl: value }));
-                      setLlmTestResult(null);
-                    } else updateConfig("llmBaseUrl", value);
-                  }}
-                  placeholder={currentProvider?.defaultBaseUrl || "https://your-relay.com/v1"}
-                  className="h-10 cyber-input font-mono text-sm"
-                />
-              </div>
-            </div>
-
-            {availableModels.length > 0 && (
-              <div className="space-y-2">
-                <Label className="text-xs font-bold text-muted-foreground uppercase">
-                  {translate("system:selectModelFromList")}
-                </Label>
-                <Select
-                  value={availableModels.includes(draft.llmModel) ? draft.llmModel : ""}
-                  onValueChange={value => updateConfig("llmModel", value)}
-                >
-                  <SelectTrigger aria-label={translate("system:selectModelFromList")} className="h-10 cyber-input font-mono text-sm">
-                    <SelectValue placeholder={translate("system:selectModelFromList")} />
-                  </SelectTrigger>
-                  <SelectContent className="cyber-dialog border-border max-h-72">
-                    {availableModels.map(model => (
-                      <SelectItem key={model} value={model} className="font-mono text-sm py-1.5">
-                        {model}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            )}
-
-            <div className="space-y-1 text-xs text-muted-foreground">
-              <p>{translate("system:publicRelayHelp")}</p>
-              <p>{translate("system:privateRelayHelp")}</p>
-              {metadata.allowCustomEndpoints === false && (
-                <p role="note" className="font-semibold text-amber-500">
-                  {translate("system:restrictedEndpoints")}
-                </p>
-              )}
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="llm-effort" className="text-xs font-bold text-muted-foreground uppercase">
-                  {translate("system:reasoningEffort")}
-                </Label>
-                <Select
-                  value={draft.llmReasoningEffort || "default"}
-                  disabled={!currentProvider?.supportsReasoningEffort}
-                  onValueChange={value => updateConfig(
-                    "llmReasoningEffort",
-                    value === "default" ? "" : value as LLMSettings["llmReasoningEffort"],
-                  )}
-                >
-                  <SelectTrigger id="llm-effort" className="h-10 cyber-input font-mono text-sm"><SelectValue /></SelectTrigger>
-                  <SelectContent className="cyber-dialog border-border">
-                    {(["default", "none", "low", "medium", "high", "xhigh", "max"] as const).map(value => (
-                      <SelectItem key={value} value={value} className="font-mono text-sm py-1.5">
-                        {translate(`system:effort_${value}`)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="llm-headers" className="text-xs font-bold text-muted-foreground uppercase">
-                  {translate("system:customHeaders")}
-                </Label>
-                <Textarea
-                  id="llm-headers"
-                  rows={1}
-                  className="min-h-10 cyber-input font-mono text-sm"
-                  value={draft.llmCustomHeaders}
-                  aria-invalid={invalidHeaders}
-                  aria-describedby={invalidHeaders ? "llm-headers-error" : undefined}
-                  placeholder='{"X-Gateway-ID": "example"}'
-                  onChange={event => updateConfig("llmCustomHeaders", event.target.value)}
-                />
-                {invalidHeaders && (
-                  <p role="alert" id="llm-headers-error" className="text-xs text-destructive">
-                    {translate("system:invalidHeaders")}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {isOwner && (
-              <div className="pt-4 border-t border-border border-dashed flex items-center justify-between flex-wrap gap-4">
-                <div className="text-sm">
-                  <span className="font-bold text-foreground">{translate("system:testConnection")}</span>
-                  <span className="text-muted-foreground ml-2">{translate("system:verifyYourConfiguration")}</span>
-                </div>
-                <Button
-                  type="button"
-                  onClick={testLLMConnection}
-                  disabled={testingLLM || !canTestLlm}
-                  className="cyber-btn-primary h-10"
-                >
-                  {testingLLM ? (
-                    <>
-                      <div className="loading-spinner w-4 h-4 mr-2" />
-                      {translate("system:testing")}
-                    </>
-                  ) : (
-                    <>
-                      <PlayCircle className="w-4 h-4 mr-2" />
-                      {translate("system:testConnection")}
-                    </>
-                  )}
-                </Button>
-              </div>
-            )}
-            {llmTestResult && (
-              <div className={`p-3 rounded-lg ${llmTestResult.success ? "bg-emerald-500/10 border border-emerald-500/30" : "bg-rose-500/10 border border-rose-500/30"}`}>
-                <div className="flex items-center gap-2 text-sm">
-                  {llmTestResult.success ? (
-                    <CheckCircle2 className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
-                  ) : (
-                    <AlertCircle className="h-4 w-4 text-rose-700 dark:text-rose-400" />
-                  )}
-                  <span className={llmTestResult.success
-                    ? "text-emerald-700 dark:text-emerald-300/90"
-                    : "text-rose-700 dark:text-rose-300/90"}>
-                    {llmTestResult.message}
-                  </span>
-                </div>
-              </div>
-            )}
-
-            <details open className="pt-4 border-t border-border border-dashed">
-              <summary className="font-bold uppercase cursor-pointer hover:text-primary text-muted-foreground text-sm">
-                {translate("system:advancedParameters")}
-              </summary>
-              <div className="mt-4 mb-2">
-                <span className="text-xs text-muted-foreground uppercase font-semibold">
-                  {translate("system:llmParameters")}
-                </span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="llmTimeout" className="text-xs text-muted-foreground uppercase">
-                    {translate("system:requestTimeoutMs")}
-                  </Label>
-                  <Input id="llmTimeout" type="number" value={draft.llmTimeout}
-                    onChange={event => updateConfig("llmTimeout", Number(event.target.value))}
-                    className="h-10 cyber-input" />
-                  <p className="text-xs text-muted-foreground">{translate("system:timeLimitForASingleLlmRequest")}</p>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="llmTemperature" className="text-xs text-muted-foreground uppercase">
-                    {translate("system:temperature02")}
-                  </Label>
-                  <Input id="llmTemperature" type="number" step="0.1" min="0" max="2"
-                    value={draft.llmTemperature}
-                    onChange={event => updateConfig("llmTemperature", Number(event.target.value))}
-                    className="h-10 cyber-input" />
-                  <p className="text-xs text-muted-foreground">{translate("system:lowerValuesMakeOutputMoreDeterministic")}</p>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="llmTopP" className="text-xs text-muted-foreground uppercase">
-                    {translate("system:topP")}
-                  </Label>
-                  <Input id="llmTopP" type="number" min="0" max="1" step="0.05"
-                    value={draft.llmTopP ?? ""}
-                    onChange={event => updateConfig("llmTopP", event.target.value === "" ? null : event.target.valueAsNumber)}
-                    aria-invalid={invalidTopP} aria-describedby="llmTopP-help" className="h-10 cyber-input" />
-                  <p id="llmTopP-help" className={invalidTopP ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
-                    {translate(invalidTopP ? "system:topPRangeError" : "system:topPDefault")}
-                  </p>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="llmMaxTokens" className="text-xs text-muted-foreground uppercase">
-                    {translate("system:maxOutputTokens")}
-                  </Label>
-                  <Input id="llmMaxTokens" type="number" value={draft.llmMaxTokens}
-                    onChange={event => updateConfig("llmMaxTokens", Number(event.target.value))}
-                    className="h-10 cyber-input" />
-                  <p className="text-xs text-muted-foreground">{translate("system:maximumOutputTokensPerRequest")}</p>
-                </div>
-              </div>
-
-              <div className="mt-6 mb-2">
-                <span className="text-xs text-muted-foreground uppercase font-semibold">
-                  {translate("system:agentTimeouts")}
-                </span>
-                <p className="mt-1 text-xs text-muted-foreground">{translate("system:engineTimeouts")}</p>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="llmFirstTokenTimeout" className="text-xs text-muted-foreground uppercase">
-                    {translate("system:firstTokenTimeoutSeconds")}
-                  </Label>
-                  <Input id="llmFirstTokenTimeout" type="number" value={draft.llmFirstTokenTimeout}
-                    onChange={event => updateConfig("llmFirstTokenTimeout", Number(event.target.value))}
-                    className="h-10 cyber-input" />
-                  <p className="text-xs text-muted-foreground">{translate("system:timeToWaitForTheFirstToken")}</p>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="llmStreamTimeout" className="text-xs text-muted-foreground uppercase">
-                    {translate("system:streamTimeoutSeconds")}
-                  </Label>
-                  <Input id="llmStreamTimeout" type="number" value={draft.llmStreamTimeout}
-                    onChange={event => updateConfig("llmStreamTimeout", Number(event.target.value))}
-                    className="h-10 cyber-input" />
-                  <p className="text-xs text-muted-foreground">{translate("system:maximumTimeBetweenStreamedTokens")}</p>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="toolTimeout" className="text-xs text-muted-foreground uppercase">
-                    {translate("system:toolTimeoutSeconds")}
-                  </Label>
-                  <Input id="toolTimeout" type="number" value={draft.toolTimeout}
-                    onChange={event => updateConfig("toolTimeout", Number(event.target.value))}
-                    className="h-10 cyber-input" />
-                  <p className="text-xs text-muted-foreground">{translate("system:defaultTimeLimitForOneToolInvocation")}</p>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="subAgentTimeout" className="text-xs text-muted-foreground uppercase">
-                    {translate("system:subAgentTimeoutArchitectHunterCriticVerifier")}
-                  </Label>
-                  <Input id="subAgentTimeout" type="number" value={draft.subAgentTimeout}
-                    onChange={event => updateConfig("subAgentTimeout", Number(event.target.value))}
-                    className="h-10 cyber-input" />
-                  <p className="text-xs text-muted-foreground">{translate("system:subAgentSeconds")}</p>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="agentTimeout" className="text-xs text-muted-foreground uppercase">
-                    {translate("system:totalTimeoutSeconds")}
-                  </Label>
-                  <Input id="agentTimeout" type="number" value={draft.agentTimeout}
-                    onChange={event => updateConfig("agentTimeout", Number(event.target.value))}
-                    className="h-10 cyber-input" />
-                  <p className="text-xs text-muted-foreground">{translate("system:maximumDurationOfTheAuditTask")}</p>
-                </div>
-              </div>
-            </details>
-          </fieldset>
-        </div>
-      )}
 
       <AlertDialog open={!!deleteTarget} onOpenChange={open => { if (!open) setDeleteTarget(null); }}>
         <AlertDialogContent className="cyber-card border-rose-500/30 cyber-dialog">
@@ -1082,6 +1202,89 @@ export function LLMConfigManager() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <Dialog open={modelPickerOpen} onOpenChange={open => { if (open) setModelPickerOpen(true); else resetModelPicker(); }}>
+        <DialogContent className="!w-[min(92vw,34rem)] !max-w-none max-h-[90dvh] flex flex-col gap-0 overflow-hidden p-0 cyber-dialog border-border">
+          <DialogHeader className="border-b border-border px-5 py-4">
+            <DialogTitle className="text-base font-bold tracking-normal text-foreground">
+              {translate("system:modelPickerTitle")}
+            </DialogTitle>
+            <DialogDescription className="font-sans text-xs text-muted-foreground">
+              {translate("system:modelPickerDescription", { count: fetchedModels?.length ?? 0 })}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="min-h-0 flex-1 space-y-3 px-5 py-4">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                type="search"
+                aria-label={translate("system:modelPickerSearch")}
+                value={modelQuery}
+                onChange={event => setModelQuery(event.target.value)}
+                placeholder={translate("system:modelPickerSearchPlaceholder")}
+                className="cyber-input h-10 pl-9 font-mono text-sm"
+              />
+            </div>
+
+            <div
+              role="group"
+              aria-label={translate("system:modelPickerTitle")}
+              className="max-h-[min(52dvh,22rem)] space-y-1 overflow-y-auto rounded-md border border-border bg-muted/10 p-1.5"
+            >
+              {filteredModels.length > 0 ? (
+                filteredModels.map(model => {
+                  const selected = selectedModelCandidate === model;
+                  return (
+                    <label
+                      key={model}
+                      className={`flex cursor-pointer items-center gap-3 rounded-md border px-3 py-2.5 transition-colors ${
+                        selected
+                          ? "border-primary/60 bg-primary/10"
+                          : "border-transparent hover:border-border hover:bg-muted/40"
+                      }`}
+                    >
+                      <Checkbox
+                        checked={selected}
+                        onCheckedChange={checked => setSelectedModelCandidate(checked ? model : null)}
+                        aria-label={translate("system:modelPickerOption", { model })}
+                        className="size-4"
+                      />
+                      <span className="min-w-0 flex-1 break-all font-mono text-sm text-foreground">
+                        {model}
+                      </span>
+                    </label>
+                  );
+                })
+              ) : (
+                <p className="px-3 py-8 text-center text-sm text-muted-foreground">
+                  {translate("system:modelPickerNoMatches")}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <DialogFooter className="items-center border-t border-border bg-muted/30 px-5 py-3">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={resetModelPicker}
+              className="cyber-btn-outline"
+            >
+              {translate("common:cancel")}
+            </Button>
+            <Button
+              type="button"
+              onClick={applySelectedModel}
+              disabled={!selectedModelCandidate}
+              className="cyber-btn-primary"
+            >
+              <CheckCircle2 className="size-4" />
+              {translate("system:modelPickerConfirm")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

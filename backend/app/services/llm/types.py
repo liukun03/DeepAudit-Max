@@ -335,10 +335,53 @@ def validate_model_name(model: str) -> str:
 
 
 _ENDPOINT_ERROR = "模型服务地址未获部署者授权，请检查地址或联系管理员"
+_ALLOWLIST_ENDPOINT_ERROR = (
+    "白名单地址格式无效，请填写包含 http:// 或 https:// 的服务地址"
+)
+_runtime_allowed_endpoints: frozenset[str] = frozenset()
 
 
 def explicit_endpoints() -> set[str]:
     return {entry.strip() for entry in settings.MODEL_ALLOWED_ENDPOINTS.split(",") if entry.strip()}
+
+
+def runtime_allowed_endpoints() -> frozenset[str]:
+    return _runtime_allowed_endpoints
+
+
+def set_runtime_allowed_endpoints(endpoints: list[str] | tuple[str, ...] | set[str]) -> None:
+    global _runtime_allowed_endpoints
+    _runtime_allowed_endpoints = frozenset(
+        endpoint.strip().rstrip("/") for endpoint in endpoints if endpoint and endpoint.strip()
+    )
+
+
+def normalize_model_endpoint_url(value: str, error_message: str = _ENDPOINT_ERROR) -> str:
+    if (
+        not isinstance(value, str)
+        or not value
+        or any(ord(c) <= 32 or ord(c) == 127 for c in value)
+        or any(c in value for c in "\\?#")
+    ):
+        raise ValueError(error_message)
+    try:
+        url = urlsplit(value)
+        port = url.port
+    except ValueError:
+        raise ValueError(error_message) from None
+    if (
+        url.scheme not in {"http", "https"}
+        or not url.hostname
+        or url.username is not None
+        or url.password is not None
+        or port == 0
+    ):
+        raise ValueError(error_message)
+    return value.rstrip("/")
+
+
+def validate_model_allowlist_endpoint(value: str) -> str:
+    return normalize_model_endpoint_url(value, _ALLOWLIST_ENDPOINT_ERROR)
 
 
 def custom_endpoints_enabled() -> bool:
@@ -352,30 +395,51 @@ def operator_endpoints() -> set[str]:
         settings.OPENAI_BASE_URL,
         settings.OLLAMA_BASE_URL,
         *(explicit_endpoints() - {"*"}),
+        *runtime_allowed_endpoints(),
     )
     return {url.strip().rstrip("/") for url in urls if url}
 
 
+def _endpoint_origin(value: str) -> tuple[str, str, int] | None:
+    try:
+        url = urlsplit(value)
+        port = url.port
+    except ValueError:
+        return None
+    scheme = url.scheme.lower()
+    if scheme not in {"http", "https"} or not url.hostname or port == 0:
+        return None
+    default_port = 443 if scheme == "https" else 80
+    return scheme, url.hostname.lower().rstrip("."), port or default_port
+
+
+def _is_origin_allowlist_entry(value: str) -> bool:
+    try:
+        return urlsplit(value).path in {"", "/"}
+    except ValueError:
+        return False
+
+
+def _matches_allowlist_entry(candidate: str, allowed: str) -> bool:
+    if candidate == allowed:
+        return True
+    return _is_origin_allowlist_entry(allowed) and (
+        _endpoint_origin(candidate) == _endpoint_origin(allowed)
+    )
+
+
 def is_allowlisted_endpoint(value: str) -> bool:
     urls = (*DEFAULT_BASE_URLS.values(), *EMBEDDING_BASE_URLS.values(), settings.EMBEDDING_BASE_URL)
-    return value.rstrip("/") in operator_endpoints() | {url.rstrip("/") for url in urls if url}
+    candidate = value.rstrip("/")
+    allowlist = operator_endpoints() | {url.rstrip("/") for url in urls if url}
+    return any(_matches_allowlist_entry(candidate, endpoint) for endpoint in allowlist)
 
 
 def trusted_model_endpoint(value: str | None) -> str | None:
     if not value:
         return value
-    if any(ord(c) <= 32 or ord(c) == 127 for c in value) or any(c in value for c in "\\?#"):
-        raise ValueError(_ENDPOINT_ERROR)
+    candidate = normalize_model_endpoint_url(value)
     url = urlsplit(value)
-    if (
-        url.scheme not in {"http", "https"}
-        or not url.hostname
-        or url.username is not None
-        or url.password is not None
-        or url.port == 0
-    ):
-        raise ValueError(_ENDPOINT_ERROR)
-    candidate = value.rstrip("/")
     if is_allowlisted_endpoint(candidate):
         return candidate
     if not custom_endpoints_enabled() or (

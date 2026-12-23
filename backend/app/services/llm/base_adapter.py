@@ -19,10 +19,39 @@ async def _reject_redirect(response):
         raise httpx.HTTPStatusError("Model endpoint returned a redirect", request=response.request, response=response)
 
 
+async def _reject_relay_business_error(response):
+    content_type = response.headers.get("content-type", "").lower()
+    if response.status_code != 200 or "json" not in content_type:
+        return
+    try:
+        await response.aread()
+        payload = response.json()
+    except (httpx.ResponseNotRead, ValueError):
+        return
+    if not isinstance(payload, dict) or any(
+        key in payload for key in ("choices", "data", "object", "id")
+    ):
+        return
+    code = payload.get("code")
+    if isinstance(code, str) and code.isdigit():
+        code = int(code)
+    message = payload.get("msg") or payload.get("message")
+    if (
+        not isinstance(code, int)
+        or not 400 <= code <= 599
+        or not isinstance(message, str)
+        or not message.strip()
+    ):
+        return
+    response.status_code = code
+
+
 def model_http_client(base_url: Optional[str], timeout) -> httpx.AsyncClient:
-    hooks = {"response": [_reject_redirect]}
+    hooks = {"response": [_reject_redirect, _reject_relay_business_error]}
     if not base_url or is_allowlisted_endpoint(base_url):
-        return httpx.AsyncClient(timeout=timeout, follow_redirects=False, event_hooks=hooks)
+        return httpx.AsyncClient(
+            timeout=timeout, follow_redirects=False, event_hooks=hooks, trust_env=False
+        )
 
     # Each client belongs to one relay origin. Connect to the checked IP while
     # preserving the HTTP Host header and the original TLS certificate/SNI name.
