@@ -78,10 +78,6 @@ export class ErrorBoundary extends Component<Props, State> {
     });
   };
 
-  handleReload = () => {
-    window.location.reload();
-  };
-
   handleGoHome = () => {
     window.location.href = '/';
   };
@@ -139,17 +135,18 @@ export class ErrorBoundary extends Component<Props, State> {
               </div>
             )}
 
-            <div className="flex gap-2">
-              <Button onClick={this.handleReset} variant="outline" className="flex-1">
+            <div className="grid grid-cols-2 gap-2">
+              <Button onClick={this.handleReset} className="cyber-btn-primary">
                 <RefreshCw className="mr-2 h-4 w-4" />
                 {i18n.t("common:retry")}
               </Button>
-              <Button onClick={this.handleGoHome} variant="outline" className="flex-1">
+              <Button
+                onClick={this.handleGoHome}
+                variant="outline"
+                className="cyber-btn-outline"
+              >
                 <Home className="mr-2 h-4 w-4" />
                 {i18n.t("common:goToHomePage")}
-              </Button>
-              <Button onClick={this.handleReload} className="flex-1">
-                {i18n.t("common:reloadPage")}
               </Button>
             </div>
 
