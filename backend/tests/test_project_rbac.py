@@ -257,7 +257,9 @@ async def test_member_permissions_and_candidates(actor, rbac_client):
     if actor in MANAGE:
         rows = candidates.json()
         assert {row["id"] for row in rows} == {"outsider", "system_admin"}
-        assert all(set(row) == {"id", "username", "email", "full_name", "avatar_url"} for row in rows)
+        assert all(
+            set(row) == {"id", "username", "email", "full_name", "avatar_url"} for row in rows
+        )
     added = await rbac_client.post(
         base + "/members", json={"email": "OUTSIDER@example.org", "role": "viewer"}
     )
@@ -280,9 +282,9 @@ async def test_member_validation_search_and_project_admin_boundaries(
     _login(rbac_client, "owner")
     async with rbac_sessions() as db:
         await db.execute(
-            update(User).where(User.id == "outsider").values(
-                full_name=r"QA%_\Team", username="unique_member"
-            )
+            update(User)
+            .where(User.id == "outsider")
+            .values(full_name=r"QA%_\Team", username="unique_member")
         )
         await db.commit()
     for query in ("a%", "%_", "_\\", r"\T", "unique"):

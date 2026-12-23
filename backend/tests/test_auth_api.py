@@ -8,14 +8,14 @@ Uses direct function calls with mocked db sessions and security helpers.
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from app.api.v1.endpoints.auth import RegisterRequest, login, register
 from fastapi import HTTPException
 from pydantic import ValidationError
-
-from app.api.v1.endpoints.auth import RegisterRequest, login, register
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _make_user(
     email="user@example.com",
@@ -73,6 +73,7 @@ def _mock_db(user_query_result=None):
 # 1. RegisterRequest validation
 # ===================================================================
 
+
 class TestRegisterRequestValidation:
     """Pydantic validation tests for the RegisterRequest model."""
 
@@ -116,6 +117,7 @@ class TestRegisterRequestValidation:
 # 2. login endpoint
 # ===================================================================
 
+
 class TestLoginEndpoint:
     """Tests for the login async endpoint function."""
 
@@ -127,11 +129,12 @@ class TestLoginEndpoint:
         form.username = "user@example.com"
         form.password = "correct-password"
 
-        with patch(
-            "app.api.v1.endpoints.auth.security.verify_password", return_value=True
-        ), patch(
-            "app.api.v1.endpoints.auth.security.create_access_token",
-            return_value="jwt-token-123",
+        with (
+            patch("app.api.v1.endpoints.auth.security.verify_password", return_value=True),
+            patch(
+                "app.api.v1.endpoints.auth.security.create_access_token",
+                return_value="jwt-token-123",
+            ),
         ):
             result = await login(db=db, form_data=form)
 
@@ -146,9 +149,7 @@ class TestLoginEndpoint:
         form.username = "user@example.com"
         form.password = "wrong-password"
 
-        with patch(
-            "app.api.v1.endpoints.auth.security.verify_password", return_value=False
-        ):
+        with patch("app.api.v1.endpoints.auth.security.verify_password", return_value=False):
             with pytest.raises(HTTPException) as exc_info:
                 await login(db=db, form_data=form)
             assert exc_info.value.status_code == 400
@@ -160,9 +161,7 @@ class TestLoginEndpoint:
         form.username = "nobody@example.com"
         form.password = "does-not-matter"
 
-        with patch(
-            "app.api.v1.endpoints.auth.security.verify_password", return_value=False
-        ):
+        with patch("app.api.v1.endpoints.auth.security.verify_password", return_value=False):
             with pytest.raises(HTTPException) as exc_info:
                 await login(db=db, form_data=form)
             assert exc_info.value.status_code == 400
@@ -175,9 +174,7 @@ class TestLoginEndpoint:
         form.username = "user@example.com"
         form.password = "correct-password"
 
-        with patch(
-            "app.api.v1.endpoints.auth.security.verify_password", return_value=True
-        ):
+        with patch("app.api.v1.endpoints.auth.security.verify_password", return_value=True):
             with pytest.raises(HTTPException) as exc_info:
                 await login(db=db, form_data=form)
             assert exc_info.value.status_code == 400
@@ -190,9 +187,7 @@ class TestLoginEndpoint:
         form.username = "user@example.com"
         form.password = "correct-password"
 
-        with patch(
-            "app.api.v1.endpoints.auth.security.verify_password", return_value=True
-        ):
+        with patch("app.api.v1.endpoints.auth.security.verify_password", return_value=True):
             with pytest.raises(HTTPException) as exc_info:
                 await login(db=db, form_data=form)
             assert exc_info.value.status_code == 400
@@ -202,6 +197,7 @@ class TestLoginEndpoint:
 # ===================================================================
 # 3. register endpoint
 # ===================================================================
+
 
 class TestRegisterEndpoint:
     """Tests for the register async endpoint function."""

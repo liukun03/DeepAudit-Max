@@ -4,7 +4,6 @@ from io import BytesIO
 from zipfile import ZipFile, ZipInfo
 
 import pytest
-
 from app.services.archive import ArchiveError, extract_zip
 
 

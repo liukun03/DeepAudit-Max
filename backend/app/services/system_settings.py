@@ -1,9 +1,8 @@
 """Access helpers for database-backed system settings."""
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.models.system_setting import SystemSetting
+from sqlalchemy.ext.asyncio import AsyncSession
 
 PUBLIC_REGISTRATION_ENABLED_KEY = "public_registration_enabled"
 REGISTRATION_APPROVAL_REQUIRED_KEY = "registration_approval_required"

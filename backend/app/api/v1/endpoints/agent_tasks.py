@@ -712,13 +712,11 @@ async def _task_responses(db: AsyncSession, tasks: Sequence[AgentTask]) -> list[
     project_rows = (
         await db.execute(select(Project.id, Project.name).where(Project.id.in_(project_ids)))
     ).all()
-    project_names = {project_id: name for project_id, name in project_rows}
+    project_names = dict(project_rows)
     for response in responses:
         response.project_name = project_names.get(response.project_id)
 
-    creator_ids = {
-        response.created_by for response in responses if response.created_by is not None
-    }
+    creator_ids = {response.created_by for response in responses if response.created_by is not None}
     creators: dict[str, UserSummary] = {}
     if creator_ids:
         user_rows = (

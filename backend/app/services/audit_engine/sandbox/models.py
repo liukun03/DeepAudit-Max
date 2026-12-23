@@ -3,9 +3,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, Field
-
 from app.core import config
+from pydantic import BaseModel, Field
 
 
 class SandboxProfile(StrEnum):

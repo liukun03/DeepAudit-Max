@@ -24,9 +24,11 @@ from app.models.agent_task import (
     AgentTreeNode,
     AuditBlackboardNote,
     AuditSastSignal,
-    AuditSlice as AuditSliceRecord,
     CriticVerdict,
     VerificationTier,
+)
+from app.models.agent_task import (
+    AuditSlice as AuditSliceRecord,
 )
 from app.models.project import Project
 from app.models.user import User
@@ -201,57 +203,59 @@ async def test_v2_task_delete_removes_all_child_records_and_requires_mutation_pe
     task_id = str(uuid4())
 
     async with session_factory() as db:
-        db.add_all([
-            AgentTask(
-                id=task_id,
-                project_id=project.id,
-                name="Delete me",
-                created_by=owner.id,
-                status=AgentTaskStatus.RUNNING,
-                engine_version="v2",
-            ),
-            AgentEvent(task_id=task_id, event_type="info", message="running"),
-            AgentFinding(
-                task_id=task_id,
-                vulnerability_type="sql_injection",
-                severity="high",
-                title="SQL injection",
-            ),
-            AgentCheckpoint(
-                task_id=task_id,
-                agent_id="hunter-1",
-                agent_name="Hunter",
-                agent_type="hunter",
-                state_data="{}",
-                status="running",
-            ),
-            AgentTreeNode(
-                task_id=task_id,
-                agent_id="orchestrator",
-                agent_name="Orchestrator",
-                agent_type="orchestrator",
-            ),
-            AuditSliceRecord(
-                task_id=task_id,
-                slice_key="slice-1",
-                slice_type="module",
-                title="Delete slice",
-            ),
-            AuditSastSignal(
-                task_id=task_id,
-                tool_name="bandit",
-                rule_id="B608",
-                severity="high",
-                file_path="app.py",
-                message="Possible SQL injection",
-            ),
-            AuditBlackboardNote(
-                task_id=task_id,
-                note_type="summary",
-                note_key="note-1",
-                payload={"summary": "delete me"},
-            ),
-        ])
+        db.add_all(
+            [
+                AgentTask(
+                    id=task_id,
+                    project_id=project.id,
+                    name="Delete me",
+                    created_by=owner.id,
+                    status=AgentTaskStatus.RUNNING,
+                    engine_version="v2",
+                ),
+                AgentEvent(task_id=task_id, event_type="info", message="running"),
+                AgentFinding(
+                    task_id=task_id,
+                    vulnerability_type="sql_injection",
+                    severity="high",
+                    title="SQL injection",
+                ),
+                AgentCheckpoint(
+                    task_id=task_id,
+                    agent_id="hunter-1",
+                    agent_name="Hunter",
+                    agent_type="hunter",
+                    state_data="{}",
+                    status="running",
+                ),
+                AgentTreeNode(
+                    task_id=task_id,
+                    agent_id="orchestrator",
+                    agent_name="Orchestrator",
+                    agent_type="orchestrator",
+                ),
+                AuditSliceRecord(
+                    task_id=task_id,
+                    slice_key="slice-1",
+                    slice_type="module",
+                    title="Delete slice",
+                ),
+                AuditSastSignal(
+                    task_id=task_id,
+                    tool_name="bandit",
+                    rule_id="B608",
+                    severity="high",
+                    file_path="app.py",
+                    message="Possible SQL injection",
+                ),
+                AuditBlackboardNote(
+                    task_id=task_id,
+                    note_type="summary",
+                    note_key="note-1",
+                    payload={"summary": "delete me"},
+                ),
+            ]
+        )
         await db.commit()
 
     cancel_calls: list[str] = []

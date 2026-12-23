@@ -69,6 +69,7 @@ class RegisterRequest(BaseModel):
             raise ValueError("用户名（工号）和邮箱至少填写一项")
         return self
 
+
 @router.post("/login", response_model=Token)
 async def login(
     db: AsyncSession = Depends(get_db),
@@ -92,14 +93,14 @@ async def login(
     )
     user = result.scalars().first()
 
-    if not user or not await asyncio.to_thread(security.verify_password, form_data.password, user.hashed_password):
+    if not user or not await asyncio.to_thread(
+        security.verify_password, form_data.password, user.hashed_password
+    ):
         raise HTTPException(status_code=400, detail="用户名（工号）或邮箱和密码错误")
     elif not user.is_active:
         raise HTTPException(status_code=400, detail="用户已被禁用")
     elif getattr(user, "approval_status", APPROVAL_STATUS_APPROVED) == APPROVAL_STATUS_PENDING:
-        raise HTTPException(
-            status_code=400, detail="账号正在等待管理员审批，审批通过后方可登录"
-        )
+        raise HTTPException(status_code=400, detail="账号正在等待管理员审批，审批通过后方可登录")
 
     access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     return {
@@ -109,6 +110,7 @@ async def login(
         "token_type": "bearer",
         "must_change_password": getattr(user, "must_change_password", False) is True,
     }
+
 
 @router.post("/register", response_model=UserSchema)
 async def register(
@@ -136,7 +138,11 @@ async def register(
     existing_user = result.scalars().first()
     if existing_user is not None:
         existing_email = (getattr(existing_user, "email", None) or "").lower()
-        detail = "该邮箱已被注册" if email and existing_email == email.lower() else "该用户名（工号）已被占用"
+        detail = (
+            "该邮箱已被注册"
+            if email and existing_email == email.lower()
+            else "该用户名（工号）已被占用"
+        )
         raise HTTPException(status_code=400, detail=detail)
 
     password = user_in.password or DEFAULT_INITIAL_PASSWORD

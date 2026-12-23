@@ -13,7 +13,9 @@ async def test_admin_toggles_public_registration_and_registration_uses_defaults(
     rbac_client, rbac_sessions
 ):
     member_headers = _headers("member")
-    assert (await rbac_client.get("/config/system-settings", headers=member_headers)).status_code == 403
+    assert (
+        await rbac_client.get("/config/system-settings", headers=member_headers)
+    ).status_code == 403
     assert (
         await rbac_client.put(
             "/config/system-settings",
@@ -28,9 +30,9 @@ async def test_admin_toggles_public_registration_and_registration_uses_defaults(
     assert disabled.status_code == 200 and disabled.json()["publicRegistrationEnabled"] is False
     assert disabled.json()["registrationApprovalRequired"] is False
     assert (await rbac_client.get("/config/defaults")).json()["publicRegistrationEnabled"] is False
-    assert (
-        await rbac_client.get("/config/defaults")
-    ).json()["registrationApprovalRequired"] is False
+    assert (await rbac_client.get("/config/defaults")).json()[
+        "registrationApprovalRequired"
+    ] is False
     closed = await rbac_client.post(
         "/auth/register",
         json={"username": "closeduser", "password": "MemberPass1", "full_name": "Closed User"},
@@ -222,6 +224,4 @@ async def test_database_health_is_admin_only_and_global_while_personal_data_stay
 
     exported = await rbac_client.get("/database/export", headers=member_headers)
     assert exported.status_code == 200, exported.text
-    assert [project["id"] for project in exported.json()["data"]["projects"]] == [
-        "member-project"
-    ]
+    assert [project["id"] for project in exported.json()["data"]["projects"]] == ["member-project"]

@@ -165,9 +165,7 @@ async def test_pending_approval_filters_and_admin_approval(rbac_client, rbac_ses
     assert invalid.status_code == 400
     assert invalid.json()["detail"] == "无效的审批状态"
 
-    denied = await rbac_client.post(
-        "/users/pending/approve", headers=_auth("member")
-    )
+    denied = await rbac_client.post("/users/pending/approve", headers=_auth("member"))
     assert denied.status_code == 403
     assert (await rbac_client.get("/users/pending")).json()["approval_status"] == "pending"
 
@@ -178,9 +176,9 @@ async def test_pending_approval_filters_and_admin_approval(rbac_client, rbac_ses
     async with rbac_sessions() as db:
         assert (await db.get(User, "pending")).approval_status == "approved"
 
-    assert (
-        await rbac_client.get("/users/", params={"approval_status": "pending"})
-    ).json()["total"] == 0
+    assert (await rbac_client.get("/users/", params={"approval_status": "pending"})).json()[
+        "total"
+    ] == 0
     approved_list = await rbac_client.get(
         "/users/", params={"approval_status": "approved", "search": "pending@example.org"}
     )
@@ -344,9 +342,7 @@ async def test_reconciliation_before_bootstrap_is_idempotent(rbac_sessions, capl
 async def test_role_reconciliation_revokes_public_configs_for_demoted_admins(rbac_sessions):
     async with rbac_sessions() as db:
         await db.execute(
-            update(User).where(User.id == "system_admin").values(
-                role="admin", is_superuser=False
-            )
+            update(User).where(User.id == "system_admin").values(role="admin", is_superuser=False)
         )
         await db.execute(
             update(User).where(User.id == "admin").values(role="admin", is_superuser=None)
@@ -498,9 +494,7 @@ async def test_transfer_and_delete_keeps_shared_data(rbac_client, rbac_sessions,
         assert (await db.scalars(select(AuditRule.rule_code))).all() == ["S"]
 
 
-async def test_transfer_rejects_a_pending_approval_target(
-    rbac_client, rbac_sessions, owned_work
-):
+async def test_transfer_rejects_a_pending_approval_target(rbac_client, rbac_sessions, owned_work):
     async with rbac_sessions() as db:
         db.add(
             User(
@@ -516,9 +510,7 @@ async def test_transfer_rejects_a_pending_approval_target(
         )
         await db.commit()
 
-    response = await rbac_client.delete(
-        "/users/owner", params={"reassign_to": "pending"}
-    )
+    response = await rbac_client.delete("/users/owner", params={"reassign_to": "pending"})
     assert response.status_code == 400
     assert response.json()["detail"] == "转移目标用户尚未审批通过"
     assert (await rbac_client.get("/users/owner")).is_success
@@ -547,9 +539,7 @@ async def test_delete_unreferenced_user_and_missing_ids(rbac_client):
 async def test_create_with_username_only_uses_default_password_and_can_login(
     rbac_client, rbac_sessions
 ):
-    created = await rbac_client.post(
-        "/users/", json={"username": " alice ", "full_name": "Alice"}
-    )
+    created = await rbac_client.post("/users/", json={"username": " alice ", "full_name": "Alice"})
     assert created.status_code == 200, created.text
     user = created.json()
     assert user["username"] == "alice"
@@ -575,7 +565,9 @@ async def test_create_with_username_only_uses_default_password_and_can_login(
 
     cleared = await rbac_client.put(f"/users/{user['id']}", json={"email": None})
     assert cleared.status_code == 200 and cleared.json()["email"] is None
-    assert (await rbac_client.put("/users/owner", json={"username": "", "email": None})).status_code in (400, 422)
+    assert (
+        await rbac_client.put("/users/owner", json={"username": "", "email": None})
+    ).status_code in (400, 422)
 
 
 async def test_email_login_and_required_login_identifier(rbac_client):
@@ -592,9 +584,7 @@ async def test_email_login_and_required_login_identifier(rbac_client):
     assert missing.status_code == 422
 
 
-async def test_default_password_forces_password_change_before_api_use(
-    rbac_client, rbac_sessions
-):
+async def test_default_password_forces_password_change_before_api_use(rbac_client, rbac_sessions):
     created = await rbac_client.post(
         "/users/", json={"username": "newbie", "full_name": "New User"}
     )
@@ -635,9 +625,7 @@ async def test_default_password_forces_password_change_before_api_use(
     )
     assert allowed.status_code == 200
 
-    reset_default = await rbac_client.put(
-        f"/users/{user['id']}", json={"password": "Qzyh@123"}
-    )
+    reset_default = await rbac_client.put(f"/users/{user['id']}", json={"password": "Qzyh@123"})
     assert reset_default.status_code == 200
     assert reset_default.json()["must_change_password"] is True
     reset_custom = await rbac_client.put(
@@ -647,9 +635,7 @@ async def test_default_password_forces_password_change_before_api_use(
     assert reset_custom.json()["must_change_password"] is False
 
 
-async def test_email_is_editable_and_unique_while_username_is_immutable(
-    rbac_client, rbac_sessions
-):
+async def test_email_is_editable_and_unique_while_username_is_immutable(rbac_client, rbac_sessions):
     created = await rbac_client.post(
         "/users/", json={"username": "fixedname", "full_name": "Fixed Name"}
     )
@@ -659,7 +645,9 @@ async def test_email_is_editable_and_unique_while_username_is_immutable(
     updated = await rbac_client.put(f"/users/{user_id}", json={"email": "fixed@example.org"})
     assert updated.status_code == 200, updated.text
     assert updated.json()["email"] == "fixed@example.org"
-    duplicate_email = await rbac_client.put(f"/users/{user_id}", json={"email": "member@example.org"})
+    duplicate_email = await rbac_client.put(
+        f"/users/{user_id}", json={"email": "member@example.org"}
+    )
     assert duplicate_email.status_code == 400
     assert duplicate_email.json()["detail"] == "该邮箱已被注册"
 
@@ -688,8 +676,6 @@ async def test_email_is_editable_and_unique_while_username_is_immutable(
         "/users/me", json={"email": "member@example.org"}, headers=headers
     )
     assert duplicate_me.status_code == 400
-    username_me = await rbac_client.put(
-        "/users/me", json={"username": "renamed2"}, headers=headers
-    )
+    username_me = await rbac_client.put("/users/me", json={"username": "renamed2"}, headers=headers)
     assert username_me.status_code == 400
     assert username_me.json()["detail"] == "用户名（工号）不可修改"

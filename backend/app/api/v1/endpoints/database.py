@@ -728,9 +728,7 @@ async def import_database(
                 profile_id = original_id or str(uuid4())
                 existing_profile = await db.get(LLMConfigProfile, profile_id)
                 if existing_profile is not None and existing_profile.owner_id != current_user.id:
-                    profile_id = _remapped_backup_id(
-                        "llm_configs", current_user.id, original_id
-                    )
+                    profile_id = _remapped_backup_id("llm_configs", current_user.id, original_id)
                     existing_profile = await db.get(LLMConfigProfile, profile_id)
                 if existing_profile is not None and existing_profile.owner_id != current_user.id:
                     raise HTTPException(status_code=409, detail="导入模型配置 ID 冲突")
@@ -739,12 +737,16 @@ async def import_database(
                 )
                 if is_default:
                     owned = (
-                        await db.execute(
-                            select(LLMConfigProfile).where(
-                                LLMConfigProfile.owner_id == current_user.id
+                        (
+                            await db.execute(
+                                select(LLMConfigProfile).where(
+                                    LLMConfigProfile.owner_id == current_user.id
+                                )
                             )
                         )
-                    ).scalars().all()
+                        .scalars()
+                        .all()
+                    )
                     for other_profile in owned:
                         if other_profile.id != profile_id:
                             other_profile.is_default = False

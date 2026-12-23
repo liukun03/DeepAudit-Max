@@ -42,9 +42,7 @@ async def _check_email(db: AsyncSession, email: str, user_id: str | None = None)
         raise HTTPException(status_code=400, detail="该邮箱已被注册")
 
 
-async def _check_username(
-    db: AsyncSession, username: str, user_id: str | None = None
-) -> None:
+async def _check_username(db: AsyncSession, username: str, user_id: str | None = None) -> None:
     query = select(User.id).where(func.lower(User.username) == username.lower())
     if user_id is not None:
         query = query.where(User.id != user_id)
@@ -56,9 +54,12 @@ async def _derive_username(db: AsyncSession, email: str) -> str:
     base = email.split("@", 1)[0].strip() or "user"
     candidate = base[:100]
     suffix = 2
-    while await db.scalar(
-        select(User.id).where(func.lower(User.username) == candidate.lower()).limit(1)
-    ) is not None:
+    while (
+        await db.scalar(
+            select(User.id).where(func.lower(User.username) == candidate.lower()).limit(1)
+        )
+        is not None
+    ):
         candidate = f"{base}_{suffix}"[:100]
         suffix += 1
     return candidate

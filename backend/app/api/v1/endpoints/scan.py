@@ -542,14 +542,10 @@ async def export_instant_report_pdf(
     from app.services.report_generator import ReportGenerator
 
     # 获取即时分析记录（管理员可查看全局记录）
-    result = await db.execute(
-        select(InstantAnalysis).where(InstantAnalysis.id == analysis_id)
-    )
+    result = await db.execute(select(InstantAnalysis).where(InstantAnalysis.id == analysis_id))
     analysis = result.scalar_one_or_none()
 
-    if not analysis or (
-        analysis.user_id != current_user.id and not is_system_admin(current_user)
-    ):
+    if not analysis or (analysis.user_id != current_user.id and not is_system_admin(current_user)):
         raise HTTPException(status_code=404, detail="分析记录不存在")
 
     # 解析分析结果

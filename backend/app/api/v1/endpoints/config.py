@@ -437,15 +437,9 @@ class LLMConfigProfileCreate(BaseModel):
 
     name: str
     llmConfig: LLMConfigSchema
-    isEnabled: bool = Field(
-        True, validation_alias=AliasChoices("isEnabled", "is_enabled")
-    )
-    isPublic: bool = Field(
-        False, validation_alias=AliasChoices("isPublic", "is_public")
-    )
-    isDefault: bool = Field(
-        False, validation_alias=AliasChoices("isDefault", "is_default")
-    )
+    isEnabled: bool = Field(True, validation_alias=AliasChoices("isEnabled", "is_enabled"))
+    isPublic: bool = Field(False, validation_alias=AliasChoices("isPublic", "is_public"))
+    isDefault: bool = Field(False, validation_alias=AliasChoices("isDefault", "is_default"))
 
     @field_validator("name")
     @classmethod
@@ -463,15 +457,9 @@ class LLMConfigProfileUpdate(BaseModel):
 
     name: str | None = None
     llmConfig: LLMConfigSchema | None = None
-    isEnabled: bool | None = Field(
-        None, validation_alias=AliasChoices("isEnabled", "is_enabled")
-    )
-    isPublic: bool | None = Field(
-        None, validation_alias=AliasChoices("isPublic", "is_public")
-    )
-    isDefault: bool | None = Field(
-        None, validation_alias=AliasChoices("isDefault", "is_default")
-    )
+    isEnabled: bool | None = Field(None, validation_alias=AliasChoices("isEnabled", "is_enabled"))
+    isPublic: bool | None = Field(None, validation_alias=AliasChoices("isPublic", "is_public"))
+    isDefault: bool | None = Field(None, validation_alias=AliasChoices("isDefault", "is_default"))
 
     @field_validator("name")
     @classmethod
@@ -522,13 +510,15 @@ async def create_llm_config(
     if config_in.isPublic and not is_system_admin(current_user):
         raise HTTPException(status_code=403, detail="仅管理员可发布公开模型配置")
     existing_profiles = (
-        await db.execute(
-            select(LLMConfigProfile).where(LLMConfigProfile.owner_id == current_user.id)
+        (
+            await db.execute(
+                select(LLMConfigProfile).where(LLMConfigProfile.owner_id == current_user.id)
+            )
         )
-    ).scalars().all()
-    make_default = config_in.isDefault or (
-        not existing_profiles and config_in.isEnabled
+        .scalars()
+        .all()
     )
+    make_default = config_in.isDefault or (not existing_profiles and config_in.isEnabled)
     if make_default and existing_profiles:
         await db.execute(
             update(LLMConfigProfile)
@@ -617,15 +607,19 @@ async def delete_llm_config(
     await db.flush()
     if was_default:
         remaining = (
-            await db.execute(
-                select(LLMConfigProfile)
-                .where(LLMConfigProfile.owner_id == current_user.id)
-                .order_by(
-                    LLMConfigProfile.is_enabled.desc(),
-                    LLMConfigProfile.created_at.desc(),
+            (
+                await db.execute(
+                    select(LLMConfigProfile)
+                    .where(LLMConfigProfile.owner_id == current_user.id)
+                    .order_by(
+                        LLMConfigProfile.is_enabled.desc(),
+                        LLMConfigProfile.created_at.desc(),
+                    )
                 )
             )
-        ).scalars().all()
+            .scalars()
+            .all()
+        )
         if remaining:
             remaining[0].is_default = True
     await db.commit()
@@ -731,9 +725,7 @@ async def list_llm_models(
         raise
     except Exception as exc:
         detail = sanitized_llm_detail(str(exc), request.apiKey or "")
-        return LLMModelsResponse(
-            success=False, message=detail or "获取模型列表失败"
-        )
+        return LLMModelsResponse(success=False, message=detail or "获取模型列表失败")
 
 
 class LLMTestRequest(BaseModel):
