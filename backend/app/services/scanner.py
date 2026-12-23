@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import quote, urljoin, urlparse
 
 import httpx
+from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # isort: split
@@ -753,14 +754,24 @@ async def run_file_scan(
     fatal_error = None
     stopping = False
 
-    def check_status():
-        if stopping or task_control.is_cancelled(task_id) or task.status == "cancelled":
+    def check_control():
+        if stopping or task_control.is_cancelled(task_id):
             raise _ScanCancelled
         if fatal_error is not None:
             raise fatal_error
 
+    def check_status():
+        check_control()
+        if task.status == "cancelled":
+            raise _ScanCancelled
+
     async def refresh_status(*, for_update=False):
-        await db.refresh(task, attribute_names=["status"], with_for_update=for_update)
+        check_control()
+        try:
+            await db.refresh(task, attribute_names=["status"], with_for_update=for_update)
+        except InvalidRequestError:
+            check_control()
+            raise
         check_status()
 
     async def request(code, language):
@@ -832,7 +843,12 @@ async def run_file_scan(
                     raise
                 except Exception as exc:
                     await db.rollback()
-                    await db.refresh(task)
+                    check_control()
+                    try:
+                        await db.refresh(task)
+                    except InvalidRequestError:
+                        check_control()
+                        raise
                     check_status()
                     failed_files += 1
                     last_error = (
@@ -853,7 +869,12 @@ async def run_file_scan(
                 start_next()
 
         async with db_lock:
-            await db.refresh(task, with_for_update=True)
+            check_control()
+            try:
+                await db.refresh(task, with_for_update=True)
+            except InvalidRequestError:
+                check_control()
+                raise
             check_status()
             totals.update_task(task)
             if failed_files:
@@ -1133,10 +1154,17 @@ async def scan_repo_task(task_id: str, db_session_factory, user_config: dict = N
             if not task_control.is_cancelled(task_id):
                 raise
         except Exception as e:
+            if task_control.is_cancelled(task_id):
+                return
             print(f"❌ 扫描失败: {e}")
             await db.rollback()
-            await db.refresh(task, with_for_update=True)
-            if task.status == "cancelled" or task_control.is_cancelled(task_id):
+            if task_control.is_cancelled(task_id):
+                return
+            try:
+                await db.refresh(task, with_for_update=True)
+            except InvalidRequestError:
+                return
+            if task.status == "cancelled":
                 return
             record_scan_failure(
                 task, str(e) if isinstance(e, ScanInputError) else f"扫描中止（{type(e).__name__}）"

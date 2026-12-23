@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
+from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -178,10 +179,17 @@ async def process_zip_task(
             if not task_control.is_cancelled(task_id):
                 raise
         except Exception as e:
+            if task_control.is_cancelled(task_id):
+                return
             print(f"❌ ZIP扫描失败: {e}")
             await db.rollback()
-            await db.refresh(task, with_for_update=True)
-            if task.status == "cancelled" or task_control.is_cancelled(task_id):
+            if task_control.is_cancelled(task_id):
+                return
+            try:
+                await db.refresh(task, with_for_update=True)
+            except InvalidRequestError:
+                return
+            if task.status == "cancelled":
                 return
             record_scan_failure(
                 task,
