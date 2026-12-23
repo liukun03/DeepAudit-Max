@@ -22,6 +22,9 @@ from app.models.agent_task import (
     AgentTask,
     AgentTaskStatus,
     AgentTreeNode,
+    AuditBlackboardNote,
+    AuditSastSignal,
+    AuditSlice as AuditSliceRecord,
     CriticVerdict,
     VerificationTier,
 )
@@ -147,6 +150,9 @@ async def test_v2_task_crud_start_cancel_delete_and_authz(api_env):
     assert resp.status_code == 200, resp.text
     task = resp.json()
     task_id = task["id"]
+    assert task["project_name"] == project.name
+    assert task["creator"]["id"] == api_env["owner"].id
+    assert task["creator"]["full_name"] == "Owner"
     assert task["engine_version"] == "v2"
     assert task["engine_mode"] == "deep_joern"
     assert task["audit_profile"] == "deep"
@@ -157,9 +163,13 @@ async def test_v2_task_crud_start_cancel_delete_and_authz(api_env):
     listed = await client.get("/api/v1/agent-tasks/", params={"project_id": project.id})
     assert listed.status_code == 200
     assert [t["id"] for t in listed.json()] == [task_id]
+    assert listed.json()[0]["project_name"] == project.name
+    assert listed.json()[0]["creator"]["full_name"] == "Owner"
 
     detail = await client.get(f"/api/v1/agent-tasks/{task_id}")
     assert detail.status_code == 200 and detail.json()["id"] == task_id
+    assert detail.json()["project_name"] == project.name
+    assert detail.json()["creator"]["id"] == api_env["owner"].id
 
     # Explicit start works for pending v2 task
     start_resp = await client.post(f"/api/v1/agent-tasks/{task_id}/start")
@@ -178,6 +188,103 @@ async def test_v2_task_crud_start_cancel_delete_and_authz(api_env):
     del_resp = await client.delete(f"/api/v1/agent-tasks/{task_id}")
     assert del_resp.status_code == 200
     assert (await client.get(f"/api/v1/agent-tasks/{task_id}")).status_code == 404
+
+
+async def test_v2_task_delete_removes_all_child_records_and_requires_mutation_permission(
+    api_env, monkeypatch
+):
+    client = api_env["client"]
+    session_factory = api_env["session_factory"]
+    project = api_env["project"]
+    owner = api_env["owner"]
+    other = api_env["other"]
+    task_id = str(uuid4())
+
+    async with session_factory() as db:
+        db.add_all([
+            AgentTask(
+                id=task_id,
+                project_id=project.id,
+                name="Delete me",
+                created_by=owner.id,
+                status=AgentTaskStatus.RUNNING,
+                engine_version="v2",
+            ),
+            AgentEvent(task_id=task_id, event_type="info", message="running"),
+            AgentFinding(
+                task_id=task_id,
+                vulnerability_type="sql_injection",
+                severity="high",
+                title="SQL injection",
+            ),
+            AgentCheckpoint(
+                task_id=task_id,
+                agent_id="hunter-1",
+                agent_name="Hunter",
+                agent_type="hunter",
+                state_data="{}",
+                status="running",
+            ),
+            AgentTreeNode(
+                task_id=task_id,
+                agent_id="orchestrator",
+                agent_name="Orchestrator",
+                agent_type="orchestrator",
+            ),
+            AuditSliceRecord(
+                task_id=task_id,
+                slice_key="slice-1",
+                slice_type="module",
+                title="Delete slice",
+            ),
+            AuditSastSignal(
+                task_id=task_id,
+                tool_name="bandit",
+                rule_id="B608",
+                severity="high",
+                file_path="app.py",
+                message="Possible SQL injection",
+            ),
+            AuditBlackboardNote(
+                task_id=task_id,
+                note_type="summary",
+                note_key="note-1",
+                payload={"summary": "delete me"},
+            ),
+        ])
+        await db.commit()
+
+    cancel_calls: list[str] = []
+    monkeypatch.setattr(agent_tasks, "request_task_cancel", cancel_calls.append)
+
+    api_env["set_user"](other)
+    forbidden = await client.delete(f"/api/v1/agent-tasks/{task_id}")
+    assert forbidden.status_code == 403
+    assert cancel_calls == []
+
+    api_env["set_user"](owner)
+    deleted = await client.delete(f"/api/v1/agent-tasks/{task_id}")
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json()["task_id"] == task_id
+    assert cancel_calls == [task_id]
+
+    async with session_factory() as db:
+        assert await db.get(AgentTask, task_id) is None
+        for model in (
+            AgentEvent,
+            AgentFinding,
+            AgentCheckpoint,
+            AgentTreeNode,
+            AuditSliceRecord,
+            AuditSastSignal,
+            AuditBlackboardNote,
+        ):
+            count = (
+                await db.execute(
+                    select(func.count()).select_from(model).where(model.task_id == task_id)
+                )
+            ).scalar_one()
+            assert count == 0
 
 
 async def test_sync_pipeline_state_workbench_endpoints_and_reports(api_env):

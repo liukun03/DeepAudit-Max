@@ -5,7 +5,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
-from sqlalchemy import func, or_
+from sqlalchemy import delete, func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import contains_eager, selectinload
@@ -21,6 +21,7 @@ from app.db.session import get_db
 from app.models.audit import AuditIssue, AuditTask
 from app.models.project import Project
 from app.models.user import User
+from app.schemas.user import UserSummary
 from app.services.report_generator import ReportGenerator
 from app.services.scanner import task_control
 
@@ -96,6 +97,7 @@ class AuditTaskSchema(BaseModel):
     created_by: str
     created_at: datetime
     project: ProjectSchema | None = None
+    creator: UserSummary | None = None
 
     class Config:
         from_attributes = True
@@ -112,7 +114,7 @@ async def list_tasks(
     projects = select(Project.id).where(accessible_projects_filter(current_user, scope=scope))
     query = (
         select(AuditTask)
-        .options(selectinload(AuditTask.project))
+        .options(selectinload(AuditTask.project), selectinload(AuditTask.creator))
         .where(AuditTask.project_id.in_(projects))
     )
     if project_id:
@@ -149,7 +151,9 @@ async def read_task(
     Get task status by ID.
     """
     result = await db.execute(
-        select(AuditTask).options(selectinload(AuditTask.project)).where(AuditTask.id == id)
+        select(AuditTask)
+        .options(selectinload(AuditTask.project), selectinload(AuditTask.creator))
+        .where(AuditTask.id == id)
     )
     task = result.scalars().first()
     if not task:
@@ -191,6 +195,32 @@ async def cancel_task(
     if task_control.is_active(id):
         task_control.cancel_task(id)
     return {"message": "任务已取消", "task_id": id}
+
+
+@router.delete("/{id}")
+async def delete_task(
+    id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> Any:
+    """Delete a task and all of its issues, stopping active work first."""
+    result = await db.execute(select(AuditTask).where(AuditTask.id == id).with_for_update())
+    task = result.scalars().first()
+    if not task:
+        raise HTTPException(status_code=404, detail="任务不存在")
+
+    await require_task_mutation_permission(
+        db, task.project_id, task.created_by, current_user, detail="无权删除此任务"
+    )
+
+    if task.status in ("pending", "running"):
+        task_control.cancel_task(id)
+
+    # Delete children explicitly so every database backend behaves consistently.
+    await db.execute(delete(AuditIssue).where(AuditIssue.task_id == id))
+    await db.delete(task)
+    await db.commit()
+    return {"message": "任务已删除", "task_id": id}
 
 
 @router.get("/{id}/issues", response_model=list[AuditIssueSchema])

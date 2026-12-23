@@ -476,6 +476,15 @@ async def test_task_read_triage_report_and_cancel(
         async with rbac_sessions() as db:
             task = await db.get(AuditTask, creator)
             assert task.status == ("cancelled" if allowed else "pending")
+    for creator in ("owner", "member", "viewer"):
+        allowed = actor in MANAGE or (creator == actor and actor in SCAN)
+        _assert_access(await rbac_client.delete(f"/tasks/{creator}"), allowed)
+        async with rbac_sessions() as db:
+            task = await db.get(AuditTask, creator)
+            assert (task is None) == allowed
+            if creator != "viewer":
+                issue = await db.get(AuditIssue, creator)
+                assert (issue is None) == allowed
 
 
 async def test_agent_read_endpoints_and_triage(actor, work, rbac_client):

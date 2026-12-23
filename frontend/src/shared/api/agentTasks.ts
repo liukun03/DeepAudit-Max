@@ -4,6 +4,7 @@
  */
 
 import i18n, { uiLocale } from "@/i18n";
+import type { UserSummary } from "@/shared/types";
 import { downloadBlob } from "@/shared/utils/utils";
 import { apiClient, getAccessToken, handleAuthExpired, SessionExpiredError } from "./serverClient";
 import { isAxiosError } from "axios";
@@ -73,6 +74,9 @@ export interface AuditBlackboardNote {
 export interface AgentTask {
   id: string;
   project_id: string;
+  project_name?: string | null;
+  created_by?: string | null;
+  creator?: UserSummary | null;
   name: string | null;
   description: string | null;
   task_type: string;
@@ -312,6 +316,14 @@ export async function resumeAgentTask(taskId: string, body?: {
  */
 export async function cancelAgentTask(taskId: string): Promise<{ message: string; task_id: string }> {
   const response = await apiClient.post(`/agent-tasks/${taskId}/cancel`);
+  return response.data;
+}
+
+/**
+ * 删除 Agent 任务
+ */
+export async function deleteAgentTask(taskId: string): Promise<{ message: string; task_id: string }> {
+  const response = await apiClient.delete(`/agent-tasks/${taskId}`);
   return response.data;
 }
 

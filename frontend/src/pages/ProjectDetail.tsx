@@ -33,7 +33,7 @@ import {
 import { api } from "@/shared/config/database";
 import type { Project, AuditTask, CreateProjectForm, AuditIssue } from "@/shared/types";
 import type { AgentFinding, AgentTask } from "@/shared/api/agentTasks";
-import { getAgentTasks, updateAgentFinding } from "@/shared/api/agentTasks";
+import { deleteAgentTask, getAgentTasks, updateAgentFinding } from "@/shared/api/agentTasks";
 import { apiClient } from "@/shared/api/serverClient";
 import { isRepositoryProject, getSourceTypeLabel, getRepositoryPlatformLabel, repositoryUrlPlaceholder, withRepositoryUrl } from "@/shared/utils/projectUtils";
 import { toast } from "sonner";
@@ -551,6 +551,30 @@ export default function ProjectDetail() {
     setShowTerminalDialog(true);
   };
 
+  const canDeleteTask = (wrappedTask: UnifiedTask) => {
+    const createdBy = wrappedTask.task.created_by;
+    return caps.can_manage_tasks || (caps.can_scan && !!user?.id && createdBy === user.id);
+  };
+
+  const handleDeleteTask = async (wrappedTask: UnifiedTask): Promise<boolean> => {
+    const taskId = wrappedTask.task.id;
+    try {
+      if (wrappedTask.kind === "agent") {
+        await deleteAgentTask(taskId);
+        setAgentTasks(prev => prev.filter(task => task.id !== taskId));
+      } else {
+        await api.deleteAuditTask(taskId);
+        setAuditTasks(prev => prev.filter(task => task.id !== taskId));
+      }
+      toast.success(translate("audit:taskDeleted"));
+      return true;
+    } catch (error: any) {
+      console.error("Could not delete task:", error);
+      toast.error(error?.response?.data?.detail || translate("audit:couldNotDeleteTask"));
+      return false;
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[60vh]">
@@ -769,8 +793,11 @@ export default function ProjectDetail() {
         <TabsContent value="tasks" className="data-[state=active]:flex flex-col gap-6 mt-6">
           <ProjectTasksTab
             unifiedTasks={unifiedTasks}
+            projectName={project.name}
             canCreateTask={caps.can_scan}
+            canDeleteTask={canDeleteTask}
             onCreateTask={handleCreateTask}
+            onDeleteTask={handleDeleteTask}
             formatDate={formatDate}
             renderStatusBadge={getStatusBadge}
             renderStatusIcon={getStatusIcon}

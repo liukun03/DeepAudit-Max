@@ -16,7 +16,7 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
 from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import Select, case, func, null, select, true, tuple_, update
+from sqlalchemy import Select, case, delete, func, null, select, true, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
@@ -47,6 +47,7 @@ from app.models.agent_task import (
 )
 from app.models.project import Project
 from app.models.user import User
+from app.schemas.user import UserSummary
 from app.services.audit_engine.persistence import (
     _TERMINAL_EVENTS,
     _cancel_events,
@@ -141,7 +142,9 @@ class AgentTaskResponse(BaseModel):
 
     id: str
     project_id: str
+    project_name: str | None = None
     created_by: str | None = None
+    creator: UserSummary | None = None
     name: str | None = None
     description: str | None = None
     task_type: str = "agent_audit"
@@ -696,11 +699,45 @@ async def create_agent_task(
 
     background_tasks.add_task(_execute_agent_task, task.id)
     logger.info("Created v2 agent task %s for project %s", task.id, project.name)
-    return task
+    (response,) = await _task_responses(db, [task])
+    return response
 
 
 async def _task_responses(db: AsyncSession, tasks: Sequence[AgentTask]) -> list[AgentTaskResponse]:
     responses = [AgentTaskResponse.model_validate(task) for task in tasks]
+    if not responses:
+        return responses
+
+    project_ids = {response.project_id for response in responses}
+    project_rows = (
+        await db.execute(select(Project.id, Project.name).where(Project.id.in_(project_ids)))
+    ).all()
+    project_names = {project_id: name for project_id, name in project_rows}
+    for response in responses:
+        response.project_name = project_names.get(response.project_id)
+
+    creator_ids = {
+        response.created_by for response in responses if response.created_by is not None
+    }
+    creators: dict[str, UserSummary] = {}
+    if creator_ids:
+        user_rows = (
+            await db.execute(
+                select(User.id, User.username, User.email, User.full_name).where(
+                    User.id.in_(creator_ids)
+                )
+            )
+        ).all()
+        for user_id, username, email, full_name in user_rows:
+            creators[user_id] = UserSummary(
+                id=user_id,
+                username=username,
+                email=email,
+                full_name=full_name,
+            )
+    for response in responses:
+        response.creator = creators.get(response.created_by) if response.created_by else None
+
     missing = {
         r.id: r for r in responses if r.engine_version == "v2" and r.active_duration_ms is None
     }
@@ -900,8 +937,21 @@ async def delete_agent_task(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> dict[str, str]:
-    task, _ = await _get_authorized_task(db, task_id, current_user, allow_creator_member=True)
+    task, _ = await _get_authorized_task(
+        db, task_id, current_user, allow_creator_member=True, for_update=True
+    )
     request_task_cancel(task_id)
+    # Remove referencing rows before slices/signals and avoid relying on FK cascades.
+    for model in (
+        AgentTreeNode,
+        AgentCheckpoint,
+        AgentEvent,
+        AgentFinding,
+        AuditSastSignal,
+        AuditBlackboardNote,
+        AuditSlice,
+    ):
+        await db.execute(delete(model).where(model.task_id == task_id))
     await db.delete(task)
     await db.commit()
     return {"message": "任务已删除", "task_id": task_id}

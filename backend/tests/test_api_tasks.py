@@ -28,6 +28,7 @@ from app.api import deps
 from app.api.v1.endpoints.tasks import (
     IssueUpdateSchema,
     cancel_task,
+    delete_task,
     get_task_stats,
     list_tasks,
     read_task,
@@ -343,6 +344,69 @@ class TestCancelTask:
 
 
 # ===================================================================
+# delete_task
+# ===================================================================
+
+
+class TestDeleteTask:
+    @pytest.mark.parametrize("status", ["pending", "running"])
+    @pytest.mark.asyncio
+    async def test_delete_active_task_stops_it_and_removes_issues(self, status):
+        task = _make_task(status=status)
+        db = AsyncMock()
+        db.execute.return_value = _db_with_scalar_first(db, task)
+
+        with patch("app.api.v1.endpoints.tasks.task_control") as mock_tc:
+            result = await delete_task(id=TASK_ID, db=db, current_user=_make_user())
+
+        assert result == {"message": "任务已删除", "task_id": TASK_ID}
+        mock_tc.cancel_task.assert_called_once_with(TASK_ID)
+        assert db.execute.await_count == 2
+        db.delete.assert_awaited_once_with(task)
+        db.commit.assert_awaited_once_with()
+
+    @pytest.mark.asyncio
+    async def test_delete_completed_task_does_not_cancel_it(self):
+        task = _make_task(status="completed")
+        db = AsyncMock()
+        db.execute.return_value = _db_with_scalar_first(db, task)
+
+        with patch("app.api.v1.endpoints.tasks.task_control") as mock_tc:
+            result = await delete_task(id=TASK_ID, db=db, current_user=_make_user())
+
+        assert result == {"message": "任务已删除", "task_id": TASK_ID}
+        mock_tc.cancel_task.assert_not_called()
+        db.delete.assert_awaited_once_with(task)
+        db.commit.assert_awaited_once_with()
+
+    @pytest.mark.asyncio
+    async def test_delete_task_not_found(self):
+        db = AsyncMock()
+        db.execute.return_value = _db_with_scalar_first(db, None)
+
+        with pytest.raises(HTTPException) as exc_info:
+            await delete_task(id="nonexistent", db=db, current_user=_make_user())
+
+        assert exc_info.value.status_code == 404
+        db.delete.assert_not_awaited()
+        db.commit.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_delete_task_wrong_user_forbidden(self):
+        task = _make_task(created_by=OTHER_USER_ID, status="pending")
+        db = AsyncMock()
+        db.execute.return_value = _db_with_scalar_first(db, task)
+
+        with pytest.raises(HTTPException) as exc_info:
+            await delete_task(id=TASK_ID, db=db, current_user=_make_user())
+
+        assert exc_info.value.status_code == 403
+        assert "无权删除此任务" in exc_info.value.detail
+        db.delete.assert_not_awaited()
+        db.commit.assert_not_awaited()
+
+
+# ===================================================================
 # read_task_issues
 # ===================================================================
 
@@ -365,7 +429,12 @@ async def issues_client(monkeypatch):
                 ],
             )
         async with async_sessionmaker(engine, expire_on_commit=False)() as db:
-            owner = User(id=USER_ID, email="owner@example.org", hashed_password="unused")
+            owner = User(
+                id=USER_ID,
+                email="owner@example.org",
+                full_name="Owner Name",
+                hashed_password="unused",
+            )
             other = User(id=OTHER_USER_ID, email="other@example.org", hashed_password="unused")
             db.add_all(
                 [
@@ -435,6 +504,21 @@ async def issues_client(monkeypatch):
                 yield client
     finally:
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_http_list_tasks_includes_project_and_creator(issues_client):
+    response = await issues_client.get("/api/v1/tasks/")
+
+    assert response.status_code == 200
+    task = next(row for row in response.json() if row["id"] == TASK_ID)
+    assert task["project"]["name"] == "Project"
+    assert task["creator"] == {
+        "id": USER_ID,
+        "username": None,
+        "email": "owner@example.org",
+        "full_name": "Owner Name",
+    }
 
 
 class TestReadTaskIssues:

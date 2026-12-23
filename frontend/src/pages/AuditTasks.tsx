@@ -19,6 +19,7 @@ import {
   Clock,
   Search,
   FileText,
+  FolderGit2,
   Calendar,
   Plus,
   XCircle,
@@ -27,18 +28,28 @@ import {
   Terminal,
   Bot,
   Zap,
-  Download
+  UserRound,
+  Download,
+  Trash2,
 } from "lucide-react";
 import { api } from "@/shared/config/database";
 import { apiClient } from "@/shared/api/serverClient";
-import type { AuditTask } from "@/shared/types";
+import type { AuditTask, UserSummary } from "@/shared/types";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import CreateTaskDialog from "@/components/audit/CreateTaskDialog";
+import { DeleteTaskDialog } from "@/components/audit/DeleteTaskDialog";
 import TerminalProgressDialog, { getTerminalTaskType } from "@/components/audit/TerminalProgressDialog";
 import ExportReportDialog from "@/components/reports/ExportReportDialog";
 import { calculateTaskProgress } from "@/shared/utils/utils";
-import { getAgentTasks, cancelAgentTask, getAgentFindings, type AgentTask, type AgentFinding } from "@/shared/api/agentTasks";
+import {
+  getAgentTasks,
+  cancelAgentTask,
+  deleteAgentTask,
+  getAgentFindings,
+  type AgentTask,
+  type AgentFinding,
+} from "@/shared/api/agentTasks";
 import ReportExportDialog from "@/pages/AgentAudit/components/LazyReportExportDialog";
 
 // Zombie task detection config
@@ -46,6 +57,9 @@ const ZOMBIE_TIMEOUT = 180000; // 3 minutes without progress is potentially stuc
 
 // 任务类型标签
 type TaskTab = "regular" | "agent";
+type DeleteTarget =
+  | { kind: "agent"; id: string; name: string }
+  | { kind: "regular"; id: string; name: string };
 
 export default function AuditTasks() {
   const { t: translate } = useTranslation();
@@ -61,6 +75,8 @@ export default function AuditTasks() {
   const [cancellingTaskId, setCancellingTaskId] = useState<string | null>(null);
   const [showTerminal, setShowTerminal] = useState(false);
   const [currentTaskId, setCurrentTaskId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget | null>(null);
+  const [deletingTask, setDeletingTask] = useState(false);
   const currentTaskType = getTerminalTaskType(tasks.find(task => task.id === currentTaskId)) ?? "repository";
 
   // Agent任务状态
@@ -217,6 +233,28 @@ export default function AuditTasks() {
     }
   };
 
+  const handleDeleteTask = async () => {
+    if (!deleteTarget || deletingTask) return;
+
+    try {
+      setDeletingTask(true);
+      if (deleteTarget.kind === "agent") {
+        await deleteAgentTask(deleteTarget.id);
+        setAgentTasks(prev => prev.filter(task => task.id !== deleteTarget.id));
+      } else {
+        await api.deleteAuditTask(deleteTarget.id);
+        setTasks(prev => prev.filter(task => task.id !== deleteTarget.id));
+      }
+      toast.success(translate("audit:taskDeleted"));
+      setDeleteTarget(null);
+    } catch (error: any) {
+      console.error('Could not delete task:', error);
+      toast.error(error?.response?.data?.detail || translate("audit:couldNotDeleteTask"));
+    } finally {
+      setDeletingTask(false);
+    }
+  };
+
   // 打开快速扫描任务导出对话框
   const handleOpenExportDialog = async (task: AuditTask) => {
     try {
@@ -304,16 +342,25 @@ export default function AuditTasks() {
     });
   };
 
+  const getCreatorName = (creator?: UserSummary | null) => {
+    return creator?.full_name?.trim() || creator?.username?.trim() || creator?.email?.trim() || translate("audit:unknownUser");
+  };
+
   const filteredTasks = tasks.filter(task => {
-    const matchesSearch = task.project?.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      task.task_type.toLowerCase().includes(searchTerm.toLowerCase());
+    const search = searchTerm.toLowerCase();
+    const matchesSearch = (task.project?.name || '').toLowerCase().includes(search) ||
+      task.task_type.toLowerCase().includes(search) ||
+      getCreatorName(task.creator).toLowerCase().includes(search);
     const matchesStatus = statusFilter === "all" || task.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
 
   const filteredAgentTasks = agentTasks.filter(task => {
-    const matchesSearch = (task.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
-      task.task_type.toLowerCase().includes(searchTerm.toLowerCase());
+    const search = searchTerm.toLowerCase();
+    const matchesSearch = (task.name || '').toLowerCase().includes(search) ||
+      (task.project_name || '').toLowerCase().includes(search) ||
+      task.task_type.toLowerCase().includes(search) ||
+      getCreatorName(task.creator).toLowerCase().includes(search);
     const matchesStatus = statusFilter === "all" || task.status === statusFilter;
     return matchesSearch && matchesStatus;
   });
@@ -721,8 +768,22 @@ export default function AuditTasks() {
                   </div>
 
                   {/* Task Footer */}
-                  <div className="flex items-center justify-between pt-4 border-t border-border">
-                    <div className="flex items-center space-x-6 text-sm text-muted-foreground font-mono">
+                  <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-border">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-2 text-sm text-muted-foreground font-mono">
+                      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2">
+                        <FolderGit2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span className="shrink-0">{translate("audit:projectName")}</span>
+                        <span className="min-w-0 break-words text-foreground">
+                          {task.project_name || translate("common:unknownProject")}
+                        </span>
+                      </div>
+                      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2">
+                        <UserRound className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span className="shrink-0">{translate("audit:createdBy")}</span>
+                        <span className="min-w-0 break-words text-foreground">
+                          {getCreatorName(task.creator)}
+                        </span>
+                      </div>
                       <div className="flex items-center">
                         <Calendar className="w-4 h-4 mr-2" />
                         {formatDate(task.created_at)}
@@ -740,7 +801,7 @@ export default function AuditTasks() {
                       )}
                     </div>
 
-                    <div className="flex gap-3">
+                    <div className="flex flex-wrap gap-3">
                       {(task.status === 'running' || task.status === 'pending') && (
                         <>
                           {/* 🔥 查看终端实时流按钮 */}
@@ -779,6 +840,19 @@ export default function AuditTasks() {
                           {translate("common:viewDetails")}
                         </Button>
                       </Link>
+                      <Button
+                        size="sm"
+                        className="cyber-btn-outline h-9 border-rose-500/50 text-rose-700 hover:bg-rose-500/10 dark:text-rose-400"
+                        onClick={() => setDeleteTarget({
+                          kind: "agent",
+                          id: task.id,
+                          name: task.name || translate("common:agentAuditTask"),
+                        })}
+                        disabled={deletingTask}
+                      >
+                        <Trash2 className="w-4 h-4 mr-2" />
+                        {translate("audit:deleteTask")}
+                      </Button>
                     </div>
                   </div>
                 </div>
@@ -873,8 +947,15 @@ export default function AuditTasks() {
                   </div>
 
                   {/* Task Footer */}
-                  <div className="flex items-center justify-between pt-4 border-t border-border">
-                    <div className="flex items-center space-x-6 text-sm text-muted-foreground font-mono">
+                  <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-border">
+                    <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-2 text-sm text-muted-foreground font-mono">
+                      <div className="flex min-w-0 max-w-full flex-wrap items-center gap-x-2">
+                        <UserRound className="w-4 h-4 shrink-0" aria-hidden="true" />
+                        <span className="shrink-0">{translate("audit:createdBy")}</span>
+                        <span className="min-w-0 break-words text-foreground">
+                          {getCreatorName(task.creator)}
+                        </span>
+                      </div>
                       <div className="flex items-center">
                         <Calendar className="w-4 h-4 mr-2" />
                         {formatDate(task.created_at)}
@@ -887,7 +968,7 @@ export default function AuditTasks() {
                       )}
                     </div>
 
-                    <div className="flex gap-3">
+                    <div className="flex flex-wrap gap-3">
                       {(task.status === 'running' || task.status === 'pending') && (
                         <Button
                           size="sm"
@@ -924,6 +1005,19 @@ export default function AuditTasks() {
                           </Button>
                         </Link>
                       )}
+                      <Button
+                        size="sm"
+                        className="cyber-btn-outline h-9 border-rose-500/50 text-rose-700 hover:bg-rose-500/10 dark:text-rose-400"
+                        onClick={() => setDeleteTarget({
+                          kind: "regular",
+                          id: task.id,
+                          name: task.project?.name || translate("common:unknownProject"),
+                        })}
+                        disabled={deletingTask}
+                      >
+                        <Trash2 className="w-4 h-4 mr-2" />
+                        {translate("audit:deleteTask")}
+                      </Button>
                     </div>
                   </div>
                 </div>
@@ -984,6 +1078,16 @@ export default function AuditTasks() {
           findings={exportAgentFindings}
         />
       )}
+
+      <DeleteTaskDialog
+        open={deleteTarget !== null}
+        taskName={deleteTarget?.name || ""}
+        deleting={deletingTask}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        onConfirm={() => void handleDeleteTask()}
+      />
     </div>
   );
 }

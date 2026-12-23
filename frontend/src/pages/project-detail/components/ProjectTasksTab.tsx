@@ -1,23 +1,58 @@
+import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { FileText, Play, Activity } from "lucide-react";
+import { FileText, Play, Activity, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
+import { DeleteTaskDialog } from "@/components/audit/DeleteTaskDialog";
 import type { AuditTask } from "@/shared/types";
 import type { UnifiedTask } from "@/shared/types";
 
 export function ProjectTasksTab(props: {
   unifiedTasks: UnifiedTask[];
+  projectName: string;
   canCreateTask: boolean;
+  canDeleteTask: (task: UnifiedTask) => boolean;
   onCreateTask: () => void;
+  onDeleteTask: (task: UnifiedTask) => Promise<boolean>;
   formatDate: (dateString: string) => string;
   renderStatusBadge: (status: string) => React.ReactNode;
   renderStatusIcon: (status: string) => React.ReactNode;
 }) {
   const { t: translate } = useTranslation();
-  const { unifiedTasks, onCreateTask, formatDate, renderStatusBadge, renderStatusIcon } = props;
+  const {
+    unifiedTasks,
+    projectName,
+    canDeleteTask,
+    onCreateTask,
+    onDeleteTask,
+    formatDate,
+    renderStatusBadge,
+    renderStatusIcon,
+  } = props;
+  const [deleteTarget, setDeleteTarget] = useState<UnifiedTask | null>(null);
+  const [deletingTask, setDeletingTask] = useState(false);
+
+  const getTaskDisplayName = (wrappedTask: UnifiedTask) => {
+    if (wrappedTask.kind === "agent") {
+      return wrappedTask.task.name || translate("common:agentAuditTask");
+    }
+    return wrappedTask.task.project?.name || projectName || translate("common:auditTasks");
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget || deletingTask) return;
+    setDeletingTask(true);
+    try {
+      if (await onDeleteTask(deleteTarget)) {
+        setDeleteTarget(null);
+      }
+    } finally {
+      setDeletingTask(false);
+    }
+  };
 
   return (
     <>
@@ -107,13 +142,25 @@ export function ProjectTasksTab(props: {
                   </div>
                 )}
 
-                <div className="flex justify-end space-x-2 pt-4 border-t border-border">
+                <div className="flex flex-wrap justify-end gap-2 pt-4 border-t border-border">
                   <Link to={isAuditTask ? `/tasks/${task.id}` : `/agent-audit/${task.id}`}>
                     <Button variant="outline" size="sm" className="cyber-btn-outline">
                       <FileText className="w-4 h-4 mr-2" />
                       {translate("common:viewDetails")}
                     </Button>
                   </Link>
+                  {canDeleteTask(wrappedTask) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="cyber-btn-outline border-rose-500/50 text-rose-700 hover:bg-rose-500/10 dark:text-rose-400"
+                      onClick={() => setDeleteTarget(wrappedTask)}
+                      disabled={deletingTask}
+                    >
+                      <Trash2 className="w-4 h-4 mr-2" />
+                      {translate("audit:deleteTask")}
+                    </Button>
+                  )}
                 </div>
               </div>
             );
@@ -132,6 +179,16 @@ export function ProjectTasksTab(props: {
           </>)}
         </div>
       )}
+
+      <DeleteTaskDialog
+        open={deleteTarget !== null}
+        taskName={deleteTarget ? getTaskDisplayName(deleteTarget) : ""}
+        deleting={deletingTask}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </>
   );
 }

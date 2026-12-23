@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -59,6 +59,7 @@ it.each([
   expect(!!screen.queryByRole("button", { name: "Add member" })).toBe(manager);
   await user.click(screen.getByRole("tab", { name: "Audit Tasks" }));
   expect(!!screen.queryByRole("button", { name: "New task" })).toBe(contributor);
+  expect(!!screen.queryByRole("button", { name: "Delete task" })).toBe(contributor);
   await user.click(screen.getByRole("tab", { name: "Issue management" }));
   expect(await screen.findByText("Issue 1")).toBeVisible();
   expect(!!screen.queryByRole("button", { name: "Pending" })).toBe(contributor);
@@ -84,4 +85,59 @@ it("returns to overview when refreshing settings removes edit permission", async
   await user.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() => expect(screen.getByRole("tab", { name: "Project overview" })).toHaveAttribute("aria-selected", "true"));
   expect(screen.queryByRole("tab", { name: "Project settings" })).toBeNull();
+});
+
+it("deletes a regular audit task from the project task list", async () => {
+  const remove = vi.spyOn(api, "deleteAuditTask").mockResolvedValue(undefined);
+  const user = await open({ ...project, current_user_role: "member" });
+
+  await user.click(screen.getByRole("tab", { name: "Audit Tasks" }));
+  await user.click(screen.getByRole("button", { name: "Delete task" }));
+  const dialog = within(screen.getByRole("alertdialog"));
+  expect(dialog.getByText(/Example/)).toBeVisible();
+
+  await user.click(dialog.getByRole("button", { name: "Confirm deletion" }));
+
+  await waitFor(() => expect(remove).toHaveBeenCalledWith(task.id));
+  expect(await screen.findByText("No audit tasks yet")).toBeVisible();
+});
+
+it("deletes an Agent audit task from the project task list", async () => {
+  vi.mocked(api.getAuditTasks).mockResolvedValue([]);
+  const agentTask = {
+    id: "agent-task",
+    project_id: "p",
+    created_by: "me",
+    name: "Agent Alpha",
+    status: "failed",
+    created_at: "2026-01-03",
+    total_files: 0,
+    findings_count: 0,
+    quality_score: 0,
+  } as unknown as agents.AgentTask;
+  vi.mocked(agents.getAgentTasks).mockResolvedValue([agentTask]);
+  const remove = vi.spyOn(agents, "deleteAgentTask").mockResolvedValue({
+    message: "Task deleted",
+    task_id: agentTask.id,
+  });
+  const user = await open({ ...project, current_user_role: "member" });
+
+  await user.click(screen.getByRole("tab", { name: "Audit Tasks" }));
+  await user.click(screen.getByRole("button", { name: "Delete task" }));
+  const dialog = within(screen.getByRole("alertdialog"));
+  expect(dialog.getByText(/Agent Alpha/)).toBeVisible();
+
+  await user.click(dialog.getByRole("button", { name: "Confirm deletion" }));
+
+  await waitFor(() => expect(remove).toHaveBeenCalledWith(agentTask.id));
+  expect(await screen.findByText("No audit tasks yet")).toBeVisible();
+});
+
+it("hides deletion from a member for another creator's task", async () => {
+  vi.mocked(api.getAuditTasks).mockResolvedValue([{ ...task, created_by: "owner" }]);
+  const user = await open({ ...project, current_user_role: "member" });
+
+  await user.click(screen.getByRole("tab", { name: "Audit Tasks" }));
+
+  expect(screen.queryByRole("button", { name: "Delete task" })).toBeNull();
 });

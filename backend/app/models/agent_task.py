@@ -173,12 +173,13 @@ class AgentTask(Base):
     
     # 关联关系
     project = relationship("Project", back_populates="agent_tasks")
-    events = relationship("AgentEvent", back_populates="task", cascade="all, delete-orphan", order_by="AgentEvent.created_at")
-    findings = relationship("AgentFinding", back_populates="task", cascade="all, delete-orphan")
-    slices = relationship("AuditSlice", back_populates="task", cascade="all, delete-orphan")
-    sast_signals = relationship("AuditSastSignal", back_populates="task", cascade="all, delete-orphan")
-    blackboard_notes = relationship("AuditBlackboardNote", back_populates="task", cascade="all, delete-orphan")
-    tree_nodes = relationship("AgentTreeNode", back_populates="task", cascade="all, delete-orphan")
+    events = relationship("AgentEvent", back_populates="task", cascade="all, delete-orphan", passive_deletes=True, order_by="AgentEvent.created_at")
+    findings = relationship("AgentFinding", back_populates="task", cascade="all, delete-orphan", passive_deletes=True)
+    slices = relationship("AuditSlice", back_populates="task", cascade="all, delete-orphan", passive_deletes=True)
+    sast_signals = relationship("AuditSastSignal", back_populates="task", cascade="all, delete-orphan", passive_deletes=True)
+    blackboard_notes = relationship("AuditBlackboardNote", back_populates="task", cascade="all, delete-orphan", passive_deletes=True)
+    tree_nodes = relationship("AgentTreeNode", back_populates="task", cascade="all, delete-orphan", passive_deletes=True)
+    checkpoints = relationship("AgentCheckpoint", back_populates="task", cascade="all, delete-orphan", passive_deletes=True)
     
     @property
     def llm_config_id(self) -> str | None:
@@ -579,6 +580,8 @@ class AgentCheckpoint(Base):
     
     # 时间戳
     created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+    task = relationship("AgentTask", back_populates="checkpoints")
     
     def __repr__(self):
         return f"<AgentCheckpoint {self.agent_id} - iter {self.iteration}>"
