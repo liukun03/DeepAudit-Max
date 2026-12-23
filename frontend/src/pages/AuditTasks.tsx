@@ -347,26 +347,36 @@ export default function AuditTasks() {
   };
 
   const getCreatorName = (creator?: UserSummary | null) => {
-    return creator?.full_name?.trim() || creator?.username?.trim() || creator?.email?.trim() || translate("audit:unknownUser");
+    const fullName = creator?.full_name?.trim();
+    const username = creator?.username?.trim();
+    if (fullName && username && fullName.toLowerCase() !== username.toLowerCase()) {
+      return `${fullName} (${username})`;
+    }
+    return fullName || username || creator?.email?.trim() || translate("audit:unknownUser");
   };
 
+  const matchesSearch = (values: Array<string | null | undefined>, search: string) =>
+    values.some(value => (value || "").toLowerCase().includes(search));
+
+  const matchesCreator = (creator: UserSummary | null | undefined, search: string) =>
+    matchesSearch([creator?.username, creator?.full_name, creator?.email], search);
+
   const filteredTasks = tasks.filter(task => {
-    const search = searchTerm.toLowerCase();
-    const matchesSearch = (task.project?.name || '').toLowerCase().includes(search) ||
-      task.task_type.toLowerCase().includes(search) ||
-      getCreatorName(task.creator).toLowerCase().includes(search);
+    const search = searchTerm.trim().toLowerCase();
+    const matchesQuery = matchesSearch([task.project?.name, task.task_type], search) ||
+      matchesCreator(task.creator, search);
     const matchesStatus = statusFilter === "all" || task.status === statusFilter;
-    return matchesSearch && matchesStatus;
+    return matchesQuery && matchesStatus;
   });
 
   const filteredAgentTasks = agentTasks.filter(task => {
-    const search = searchTerm.toLowerCase();
-    const matchesSearch = (task.name || '').toLowerCase().includes(search) ||
-      (task.project_name || '').toLowerCase().includes(search) ||
-      task.task_type.toLowerCase().includes(search) ||
-      getCreatorName(task.creator).toLowerCase().includes(search);
+    const search = searchTerm.trim().toLowerCase();
+    const matchesQuery = matchesSearch(
+      [task.name, task.project_name, task.task_type],
+      search,
+    ) || matchesCreator(task.creator, search);
     const matchesStatus = statusFilter === "all" || task.status === statusFilter;
-    return matchesSearch && matchesStatus;
+    return matchesQuery && matchesStatus;
   });
 
   // 统计数据

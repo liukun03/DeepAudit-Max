@@ -157,9 +157,35 @@ it("shows the project name and creator on Agent audit task cards", async () => {
 
   expect(await screen.findByText(task.name!)).toBeVisible();
   expect(screen.getByText(project.name)).toBeVisible();
-  expect(screen.getByText("Alice Chen")).toBeVisible();
+  expect(screen.getByText("Alice Chen (alice)")).toBeVisible();
   expect(screen.getByText("Project name:")).toBeVisible();
   expect(screen.getByText("Created by:")).toBeVisible();
+});
+
+it("searches Agent audit tasks by project name, username, and full name", async () => {
+  const task = makeAgentTask();
+  const otherTask = makeAgentTask({
+    id: "agent-task-2",
+    name: "Beta Repository Audit",
+    project_name: "Beta Repository",
+    creator: {
+      id: "owner-2",
+      full_name: "Carol Davis",
+      username: "carol",
+      email: "carol@example.com",
+    },
+  });
+  const user = await renderPage({ agentRows: [task, otherTask] });
+  const searchInput = await screen.findByPlaceholderText(
+    "Search agent tasks, projects, usernames, or names…",
+  );
+
+  for (const query of ["Alpha Repository", "alice", "Alice Chen"]) {
+    await user.clear(searchInput);
+    await user.type(searchInput, query);
+    expect(screen.getByText(task.name!)).toBeVisible();
+    expect(screen.queryByText(otherTask.name!)).toBeNull();
+  }
 });
 
 it("shows large Agent token usage in a compact unit with the exact value on hover", async () => {
@@ -185,7 +211,7 @@ it("shows the creator on regular audit task cards", async () => {
   await user.click(
     await screen.findByRole("button", { name: /File-by-File Scan Tasks/i }),
   );
-  expect(await screen.findByText("Bob Smith")).toBeVisible();
+  expect(await screen.findByText("Bob Smith (bob)")).toBeVisible();
   expect(screen.getByText("Created by:")).toBeVisible();
   expect(screen.getByText(project.name)).toBeVisible();
 });
