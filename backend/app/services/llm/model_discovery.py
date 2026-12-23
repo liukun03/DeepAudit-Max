@@ -6,7 +6,6 @@ import json
 from typing import Any
 
 import httpx
-
 from app.core.encryption import SENSITIVE_LLM_FIELDS, decrypt_config
 from app.models.user_config import UserConfig
 from sqlalchemy.ext.asyncio import AsyncSession

@@ -335,9 +335,7 @@ def validate_model_name(model: str) -> str:
 
 
 _ENDPOINT_ERROR = "模型服务地址未获部署者授权，请检查地址或联系管理员"
-_ALLOWLIST_ENDPOINT_ERROR = (
-    "白名单地址格式无效，请填写包含 http:// 或 https:// 的服务地址"
-)
+_ALLOWLIST_ENDPOINT_ERROR = "白名单地址格式无效，请填写包含 http:// 或 https:// 的服务地址"
 _runtime_allowed_endpoints: frozenset[str] = frozenset()
 
 

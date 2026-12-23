@@ -3,7 +3,6 @@
 import json
 
 import pytest
-
 from app.core import security
 from app.core.security import create_access_token
 from app.models import AuditTask, InstantAnalysis, Project, SystemSetting, User
@@ -202,9 +201,7 @@ async def test_admin_manages_model_allowlist_and_it_applies_without_restart(
     assert current.status_code == 200
     assert current.json()["modelAllowedEndpoints"] == saved.json()["modelAllowedEndpoints"]
 
-    cleared = await rbac_client.put(
-        "/config/system-settings", json={"modelAllowedEndpoints": []}
-    )
+    cleared = await rbac_client.put("/config/system-settings", json={"modelAllowedEndpoints": []})
     assert cleared.status_code == 200
     assert cleared.json()["modelAllowedEndpoints"] == []
     with pytest.raises(ValueError):
@@ -212,9 +209,7 @@ async def test_admin_manages_model_allowlist_and_it_applies_without_restart(
     assert types.runtime_allowed_endpoints() == frozenset()
 
 
-async def test_origin_model_allowlist_authorizes_paths_on_the_same_origin(
-    rbac_client, monkeypatch
-):
+async def test_origin_model_allowlist_authorizes_paths_on_the_same_origin(rbac_client, monkeypatch):
     monkeypatch.setattr(types.settings, "MODEL_ALLOWED_ENDPOINTS", "")
     monkeypatch.setattr(types.settings, "ALLOW_CUSTOM_MODEL_ENDPOINTS", True)
     origin = "http://172.172.32.231:8080"

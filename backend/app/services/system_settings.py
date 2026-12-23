@@ -162,9 +162,7 @@ async def set_registration_settings(
     )
 
 
-async def set_model_allowed_endpoints(
-    db: AsyncSession, endpoints: Iterable[object]
-) -> list[str]:
+async def set_model_allowed_endpoints(db: AsyncSession, endpoints: Iterable[object]) -> list[str]:
     normalized = await set_system_settings(db, model_allowed_endpoints=endpoints)
     return normalized or []
 
