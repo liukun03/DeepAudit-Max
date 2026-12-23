@@ -309,7 +309,7 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
             {/* Terminal content */}
             <div
               ref={terminalRef}
-              className="relative p-5 font-mono text-sm h-80 overflow-y-auto custom-scrollbar bg-gray-50 dark:bg-gray-950/95"
+              className="relative p-5 font-mono text-sm h-96 overflow-y-auto custom-scrollbar bg-gray-50 dark:bg-gray-950/95"
             >
               {/* Boot logs */}
               {bootLogs.map((entry, i) => (
