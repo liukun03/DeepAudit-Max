@@ -26,6 +26,7 @@ from app.models import (
     UserConfig,
 )
 from app.models.llm_config import LLMConfigProfile
+from app.models.user import APPROVAL_STATUS_APPROVED, APPROVAL_STATUS_PENDING
 from app.schemas.user import DEFAULT_INITIAL_PASSWORD, UserCreate, UserListResponse, UserUpdate
 from app.schemas.user import User as UserSchema
 from app.services import zip_storage
@@ -48,7 +49,7 @@ async def _check_username(
     if user_id is not None:
         query = query.where(User.id != user_id)
     if await db.scalar(query.limit(1)) is not None:
-        raise HTTPException(status_code=400, detail="该用户名已被占用")
+        raise HTTPException(status_code=400, detail="该用户名（工号）已被占用")
 
 
 async def _derive_username(db: AsyncSession, email: str) -> str:
@@ -104,12 +105,12 @@ async def _apply_user_update(db: AsyncSession, user: User, update_data: dict) ->
         username = raw_username.strip() if isinstance(raw_username, str) else raw_username
         username = username or None
         if username != user.username:
-            raise HTTPException(status_code=400, detail="用户名不可修改")
+            raise HTTPException(status_code=400, detail="用户名（工号）不可修改")
         update_data.pop("username", None)
     final_email = update_data["email"] if "email" in update_data else user.email
     final_username = update_data["username"] if "username" in update_data else user.username
     if not final_email and not final_username:
-        raise HTTPException(status_code=400, detail="用户名和邮箱至少填写一项")
+        raise HTTPException(status_code=400, detail="用户名（工号）和邮箱至少填写一项")
 
     disabled = user.is_active and update_data.get("is_active") is False
     demoted = is_system_admin(user) and update_data.get("role") == "member"
@@ -141,6 +142,7 @@ async def read_users(
     search: str | None = Query(None, description="搜索关键词"),
     role: str | None = Query(None, description="角色筛选"),
     is_active: bool | None = Query(None, description="状态筛选"),
+    approval_status: str | None = Query(None, description="审批状态筛选"),
     current_user: User = Depends(deps.get_current_admin),
 ) -> Any:
     """获取用户列表（支持分页、搜索、筛选）"""
@@ -162,6 +164,10 @@ async def read_users(
         filters.append(User.role == role)
     if is_active is not None:
         filters.append(User.is_active.is_(is_active))
+    if approval_status is not None:
+        if approval_status not in {APPROVAL_STATUS_PENDING, APPROVAL_STATUS_APPROVED}:
+            raise HTTPException(status_code=400, detail="无效的审批状态")
+        filters.append(User.approval_status == approval_status)
 
     total = await db.scalar(select(func.count(User.id)).where(*filters))
     query = (
@@ -192,7 +198,7 @@ async def create_user(
         if email:
             username = await _derive_username(db, email)
         else:
-            raise HTTPException(status_code=400, detail="用户名不能为空")
+            raise HTTPException(status_code=400, detail="用户名（工号）不能为空")
     else:
         await _check_username(db, username)
     supplied = user_in.model_fields_set
@@ -211,6 +217,7 @@ async def create_user(
         role=role,
         is_active=user_in.is_active if user_in.is_active is not None else True,
         is_superuser=is_superuser,
+        approval_status=APPROVAL_STATUS_APPROVED,
     )
     db.add(db_user)
     await db.commit()
@@ -305,6 +312,8 @@ async def _reassign_work(
         raise HTTPException(status_code=404, detail="转移目标用户不存在")
     if not target.is_active:
         raise HTTPException(status_code=400, detail="转移目标用户已被禁用")
+    if target.approval_status == APPROVAL_STATUS_PENDING:
+        raise HTTPException(status_code=400, detail="转移目标用户尚未审批通过")
 
     project_ids = (
         await db.scalars(
@@ -411,4 +420,19 @@ async def toggle_user_status(
     await _apply_user_update(db, user, {"is_active": not user.is_active})
     await db.commit()
     await db.refresh(user)
+    return user
+
+
+@router.post("/{user_id}/approve", response_model=UserSchema)
+async def approve_user(
+    user_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_admin),
+) -> Any:
+    """审批通过待审批用户（仅管理员）"""
+    user = await _load_user_for_change(db, user_id, protect_admins=False)
+    if user.approval_status != APPROVAL_STATUS_APPROVED:
+        user.approval_status = APPROVAL_STATUS_APPROVED
+        await db.commit()
+        await db.refresh(user)
     return user

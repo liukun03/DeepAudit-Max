@@ -213,3 +213,38 @@ it("tests the selected saved profile with the server-side config id", async () =
     provider: "openrouter", configId: "profile-1",
   }));
 });
+
+it("saves registration approval together with public registration", async () => {
+  let settings = { publicRegistrationEnabled: false, registrationApprovalRequired: false };
+  vi.spyOn(api, "getSystemSettings").mockImplementation(async () => ({ ...settings }));
+  const update = vi.spyOn(api, "updateSystemSettings").mockImplementation(async changes => {
+    settings = {
+      publicRegistrationEnabled: changes.publicRegistrationEnabled ?? settings.publicRegistrationEnabled,
+      registrationApprovalRequired: changes.registrationApprovalRequired ?? settings.registrationApprovalRequired,
+    };
+    return { ...settings };
+  });
+  const user = await openSettings();
+
+  await user.click(screen.getByRole("tab", { name: "Registration settings" }));
+  const publicSwitch = await screen.findByRole("switch", { name: "Public registration" });
+  const approvalSwitch = screen.getByRole("switch", {
+    name: "Require administrator approval after registration",
+  });
+  expect(publicSwitch).not.toBeChecked();
+  expect(approvalSwitch).not.toBeChecked();
+
+  await user.click(publicSwitch);
+  await waitFor(() => expect(update).toHaveBeenLastCalledWith({
+    publicRegistrationEnabled: true,
+    registrationApprovalRequired: false,
+  }));
+  await waitFor(() => expect(approvalSwitch).toBeEnabled());
+
+  await user.click(approvalSwitch);
+  await waitFor(() => expect(update).toHaveBeenLastCalledWith({
+    publicRegistrationEnabled: true,
+    registrationApprovalRequired: true,
+  }));
+  expect(screen.getByText("Approval required")).toBeVisible();
+});

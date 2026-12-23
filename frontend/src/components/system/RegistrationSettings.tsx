@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertCircle, CheckCircle2, Info, UserPlus } from "lucide-react";
+import { AlertCircle, CheckCircle2, Info, UserCheck, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { api } from "@/shared/api/database";
 export function RegistrationSettings() {
   const { t: translate } = useTranslation();
   const [enabled, setEnabled] = useState(false);
+  const [approvalRequired, setApprovalRequired] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -23,6 +24,7 @@ export function RegistrationSettings() {
     try {
       const data = await api.getSystemSettings();
       setEnabled(data.publicRegistrationEnabled);
+      setApprovalRequired(data.registrationApprovalRequired);
       setLoadError(false);
     } catch {
       setLoadError(true);
@@ -35,12 +37,19 @@ export function RegistrationSettings() {
     void loadSettings();
   }, []);
 
-  async function toggleRegistration(checked: boolean) {
+  async function saveSettings(changes: {
+    publicRegistrationEnabled?: boolean;
+    registrationApprovalRequired?: boolean;
+  }) {
     if (saving) return;
     setSaving(true);
     try {
-      const data = await api.updateSystemSettings({ publicRegistrationEnabled: checked });
+      const data = await api.updateSystemSettings({
+        publicRegistrationEnabled: changes.publicRegistrationEnabled ?? enabled,
+        registrationApprovalRequired: changes.registrationApprovalRequired ?? approvalRequired,
+      });
       setEnabled(data.publicRegistrationEnabled);
+      setApprovalRequired(data.registrationApprovalRequired);
       toast.success(translate("system:registrationSettingSaved"));
     } catch (error) {
       toast.error(translate("system:registrationSettingSaveFailed", {
@@ -79,7 +88,7 @@ export function RegistrationSettings() {
             aria-label={translate("system:publicRegistration")}
             checked={enabled}
             disabled={loading || saving || loadError}
-            onCheckedChange={checked => void toggleRegistration(checked)}
+            onCheckedChange={checked => void saveSettings({ publicRegistrationEnabled: checked })}
           />
         </div>
       </div>
@@ -93,15 +102,46 @@ export function RegistrationSettings() {
           </Button>
         </div>
       ) : (
-        <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-4 text-xs text-muted-foreground">
-          <p className="flex items-start gap-2">
-            {enabled
-              ? <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              : <Info className="mt-0.5 size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />}
-            <span>{translate("system:registrationOpenHint")}</span>
-          </p>
-          <p className="pl-5">{translate("system:registrationClosedHint")}</p>
-        </div>
+        <>
+          <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-4 text-xs text-muted-foreground">
+            <p className="flex items-start gap-2">
+              {enabled
+                ? <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                : <Info className="mt-0.5 size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />}
+              <span>{translate("system:registrationOpenHint")}</span>
+            </p>
+            <p className="pl-5">{translate("system:registrationClosedHint")}</p>
+          </div>
+
+          <div className="flex flex-col gap-4 rounded-lg border border-border p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 items-start gap-3">
+              <UserCheck className={`mt-0.5 size-5 shrink-0 ${
+                approvalRequired ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"
+              }`} />
+              <div className="space-y-1">
+                <p className="text-sm font-semibold text-foreground">
+                  {translate("system:registrationApproval")}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {translate("system:registrationApprovalHint")}
+                </p>
+              </div>
+            </div>
+            <div className="flex shrink-0 items-center gap-3 self-end sm:self-auto">
+              <Badge className={approvalRequired ? "cyber-badge-primary" : "cyber-badge-muted"}>
+                {translate(approvalRequired
+                  ? "system:registrationApprovalEnabledStatus"
+                  : "system:registrationApprovalDisabledStatus")}
+              </Badge>
+              <Switch
+                aria-label={translate("system:registrationApproval")}
+                checked={approvalRequired}
+                disabled={loading || saving}
+                onCheckedChange={checked => void saveSettings({ registrationApprovalRequired: checked })}
+              />
+            </div>
+          </div>
+        </>
       )}
     </div>
   );

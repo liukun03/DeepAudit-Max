@@ -48,7 +48,8 @@ from app.services.llm.types import (
 )
 from app.services.system_settings import (
     get_public_registration_enabled,
-    set_public_registration_enabled,
+    get_registration_approval_required,
+    set_registration_settings,
 )
 
 router = APIRouter()
@@ -220,21 +221,32 @@ def _merge_llm_defaults(defaults: dict, saved: dict) -> dict:
 async def get_default_config_endpoint(db: AsyncSession = Depends(get_db)) -> Any:
     """获取系统默认配置（无需认证）"""
     public_registration = settings.PUBLIC_REGISTRATION_ENABLED
+    registration_approval = False
     if db is not None and hasattr(db, "get"):
         public_registration = await get_public_registration_enabled(db)
+        registration_approval = await get_registration_approval_required(db)
     return {
         **get_default_config(),
         "publicRegistrationEnabled": public_registration,
+        "registrationApprovalRequired": registration_approval,
     }
 
 
 class SystemSettingsResponse(BaseModel):
     publicRegistrationEnabled: bool
+    registrationApprovalRequired: bool
 
 
 class SystemSettingsUpdate(BaseModel):
-    publicRegistrationEnabled: bool = Field(
-        validation_alias=AliasChoices("publicRegistrationEnabled", "public_registration_enabled")
+    publicRegistrationEnabled: bool | None = Field(
+        None,
+        validation_alias=AliasChoices("publicRegistrationEnabled", "public_registration_enabled"),
+    )
+    registrationApprovalRequired: bool | None = Field(
+        None,
+        validation_alias=AliasChoices(
+            "registrationApprovalRequired", "registration_approval_required"
+        ),
     )
 
 
@@ -245,7 +257,8 @@ async def get_system_settings(
 ) -> Any:
     """获取系统级运行配置（仅管理员）。"""
     return SystemSettingsResponse(
-        publicRegistrationEnabled=await get_public_registration_enabled(db)
+        publicRegistrationEnabled=await get_public_registration_enabled(db),
+        registrationApprovalRequired=await get_registration_approval_required(db),
     )
 
 
@@ -256,8 +269,21 @@ async def update_system_settings(
     current_user: User = Depends(deps.get_current_admin),
 ) -> Any:
     """更新系统级运行配置（仅管理员）。"""
-    await set_public_registration_enabled(db, config_in.publicRegistrationEnabled)
-    return SystemSettingsResponse(publicRegistrationEnabled=config_in.publicRegistrationEnabled)
+    public_registration = config_in.publicRegistrationEnabled
+    if public_registration is None:
+        public_registration = await get_public_registration_enabled(db)
+    registration_approval = config_in.registrationApprovalRequired
+    if registration_approval is None:
+        registration_approval = await get_registration_approval_required(db)
+    await set_registration_settings(
+        db,
+        public_registration_enabled=public_registration,
+        registration_approval_required=registration_approval,
+    )
+    return SystemSettingsResponse(
+        publicRegistrationEnabled=public_registration,
+        registrationApprovalRequired=registration_approval,
+    )
 
 
 @router.get("/me", response_model=UserConfigResponse)

@@ -5,6 +5,9 @@ from sqlalchemy.sql import func
 
 from app.db.base import Base
 
+APPROVAL_STATUS_PENDING = "pending"
+APPROVAL_STATUS_APPROVED = "approved"
+
 
 class User(Base):
     __tablename__ = "users"
@@ -18,6 +21,13 @@ class User(Base):
     full_name = Column(String, index=True)
     is_active = Column(Boolean(), default=True)
     is_superuser = Column(Boolean(), default=False)
+    approval_status = Column(
+        String(20),
+        nullable=False,
+        default=APPROVAL_STATUS_APPROVED,
+        server_default=APPROVAL_STATUS_APPROVED,
+        index=True,
+    )
 
     # Profile fields
     phone = Column(String, nullable=True)

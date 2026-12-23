@@ -26,7 +26,11 @@ async def test_admin_toggles_public_registration_and_registration_uses_defaults(
         "/config/system-settings", json={"publicRegistrationEnabled": False}
     )
     assert disabled.status_code == 200 and disabled.json()["publicRegistrationEnabled"] is False
+    assert disabled.json()["registrationApprovalRequired"] is False
     assert (await rbac_client.get("/config/defaults")).json()["publicRegistrationEnabled"] is False
+    assert (
+        await rbac_client.get("/config/defaults")
+    ).json()["registrationApprovalRequired"] is False
     closed = await rbac_client.post(
         "/auth/register",
         json={"username": "closeduser", "password": "MemberPass1", "full_name": "Closed User"},
@@ -84,6 +88,102 @@ async def test_admin_toggles_public_registration_and_registration_uses_defaults(
     )
     assert login.status_code == 200, login.text
     assert login.json()["must_change_password"] is False
+
+
+async def test_registration_approval_setting_permissions_defaults_and_partial_updates(
+    rbac_client,
+):
+    member_headers = _headers("member")
+    assert (
+        await rbac_client.put(
+            "/config/system-settings",
+            json={"registrationApprovalRequired": True},
+            headers=member_headers,
+        )
+    ).status_code == 403
+
+    saved = await rbac_client.put(
+        "/config/system-settings",
+        json={
+            "publicRegistrationEnabled": True,
+            "registrationApprovalRequired": False,
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json() == {
+        "publicRegistrationEnabled": True,
+        "registrationApprovalRequired": False,
+    }
+
+    approval_enabled = await rbac_client.put(
+        "/config/system-settings", json={"registrationApprovalRequired": True}
+    )
+    assert approval_enabled.status_code == 200, approval_enabled.text
+    assert approval_enabled.json() == {
+        "publicRegistrationEnabled": True,
+        "registrationApprovalRequired": True,
+    }
+    defaults = (await rbac_client.get("/config/defaults")).json()
+    assert defaults["publicRegistrationEnabled"] is True
+    assert defaults["registrationApprovalRequired"] is True
+
+    registration_closed = await rbac_client.put(
+        "/config/system-settings", json={"publicRegistrationEnabled": False}
+    )
+    assert registration_closed.status_code == 200, registration_closed.text
+    assert registration_closed.json() == {
+        "publicRegistrationEnabled": False,
+        "registrationApprovalRequired": True,
+    }
+
+
+async def test_pending_registration_is_blocked_until_an_administrator_approves_it(
+    rbac_client, rbac_sessions
+):
+    enabled = await rbac_client.put(
+        "/config/system-settings",
+        json={
+            "publicRegistrationEnabled": True,
+            "registrationApprovalRequired": True,
+        },
+    )
+    assert enabled.status_code == 200, enabled.text
+
+    registered = await rbac_client.post(
+        "/auth/register",
+        json={
+            "username": "approvaluser",
+            "email": "approval@example.org",
+            "password": "MemberPass1",
+            "full_name": "Approval User",
+        },
+    )
+    assert registered.status_code == 200, registered.text
+    created = registered.json()
+    assert created["approval_status"] == "pending"
+    assert created["is_active"] is True
+
+    login = await rbac_client.post(
+        "/auth/login", data={"username": "approvaluser", "password": "MemberPass1"}
+    )
+    assert login.status_code == 400
+    assert login.json()["detail"] == "账号正在等待管理员审批，审批通过后方可登录"
+
+    blocked = await rbac_client.get("/users/me", headers=_headers(created["id"]))
+    assert blocked.status_code == 403
+    assert blocked.json()["detail"] == "账号正在等待管理员审批，审批通过后方可登录"
+
+    approved = await rbac_client.post(f"/users/{created['id']}/approve")
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["approval_status"] == "approved"
+    async with rbac_sessions() as db:
+        assert (await db.get(User, created["id"])).approval_status == "approved"
+
+    login = await rbac_client.post(
+        "/auth/login", data={"username": "approvaluser", "password": "MemberPass1"}
+    )
+    assert login.status_code == 200, login.text
+    assert login.json()["access_token"]
 
 
 async def test_database_health_is_admin_only_and_global_while_personal_data_stays_available(

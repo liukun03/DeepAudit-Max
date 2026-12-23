@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import type { AxiosError } from "axios";
-import { ChevronLeft, ChevronRight, KeyRound, Pencil, Plus, Power, ShieldCheck, Trash2, UserRoundX, Users } from "lucide-react";
+import { ChevronLeft, ChevronRight, KeyRound, Pencil, Plus, Power, ShieldCheck, Trash2, UserCheck, UserRoundX, Users } from "lucide-react";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -13,7 +13,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { uiLocale } from "@/i18n";
-import { createUser, deleteUser, getUsers, toggleUserStatus, updateUser, type UserPage } from "@/shared/api/users";
+import { approveUser, createUser, deleteUser, getUsers, toggleUserStatus, updateUser, type UserFilters, type UserPage } from "@/shared/api/users";
 import { useAuth } from "@/shared/context/AuthContext";
 import { DEFAULT_CONFIG, DEFAULT_INITIAL_PASSWORD } from "@/shared/constants";
 import { useDebounce } from "@/shared/hooks/useDebounce";
@@ -22,7 +22,7 @@ import type { UserRecord } from "@/shared/types";
 const pageSize = 20;
 const roles = { admin: "auth:administrator", member: "auth:member" };
 type Editor = { kind: "create"; target?: never } | { kind: "edit" | "password"; target: UserRecord };
-type Action = Editor | { kind: "toggle"; target: UserRecord } | { kind: "delete"; target: UserRecord };
+type Action = Editor | { kind: "toggle" | "approve" | "delete"; target: UserRecord };
 
 function RoleSelect({ value, onChange, disabled, filter }: {
   value: string; onChange: (value: string) => void; disabled?: boolean; filter?: boolean;
@@ -43,16 +43,22 @@ function UserSummary({ version }: { version: number }) {
   useEffect(() => {
     let active = true;
     // Counts are global, independent of the filters and the current page.
-    void Promise.all([getUsers({ limit: 1 }), getUsers({ role: "admin", limit: 1 }), getUsers({ is_active: false, limit: 1 })])
+    void Promise.all([
+      getUsers({ limit: 1 }),
+      getUsers({ role: "admin", limit: 1 }),
+      getUsers({ is_active: false, limit: 1 }),
+      getUsers({ approval_status: "pending", limit: 1 }),
+    ])
       .then(pages => { if (active) setTotals(pages.map(page => page.total)); })
       .catch(() => { if (active) setTotals([]); });
     return () => { active = false; };
   }, [version]);
 
-  return <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+  return <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
     {[
       { label: "auth:totalUsers", icon: Users, color: "text-primary" },
       { label: "auth:admins", icon: ShieldCheck, color: "text-violet-700 dark:text-violet-400" },
+      { label: "auth:pendingApprovalUsers", icon: UserCheck, color: "text-amber-600 dark:text-amber-400" },
       { label: "auth:disabledUsers", icon: UserRoundX, color: "text-destructive" },
     ].map(({ label, icon: Icon, color }, index) => (
       <div key={label} className="cyber-card flex items-center gap-3 p-4">
@@ -84,11 +90,12 @@ export function UserManagement() {
     setResult(null);
     if (query.trim() !== search) return;
     let active = true;
-    void getUsers({
-      skip: (page - 1) * pageSize, limit: pageSize, search: search || undefined,
-      role: role === "admin" || role === "member" ? role : undefined,
-      is_active: status === "all" ? undefined : status === "active",
-    }).then(data => {
+    const params: UserFilters = { skip: (page - 1) * pageSize, limit: pageSize };
+    if (search) params.search = search;
+    if (role === "admin" || role === "member") params.role = role;
+    if (status === "active" || status === "disabled") params.is_active = status === "active";
+    if (status === "pending") params.approval_status = "pending";
+    void getUsers(params).then(data => {
       if (!active) return;
       const lastPage = Math.max(1, Math.ceil(data.total / pageSize));
       if (page > lastPage) setPage(lastPage);
@@ -141,6 +148,7 @@ export function UserManagement() {
             <SelectItem value="all">{t("auth:allStatuses")}</SelectItem>
             <SelectItem value="active">{t("auth:active")}</SelectItem>
             <SelectItem value="disabled">{t("auth:disabled")}</SelectItem>
+            <SelectItem value="pending">{t("auth:pendingApproval")}</SelectItem>
           </SelectContent>
         </Select>
         <Button className="cyber-btn-primary" onClick={() => setAction({ kind: "create" })}>
@@ -161,6 +169,7 @@ export function UserManagement() {
             {result.users.map(target => {
               const self = target.id === user?.id;
               const name = target.full_name || target.username || target.email || target.id;
+              const pending = target.approval_status === "pending";
               return <tr key={target.id} className="hover:bg-muted/40 motion-safe:transition-colors">
                 <td className="px-4 py-3"><div className="flex items-center gap-3">
                   <Avatar className="size-9">
@@ -175,9 +184,19 @@ export function UserManagement() {
                   </div>
                 </div></td>
                 <td className="px-4"><Badge className={target.role === "admin" ? "cyber-badge-primary" : "cyber-badge-muted"}>{t(roles[target.role])}</Badge></td>
-                <td className="px-4"><Badge className={target.is_active ? "cyber-badge-success" : "cyber-badge-danger"}>{t(target.is_active ? "auth:active" : "auth:disabled")}</Badge></td>
+                <td className="px-4"><div className="flex flex-wrap gap-1">
+                  {pending && <Badge className="cyber-badge-warning">{t("auth:pendingApproval")}</Badge>}
+                  <Badge className={target.is_active ? "cyber-badge-success" : "cyber-badge-danger"}>
+                    {t(target.is_active ? "auth:active" : "auth:disabled")}
+                  </Badge>
+                </div></td>
                 <td className="whitespace-nowrap px-4 text-muted-foreground">{new Date(target.created_at).toLocaleDateString(uiLocale())}</td>
                 <td className="px-4"><div className="flex justify-end gap-1">
+                  {pending && <Button variant="ghost" size="icon" title={t("auth:approveUser")} aria-label={t("auth:approveUser")}
+                    className="cyber-btn-ghost size-9 text-amber-700 [&_svg]:size-4 dark:text-amber-400"
+                    onClick={() => setAction({ kind: "approve", target })}>
+                    <UserCheck />
+                  </Button>}
                   {([
                     ["edit", Pencil, "auth:editUser"],
                     ["password", KeyRound, "auth:resetPassword"],
@@ -221,6 +240,24 @@ export function UserManagement() {
         </AlertDialogContent>
       </AlertDialog> : action.kind === "delete" ?
       <DeleteUserDialog {...dialogProps} target={action.target} disable={() => setAction({ kind: "toggle", target: action.target })} /> :
+      action.kind === "approve" ?
+      <AlertDialog open onOpenChange={close}>
+        <AlertDialogContent className="cyber-dialog motion-reduce:animate-none">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("auth:approveUser")}</AlertDialogTitle>
+            <AlertDialogDescription className="break-words">
+              {t("auth:confirmApprove", { email: action.target.email || action.target.username || "" })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="cyber-btn-outline" disabled={busy}>{t("common:cancel")}</AlertDialogCancel>
+            <AlertDialogAction className="cyber-btn-primary" disabled={busy} onClick={event => {
+              event.preventDefault();
+              void save(() => approveUser(action.target.id), "auth:userApproved");
+            }}>{t("auth:approveUser")}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog> :
       <UserEditor {...dialogProps} action={action} self={action.target?.id === user?.id} />
     )}
   </>;
@@ -292,18 +329,21 @@ function UserEditor({ action, self, busy, close, save }: DialogProps & { action:
           {kind !== "password" && <>
             <Label className="grid gap-2">{t("auth:name")}<Input className="cyber-input" name="name" required defaultValue={target?.full_name} /></Label>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Label className="grid gap-2">{t("auth:username")}
+              <div className="grid content-start gap-2">
+                <Label htmlFor="user-form-username">{t("auth:username")}</Label>
                 <Input
+                  id="user-form-username"
                   className="cyber-input"
                   name="username"
                   required={kind === "create"}
                   disabled={kind === "edit"}
+                  placeholder={kind === "create" ? t("auth:usernamePlaceholder") : undefined}
                   title={kind === "edit" ? t("auth:usernameCannotBeChanged") : undefined}
                   defaultValue={target?.username ?? ""}
                   autoComplete="off"
                 />
                 {kind === "edit" && <span className="text-xs text-muted-foreground">{t("auth:usernameCannotBeChanged")}</span>}
-              </Label>
+              </div>
               <Label className="grid gap-2">{t("auth:emailOptional")}<Input className="cyber-input" name="email" type="email" defaultValue={target?.email ?? ""} /></Label>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -383,7 +423,8 @@ function DeleteUserDialog({ target, disable, busy, close, save }: DialogProps & 
         active.push(...users);
         if (active.length >= total || !users.length) break;
       }
-      setOptions(active.filter(user => user.id !== target.id && user.is_active));
+      setOptions(active.filter(user =>
+        user.id !== target.id && user.is_active && user.approval_status !== "pending"));
     } catch {
       setFailed(true);
     } finally {

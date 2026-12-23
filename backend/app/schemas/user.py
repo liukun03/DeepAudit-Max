@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, model_validator
 
 from app.core.permissions import SystemRole
@@ -10,9 +12,9 @@ def _normalize_username(value: str | None) -> str | None:
         return None
     username = value.strip()
     if not username:
-        raise ValueError("用户名不能为空")
+        raise ValueError("用户名（工号）不能为空")
     if len(username) > 100:
-        raise ValueError("用户名不能超过 100 个字符")
+        raise ValueError("用户名（工号）不能超过 100 个字符")
     return username
 
 
@@ -36,6 +38,17 @@ class UserBase(BaseModel):
         return value
 
 
+class UserSummary(BaseModel):
+    """Minimal user identity that is safe to embed in shared task responses."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    username: str | None = None
+    email: str | None = None
+    full_name: str | None = None
+
+
 def _validate_password(password: str, minimum: int) -> str:
     if len(password.strip()) < minimum or len(password.encode("utf-8")) > 72:
         raise ValueError(f"密码至少需要 {minimum} 个非空白字符，且不能超过 72 个 UTF-8 字节")
@@ -52,7 +65,7 @@ class UserCreate(UserBase):
     @model_validator(mode="after")
     def require_login_identifier(self):
         if not self.username and not self.email:
-            raise ValueError("用户名和邮箱至少填写一项")
+            raise ValueError("用户名（工号）和邮箱至少填写一项")
         return self
 
     @field_validator("password")
@@ -77,6 +90,7 @@ class UserInDBBase(UserBase):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    approval_status: Literal["pending", "approved"] = "approved"
     must_change_password: bool = False
     created_at: object | None = None
     updated_at: object | None = None

@@ -8,6 +8,15 @@ import { useTranslation } from "react-i18next";
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '@/shared/api/serverClient';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -24,6 +33,7 @@ export default function Register() {
   const [loading, setLoading] = useState(false);
   const [registrationEnabled, setRegistrationEnabled] = useState(true);
   const [checkingRegistration, setCheckingRegistration] = useState(true);
+  const [approvalPending, setApprovalPending] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -39,12 +49,17 @@ export default function Register() {
     e.preventDefault();
     setLoading(true);
     try {
-      await apiClient.post('/auth/register', {
+      const { data } = await apiClient.post<{ approval_status?: string }>('/auth/register', {
         username,
         email: email || undefined,
         password,
         full_name: fullName,
       });
+      if (data.approval_status === 'pending') {
+        setApprovalPending(true);
+        setLoading(false);
+        return;
+      }
       toast.success(translate("auth:accountCreatedSignInToContinue"));
       navigate('/login');
     } catch (error: any) {
@@ -210,6 +225,9 @@ export default function Register() {
                   required
                   className="h-12 font-mono cyber-bg-elevated border-border/50 text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:ring-0"
                 />
+                <p className="text-xs text-muted-foreground">
+                  {translate("auth:usernameEmployeeIdHint")}
+                </p>
               </div>
 
               <div className="space-y-2">
@@ -293,6 +311,28 @@ export default function Register() {
           </p>
         </div>
       </div>
+
+      <AlertDialog
+        open={approvalPending}
+        onOpenChange={open => {
+          setApprovalPending(open);
+          if (!open) navigate('/login');
+        }}
+      >
+        <AlertDialogContent className="cyber-card border-border cyber-dialog w-[calc(100%-2rem)]">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{translate("auth:approvalPendingTitle")}</AlertDialogTitle>
+            <AlertDialogDescription className="break-words">
+              {translate("auth:approvalPendingMessage")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogAction className="cyber-btn-primary">
+              {translate("auth:approvalPendingConfirm")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

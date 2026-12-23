@@ -7,7 +7,7 @@ export default {
   "myProjects": "我的项目",
   "members": "成员",
   "addMember": "添加成员",
-  "memberQuery": "搜索姓名、用户名或输入邮箱",
+  "memberQuery": "搜索姓名、用户名（工号）或输入邮箱",
   "memberRole": "项目角色",
   "memberRoleFor": "{{name}} 的项目角色",
   "joined": "加入于 {{date}}",

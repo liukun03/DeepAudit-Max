@@ -24,6 +24,7 @@ def _make_user(
     is_superuser=False,
     role="member",
     user_id="test-uuid-1234",
+    approval_status="approved",
 ):
     """Create a mock User ORM object."""
     user = MagicMock()
@@ -34,6 +35,7 @@ def _make_user(
     user.is_active = is_active
     user.is_superuser = is_superuser
     user.role = role
+    user.approval_status = approval_status
     user.phone = None
     user.avatar_url = None
     user.github_username = None
@@ -180,6 +182,22 @@ class TestLoginEndpoint:
                 await login(db=db, form_data=form)
             assert exc_info.value.status_code == 400
 
+    @pytest.mark.asyncio
+    async def test_pending_approval_user_raises_400(self):
+        user = _make_user(approval_status="pending")
+        db = _mock_db(user_query_result=user)
+        form = MagicMock()
+        form.username = "user@example.com"
+        form.password = "correct-password"
+
+        with patch(
+            "app.api.v1.endpoints.auth.security.verify_password", return_value=True
+        ):
+            with pytest.raises(HTTPException) as exc_info:
+                await login(db=db, form_data=form)
+            assert exc_info.value.status_code == 400
+            assert exc_info.value.detail == "账号正在等待管理员审批，审批通过后方可登录"
+
 
 # ===================================================================
 # 3. register endpoint
@@ -193,6 +211,10 @@ class TestRegisterEndpoint:
         monkeypatch.setattr(
             "app.api.v1.endpoints.auth.get_public_registration_enabled",
             AsyncMock(return_value=True),
+        )
+        monkeypatch.setattr(
+            "app.api.v1.endpoints.auth.get_registration_approval_required",
+            AsyncMock(return_value=False),
         )
 
     @pytest.mark.asyncio
@@ -216,8 +238,33 @@ class TestRegisterEndpoint:
         assert result.email == "new@example.com"
         assert result.full_name == "New User"
         assert result.is_active is True
+        assert result.approval_status == "approved"
         db.add.assert_called_once()
         db.commit.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_registration_is_pending_when_approval_required(self, monkeypatch):
+        monkeypatch.setattr(
+            "app.api.v1.endpoints.auth.get_registration_approval_required",
+            AsyncMock(return_value=True),
+        )
+        db = _mock_db(user_query_result=None)
+        user_in = RegisterRequest(
+            username="pending-user",
+            email="pending@example.com",
+            password="password123",
+            full_name="Pending User",
+        )
+
+        with patch(
+            "app.api.v1.endpoints.auth.security.get_password_hash",
+            return_value="hashed_pending",
+        ):
+            result = await register(db=db, user_in=user_in)
+
+        assert result.approval_status == "pending"
+        assert result.is_active is True
+        assert result.role == "member"
 
     @pytest.mark.asyncio
     async def test_duplicate_email_raises_400(self):

@@ -9,6 +9,13 @@ export interface Option {
 }
 
 // 用户相关类型
+export interface UserSummary {
+  id: string;
+  username?: string | null;
+  email?: string | null;
+  full_name?: string | null;
+}
+
 export interface Profile {
   id: string;
   username?: string | null;
@@ -30,6 +37,7 @@ export interface UserRecord extends Profile {
   full_name: string;
   is_superuser: boolean;
   is_active: boolean;
+  approval_status?: "pending" | "approved";
 }
 
 export interface MemberCandidate {
@@ -111,7 +119,7 @@ export interface AuditTask {
   created_by: string;
   created_at: string;
   project?: Project;
-  creator?: Profile;
+  creator?: UserSummary | null;
 }
 
 export interface AuditIssue {

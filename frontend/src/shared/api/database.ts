@@ -161,6 +161,10 @@ export const api = {
     await apiClient.post(`/tasks/${id}/cancel`);
   },
 
+  async deleteAuditTask(id: string): Promise<void> {
+    await apiClient.delete(`/tasks/${id}`);
+  },
+
   // ==================== AuditIssue 相关方法 ====================
 
   async getAuditIssues(taskId: string): Promise<AuditIssue[]> {
@@ -330,12 +334,21 @@ export const api = {
     return res.data;
   },
 
-  async getSystemSettings(): Promise<{ publicRegistrationEnabled: boolean }> {
+  async getSystemSettings(): Promise<{
+    publicRegistrationEnabled: boolean;
+    registrationApprovalRequired: boolean;
+  }> {
     const res = await apiClient.get('/config/system-settings');
     return res.data;
   },
 
-  async updateSystemSettings(settings: { publicRegistrationEnabled: boolean }): Promise<{ publicRegistrationEnabled: boolean }> {
+  async updateSystemSettings(settings: {
+    publicRegistrationEnabled?: boolean;
+    registrationApprovalRequired?: boolean;
+  }): Promise<{
+    publicRegistrationEnabled: boolean;
+    registrationApprovalRequired: boolean;
+  }> {
     const res = await apiClient.put('/config/system-settings', settings);
     return res.data;
   },

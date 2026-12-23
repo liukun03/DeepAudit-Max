@@ -273,8 +273,12 @@ export default {
   "registrationDisabledHint": "Self-registration is disabled; only administrators can create users",
   "registrationEnabledStatus": "Registration open",
   "registrationDisabledStatus": "Registration closed",
-  "registrationOpenHint": "When enabled, the sign-in page shows a registration link. New accounts use the password entered during registration and follow the same validation as administrator-created users (unique username and email, optional email) with the member role.",
+  "registrationOpenHint": "When enabled, the sign-in page shows a registration link. New accounts use the password entered during registration and follow the same validation as administrator-created users (unique username/employee ID and email, optional email) with the member role.",
   "registrationClosedHint": "When disabled, registration links are hidden and direct registration requests are rejected.",
+  "registrationApproval": "Require administrator approval after registration",
+  "registrationApprovalHint": "When enabled, new registrations must be approved by an administrator in user management before signing in. When disabled, registrations can sign in immediately.",
+  "registrationApprovalEnabledStatus": "Approval required",
+  "registrationApprovalDisabledStatus": "No approval required",
   "registrationSettingSaved": "Registration settings updated",
   "registrationSettingSaveFailed": "Could not save registration settings: {{value1}}",
   "registrationSettingLoadFailed": "Could not load registration settings"

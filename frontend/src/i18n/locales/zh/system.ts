@@ -273,8 +273,12 @@ export default {
   "registrationDisabledHint": "当前已关闭自助注册，仅管理员可在用户管理中创建账号",
   "registrationEnabledStatus": "已开放注册",
   "registrationDisabledStatus": "已关闭注册",
-  "registrationOpenHint": "开放后登录页会显示注册入口；新账号使用注册时填写的密码，字段与管理员创建用户流程一致（用户名、邮箱唯一校验，邮箱选填），角色为普通成员。",
+  "registrationOpenHint": "开放后登录页会显示注册入口；新账号使用注册时填写的密码，字段与管理员创建用户流程一致（用户名（工号）、邮箱唯一校验，邮箱选填），角色为普通成员。",
   "registrationClosedHint": "关闭后登录页隐藏注册入口，外部访问注册页面也会被拒绝。",
+  "registrationApproval": "注册后需要管理员审批",
+  "registrationApprovalHint": "开启后，新注册账号需由管理员在用户管理中审批通过后方可登录；关闭后注册成功即可直接登录。",
+  "registrationApprovalEnabledStatus": "需要审批",
+  "registrationApprovalDisabledStatus": "无需审批",
   "registrationSettingSaved": "注册设置已更新",
   "registrationSettingSaveFailed": "保存注册设置失败: {{value1}}",
   "registrationSettingLoadFailed": "加载注册设置失败"

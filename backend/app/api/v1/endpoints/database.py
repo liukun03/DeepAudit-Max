@@ -695,7 +695,7 @@ async def import_database(
 
             imported_count["config"] = 1
 
-        # 6. 导入多模型配置（保留所属关系在当前用户名下）
+        # 6. 导入多模型配置（保留所属关系在当前用户账号下）
         incoming_profiles = data.get("llm_configs", [])
         if incoming_profiles is not None:
             if not isinstance(incoming_profiles, list):

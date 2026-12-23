@@ -16,11 +16,14 @@ from sqlalchemy.future import select
 from app.core import security
 from app.core.config import settings
 from app.db.session import get_db
-from app.models.user import User
+from app.models.user import APPROVAL_STATUS_APPROVED, APPROVAL_STATUS_PENDING, User
 from app.schemas.token import Token
 from app.schemas.user import DEFAULT_INITIAL_PASSWORD
 from app.schemas.user import User as UserSchema
-from app.services.system_settings import get_public_registration_enabled
+from app.services.system_settings import (
+    get_public_registration_enabled,
+    get_registration_approval_required,
+)
 
 router = APIRouter()
 
@@ -63,7 +66,7 @@ class RegisterRequest(BaseModel):
     @model_validator(mode="after")
     def require_login_identifier(self):
         if not self.username and not self.email:
-            raise ValueError("用户名和邮箱至少填写一项")
+            raise ValueError("用户名（工号）和邮箱至少填写一项")
         return self
 
 @router.post("/login", response_model=Token)
@@ -74,7 +77,7 @@ async def login(
 ) -> Any:
     """
     OAuth2 compatible token login, get an access token for future requests.
-    Username field accepts either the username or the email address.
+    Username field accepts either the employee-ID username or the email address.
     """
     client_ip = request.client.host if request is not None and request.client else "unknown"
     _limit_login(client_ip, form_data.username)
@@ -90,9 +93,13 @@ async def login(
     user = result.scalars().first()
 
     if not user or not await asyncio.to_thread(security.verify_password, form_data.password, user.hashed_password):
-        raise HTTPException(status_code=400, detail="用户名/邮箱或密码错误")
+        raise HTTPException(status_code=400, detail="用户名（工号）或邮箱和密码错误")
     elif not user.is_active:
         raise HTTPException(status_code=400, detail="用户已被禁用")
+    elif getattr(user, "approval_status", APPROVAL_STATUS_APPROVED) == APPROVAL_STATUS_PENDING:
+        raise HTTPException(
+            status_code=400, detail="账号正在等待管理员审批，审批通过后方可登录"
+        )
 
     access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     return {
@@ -114,13 +121,14 @@ async def register(
     """
     if not await get_public_registration_enabled(db):
         raise HTTPException(status_code=403, detail="公开注册已关闭，请联系管理员创建账户")
+    approval_required = await get_registration_approval_required(db)
     email = user_in.email.strip() if user_in.email else None
     email = email or None
     username = user_in.username.strip() if user_in.username else None
     if not username and email:
         username = email.split("@", 1)[0].strip() or "user"
     if not username:
-        raise HTTPException(status_code=400, detail="用户名不能为空")
+        raise HTTPException(status_code=400, detail="用户名（工号）不能为空")
     conditions = [func.lower(User.username) == username.lower()]
     if email:
         conditions.append(func.lower(User.email) == email.lower())
@@ -128,7 +136,7 @@ async def register(
     existing_user = result.scalars().first()
     if existing_user is not None:
         existing_email = (getattr(existing_user, "email", None) or "").lower()
-        detail = "该邮箱已被注册" if email and existing_email == email.lower() else "该用户名已被占用"
+        detail = "该邮箱已被注册" if email and existing_email == email.lower() else "该用户名（工号）已被占用"
         raise HTTPException(status_code=400, detail=detail)
 
     password = user_in.password or DEFAULT_INITIAL_PASSWORD
@@ -142,6 +150,9 @@ async def register(
         is_active=True,
         is_superuser=False,
         role="member",
+        approval_status=(
+            APPROVAL_STATUS_PENDING if approval_required else APPROVAL_STATUS_APPROVED
+        ),
     )
     db.add(db_user)
     await db.commit()

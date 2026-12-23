@@ -9,7 +9,7 @@ from app.core import security
 from app.core.config import settings
 from app.core.permissions import require_system_admin
 from app.db.session import get_db
-from app.models.user import User
+from app.models.user import APPROVAL_STATUS_APPROVED, APPROVAL_STATUS_PENDING, User
 from app.schemas import token as token_schema
 
 reusable_oauth2 = OAuth2PasswordBearer(tokenUrl=f"{settings.API_V1_STR}/auth/login")
@@ -46,6 +46,11 @@ async def get_current_user(
         raise HTTPException(status_code=404, detail="用户不存在")
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="用户已被禁用")
+    if getattr(user, "approval_status", APPROVAL_STATUS_APPROVED) == APPROVAL_STATUS_PENDING:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="账号正在等待管理员审批，审批通过后方可登录",
+        )
     if request is not None and getattr(user, "must_change_password", False) is True:
         if not request.url.path.rstrip("/").endswith("/users/me"):
             raise HTTPException(

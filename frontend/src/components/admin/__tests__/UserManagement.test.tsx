@@ -16,18 +16,23 @@ const member: UserRecord = {
   username: "member", email: "member@example.org", phone: "555-1234",
 };
 const disabled = { ...member, id: "inactive", username: "offline", full_name: "Offline", email: "disabled@example.org", is_active: false };
+const pending = {
+  ...member, id: "pending", username: "pending", full_name: "Pending User",
+  email: "pending@example.org", approval_status: "pending" as const,
+};
 const auth = { user: me, refreshUser: vi.fn().mockResolvedValue(undefined), logout: vi.fn() };
 vi.mock("@/shared/context/AuthContext", () => ({ useAuth: () => auth }));
 
 let rows: UserRecord[];
 beforeEach(async () => {
   await i18n.changeLanguage("en");
-  rows = [me, member, disabled];
+  rows = [me, member, pending, disabled];
   vi.spyOn(apiClient, "get").mockImplementation(async (_path, config) => {
-    const { search, role, is_active, skip = 0, limit } = config?.params;
+    const { search, role, is_active, approval_status, skip = 0, limit } = config?.params;
     const matches = rows.filter(row =>
       (!search || (row.email || "").includes(search) || (row.username || "").includes(search)) && (!role || row.role === role) &&
-      (is_active === undefined || row.is_active === is_active));
+      (is_active === undefined || row.is_active === is_active) &&
+      (approval_status === undefined || (row.approval_status || "approved") === approval_status));
     return { data: { users: matches.slice(skip, skip + limit), skip, limit, total: matches.length } };
   });
 });
@@ -55,8 +60,9 @@ it("pages, filters by role and status, debounces searches and keeps summary coun
     ...member, id: String(i), full_name: "Test " + i, email: `test${i}@example.org`,
   })));
   const user = await open();
-  expect(screen.getByText("Total users").nextElementSibling).toHaveTextContent("21");
+  expect(screen.getByText("Total users").nextElementSibling).toHaveTextContent("22");
   expect(screen.getByText("Admins").nextElementSibling).toHaveTextContent("1");
+  expect(screen.getByText("Pending approvals").nextElementSibling).toHaveTextContent("1");
   expect(screen.getByText("Disabled users").nextElementSibling).toHaveTextContent("1");
   expect(row(member.email).getByText("555-1234")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Next" }));
@@ -70,7 +76,7 @@ it("pages, filters by role and status, debounces searches and keeps summary coun
     params: { search: "disabled@", role: "member", is_active: false, skip: 0, limit: 20 },
   });
   expect(screen.queryByText(me.email)).toBeNull();
-  expect(screen.getByText("Total users").nextElementSibling).toHaveTextContent("21");
+  expect(screen.getByText("Total users").nextElementSibling).toHaveTextContent("22");
 });
 
 it("creates an inactive admin without a manual password and allows an empty email", async () => {
@@ -79,7 +85,7 @@ it("creates an inactive admin without a manual password and allows an empty emai
   await user.click(screen.getByRole("button", { name: "Create user" }));
   const dialog = within(screen.getByRole("dialog"));
   await user.type(dialog.getByLabelText("Name"), "New User");
-  await user.type(dialog.getByLabelText("Username"), "newuser");
+  await user.type(dialog.getByLabelText("Username (Employee ID)"), "newuser");
   await user.type(dialog.getByLabelText("Phone (optional)"), "123456");
   expect(dialog.queryByLabelText("Password")).toBeNull();
   expect(dialog.getByText(/Qzyh@123/)).toBeVisible();
@@ -203,4 +209,34 @@ it("keeps backend protection errors visible and leaves the dialog open for corre
   await waitFor(() => expect(error).toHaveBeenCalledWith("Last active administrator"));
   expect(screen.getByRole("dialog")).toBeVisible();
   expect(screen.queryByText("Disable instead")).toBeNull();
+});
+
+it("filters pending registrations and lets an administrator approve them", async () => {
+  const post = vi.spyOn(apiClient, "post").mockImplementation(async url => {
+    if (url === `/users/${pending.id}/approve`) {
+      rows = rows.map(item => item.id === pending.id ? { ...item, approval_status: "approved" } : item);
+      return { data: { ...pending, approval_status: "approved" } };
+    }
+    throw new Error(`Unexpected POST ${url}`);
+  });
+  const success = vi.spyOn(toast, "success");
+  const user = await open();
+
+  await choose(screen, "Status", "Pending approval");
+  await waitFor(() => expect(apiClient.get).toHaveBeenLastCalledWith("/users/", {
+    params: { skip: 0, limit: 20, approval_status: "pending" },
+  }));
+  await waitFor(() => expect(screen.queryByText(member.email)).toBeNull());
+  const pendingRow = row(pending.email);
+  expect(pendingRow.getByText("Pending approval")).toBeVisible();
+
+  await user.click(pendingRow.getByRole("button", { name: "Approve" }));
+  const dialog = within(await screen.findByRole("alertdialog"));
+  expect(dialog.getByText(/lets pending@example.org sign in/)).toBeVisible();
+  await user.click(dialog.getByRole("button", { name: "Approve" }));
+
+  await waitFor(() => expect(post).toHaveBeenCalledWith(`/users/${pending.id}/approve`));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  expect(success).toHaveBeenCalledWith("User approved");
+  expect(await screen.findByText("No matching users")).toBeVisible();
 });

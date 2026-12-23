@@ -7,6 +7,7 @@ export interface UserFilters {
   search?: string;
   role?: UserRecord["role"];
   is_active?: boolean;
+  approval_status?: UserRecord["approval_status"];
 }
 
 export interface UserPage {
@@ -44,6 +45,10 @@ export async function updateUser(id: string, input: UpdateUserInput) {
 
 export async function toggleUserStatus(id: string) {
   return (await apiClient.post<UserRecord>(`/users/${id}/toggle-status`)).data;
+}
+
+export async function approveUser(id: string) {
+  return (await apiClient.post<UserRecord>(`/users/${id}/approve`)).data;
 }
 
 export async function deleteUser(id: string, reassignTo?: string) {
