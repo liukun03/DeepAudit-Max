@@ -246,183 +246,213 @@ export default function PromptManager() {
     );
   }
 
+  const templateStats = [
+    {
+      label: translate("rulesPrompts:totalTemplates"),
+      value: templates.length,
+      icon: FileText,
+      tone: "text-primary",
+    },
+    {
+      label: translate("rulesPrompts:systemTemplates"),
+      value: templates.filter(t => t.is_system).length,
+      icon: Shield,
+      tone: "text-sky-600 dark:text-sky-400",
+    },
+    {
+      label: translate("rulesPrompts:customTemplates"),
+      value: templates.filter(t => !t.is_system).length,
+      icon: Sparkles,
+      tone: "text-emerald-600 dark:text-emerald-400",
+    },
+    {
+      label: translate("rulesPrompts:enabled"),
+      value: templates.filter(t => t.is_active).length,
+      icon: Activity,
+      tone: "text-amber-600 dark:text-amber-400",
+    },
+  ];
+
   return (
-    <div className="space-y-6 p-6 cyber-bg-elevated min-h-screen font-mono relative">
+    <div className="relative min-h-screen p-4 font-mono cyber-bg-elevated sm:p-6">
       {/* Grid background */}
       <div className="absolute inset-0 cyber-grid-subtle pointer-events-none" />
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 relative z-10">
-        <div className="cyber-card p-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="stat-label">{translate("rulesPrompts:totalTemplates")}</p>
-              <p className="stat-value text-primary">{templates.length}</p>
+      <div className="relative z-10 mx-auto w-full max-w-[1600px] space-y-4">
+        <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+          <div className="min-w-0 max-md:pl-12">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-primary/30 bg-primary/10 text-primary">
+                <Terminal className="h-4 w-4" />
+              </span>
+              <h1 className="break-words text-xl font-bold uppercase tracking-wider text-foreground sm:text-2xl">
+                {translate("rulesPrompts:promptTemplates")}
+              </h1>
             </div>
-            <div className="stat-icon text-primary">
-              <FileText className="w-6 h-6" />
-            </div>
+            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
+              {translate("rulesPrompts:promptManagerDescription")}
+            </p>
           </div>
-        </div>
+          <Button
+            onClick={() => { resetForm(); setShowCreateDialog(true); }}
+            className="cyber-btn-primary h-10 w-full shrink-0 sm:h-9 sm:w-auto"
+          >
+            <Plus className="mr-2 h-4 w-4" />
+            {translate("rulesPrompts:newTemplate")}
+          </Button>
+        </header>
 
-        <div className="cyber-card p-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="stat-label">{translate("rulesPrompts:systemTemplates")}</p>
-              <p className="stat-value text-sky-600 dark:text-sky-400">{templates.filter(t => t.is_system).length}</p>
-            </div>
-            <div className="stat-icon text-sky-600 dark:text-sky-400">
-              <Shield className="w-6 h-6" />
-            </div>
-          </div>
-        </div>
-
-        <div className="cyber-card p-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="stat-label">{translate("rulesPrompts:customTemplates")}</p>
-              <p className="stat-value text-emerald-600 dark:text-emerald-400">{templates.filter(t => !t.is_system).length}</p>
-            </div>
-            <div className="stat-icon text-emerald-600 dark:text-emerald-400">
-              <Sparkles className="w-6 h-6" />
-            </div>
-          </div>
-        </div>
-
-        <div className="cyber-card p-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="stat-label">{translate("rulesPrompts:enabled")}</p>
-              <p className="stat-value text-amber-600 dark:text-amber-400">{templates.filter(t => t.is_active).length}</p>
-            </div>
-            <div className="stat-icon text-amber-600 dark:text-amber-400">
-              <Activity className="w-6 h-6" />
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Action Bar */}
-      <div className="cyber-card p-0 relative z-10">
-        <div className="cyber-card-header">
-          <Terminal className="w-5 h-5 text-primary" />
-          <h3 className="text-lg font-bold uppercase tracking-wider text-foreground">{translate("rulesPrompts:promptTemplates")}</h3>
-          <div className="ml-auto">
-            <Button onClick={() => { resetForm(); setShowCreateDialog(true); }} className="cyber-btn-primary h-9">
-              <Plus className="w-4 h-4 mr-2" />
-              {translate("rulesPrompts:newTemplate")}
-            </Button>
-          </div>
-        </div>
-      </div>
-
-      {/* Templates Grid */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3 relative z-10">
-        {templates.length === 0 ? (
-          <div className="col-span-full cyber-card p-16">
-            <div className="empty-state">
-              <FileText className="empty-state-icon" />
-              <p className="empty-state-title">{translate("rulesPrompts:noPromptTemplatesYet")}</p>
-              <p className="empty-state-description">{translate("rulesPrompts:selectNewTemplateToCreateACustomPrompt")}</p>
-              <Button className="cyber-btn-primary h-12 px-8 mt-6" onClick={() => { resetForm(); setShowCreateDialog(true); }}>
-                <Plus className="w-5 h-5 mr-2" />
-                {translate("rulesPrompts:createTemplate")}
-              </Button>
-            </div>
-          </div>
-        ) : (
-          templates.map(template => {
-            const TemplateIcon = getTemplateIcon(template.template_type);
+        <div className="cyber-card grid grid-cols-2 gap-px overflow-hidden bg-border sm:grid-cols-4">
+          {templateStats.map(stat => {
+            const StatIcon = stat.icon;
             return (
-              <div key={template.id} className={`cyber-card p-0 ${!template.is_active ? 'opacity-60' : ''}`}>
-                {/* Template Header */}
-                <div className="p-5 border-b border-border">
-                  <div className="flex items-start justify-between mb-3">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 bg-muted border border-border flex items-center justify-center rounded">
-                        <TemplateIcon className="w-5 h-5 text-muted-foreground" />
-                      </div>
-                      <div>
-                        <h3 className="font-bold text-base text-foreground uppercase">{template.name}</h3>
-                        <p className="text-xs text-muted-foreground line-clamp-1">{template.description}</p>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    {template.is_system && <Badge className="cyber-badge-info">{translate("common:system")}</Badge>}
-                    {template.is_default && <Badge className="cyber-badge-success">{translate("rulesPrompts:default")}</Badge>}
-                    <Badge className="cyber-badge-muted">{TEMPLATE_TYPES.find(t => t.value === template.template_type)?.label}</Badge>
-                    {isAdmin && template.is_system && (
-                      <div className={`ml-auto flex items-center gap-2 rounded-full border px-2.5 py-1 ${
-                        template.is_active
-                          ? "border-emerald-500/40 bg-emerald-500/10"
-                          : "border-border bg-muted/50"
-                      }`}>
-                        <span className={`font-mono text-[11px] font-bold uppercase tracking-wide ${
-                          template.is_active
-                            ? "text-emerald-700 dark:text-emerald-400"
-                            : "text-muted-foreground"
-                        }`}>
-                          {translate(template.is_active ? "system:enabledLabel" : "system:disabledLabel")}
-                        </span>
-                        <Switch checked={template.is_active} disabled={updating}
-                          aria-label={translate("rulesPrompts:toggleTemplate", { name: template.name })}
-                          onCheckedChange={() => changeSystemSetting(template, "toggle")} />
-                      </div>
-                    )}
-                  </div>
+              <div key={stat.label} className="flex min-w-0 items-center gap-3 bg-card px-3 py-3 sm:px-4">
+                <div className={`hidden h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 sm:flex ${stat.tone}`}>
+                  <StatIcon className="h-4 w-4" />
                 </div>
-
-                {/* Template Content Preview */}
-                <div className="p-4">
-                  <div
-                    className="cyber-bg-elevated p-3 border border-border font-mono mb-4 cursor-pointer hover:border-primary/40 transition-colors rounded"
-                    onClick={() => openViewDialog(template)}
-                    title={translate("rulesPrompts:clickToViewFullContent")}
-                  >
-                    <p className="text-xs leading-relaxed text-slate-800 dark:text-emerald-400 line-clamp-3 break-words">
-                      {template.content_zh || template.content_en || translate("rulesPrompts:noContent")}
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center justify-between gap-1">
-                    <div className="flex gap-1">
-                      <Button variant="ghost" size="sm" onClick={() => openViewDialog(template)} className="cyber-btn-ghost h-8 px-2">
-                        <FileText className="w-4 h-4 mr-1" />
-                        {translate("rulesPrompts:view")}
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={() => openTestDialog(template)} className="cyber-btn-ghost h-8 px-2">
-                        <Play className="w-4 h-4 mr-1" />
-                        {translate("common:test")}
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={() => copyToClipboard(template.content_zh || template.content_en || '')} className="cyber-btn-ghost h-8 px-2">
-                        <Copy className="w-4 h-4 mr-1" />
-                        {translate("common:copy")}
-                      </Button>
-                    </div>
-                    <div className="flex gap-1">
-                      {isAdmin && !template.is_default && (
-                        <Button variant="ghost" size="sm" disabled={updating || !template.is_active}
-                          className="cyber-btn-ghost h-8 px-2" onClick={() => changeSystemSetting(template, "default")}>
-                          {translate("rulesPrompts:setDefault")}
-                        </Button>
-                      )}
-                      {!template.is_system && (
-                        <>
-                          <Button variant="ghost" size="icon" onClick={() => openEditDialog(template)} className="cyber-btn-ghost h-8 w-8">
-                            <Edit className="w-4 h-4" />
-                          </Button>
-                          <Button variant="ghost" size="icon" onClick={() => handleDelete(template.id)} className="h-8 w-8 hover:bg-rose-500/20 hover:text-rose-400">
-                            <Trash2 className="w-4 h-4" />
-                          </Button>
-                        </>
-                      )}
-                    </div>
-                  </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase leading-tight tracking-wider text-muted-foreground">
+                    {stat.label}
+                  </p>
+                  <p className={`mt-1 text-xl font-bold leading-none ${stat.tone}`}>{stat.value}</p>
                 </div>
               </div>
             );
-          })
-        )}
+          })}
+        </div>
+
+        {/* Templates Grid */}
+        <div className="grid gap-3 xl:grid-cols-2">
+          {templates.length === 0 ? (
+            <div className="cyber-card col-span-full px-6 py-14">
+              <div className="empty-state">
+                <FileText className="empty-state-icon" />
+                <p className="empty-state-title">{translate("rulesPrompts:noPromptTemplatesYet")}</p>
+                <p className="empty-state-description">{translate("rulesPrompts:selectNewTemplateToCreateACustomPrompt")}</p>
+                <Button className="cyber-btn-primary mt-6 h-11 px-6" onClick={() => { resetForm(); setShowCreateDialog(true); }}>
+                  <Plus className="mr-2 h-4 w-4" />
+                  {translate("rulesPrompts:createTemplate")}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            templates.map(template => {
+              const TemplateIcon = getTemplateIcon(template.template_type);
+              const templateTypeLabel = TEMPLATE_TYPES.find(t => t.value === template.template_type)?.label;
+              return (
+                <article key={template.id} className={`cyber-card flex min-w-0 flex-col p-0 ${!template.is_active ? 'opacity-60' : ''}`}>
+                  <div className="border-b border-border p-4 sm:p-5">
+                    <div className="flex items-start gap-3">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-border bg-muted">
+                        <TemplateIcon className="h-5 w-5 text-muted-foreground" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <h3 className="break-words text-base font-bold leading-snug text-foreground">{template.name}</h3>
+                        <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                          {template.description || translate("rulesPrompts:noDescription")}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                      {template.is_system && <Badge className="cyber-badge-info shrink-0">{translate("common:system")}</Badge>}
+                      {template.is_default && <Badge className="cyber-badge-success shrink-0">{translate("rulesPrompts:default")}</Badge>}
+                      {templateTypeLabel && <Badge className="cyber-badge-muted shrink-0">{templateTypeLabel}</Badge>}
+                      {isAdmin && template.is_system && (
+                        <div className={`ml-auto flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 ${
+                          template.is_active
+                            ? "border-emerald-500/40 bg-emerald-500/10"
+                            : "border-border bg-muted/50"
+                        }`}>
+                          <span className={`font-mono text-[11px] font-bold uppercase tracking-wide ${
+                            template.is_active
+                              ? "text-emerald-700 dark:text-emerald-400"
+                              : "text-muted-foreground"
+                          }`}>
+                            {translate(template.is_active ? "system:enabledLabel" : "system:disabledLabel")}
+                          </span>
+                          <Switch checked={template.is_active} disabled={updating}
+                            aria-label={translate("rulesPrompts:toggleTemplate", { name: template.name })}
+                            onCheckedChange={() => changeSystemSetting(template, "toggle")} />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex-1 px-4 py-3 sm:px-5">
+                    <button
+                      type="button"
+                      className="block min-h-[4.5rem] w-full rounded-sm border-l-2 border-primary/50 bg-muted/40 px-3 py-2.5 text-left transition-colors hover:border-primary hover:bg-muted/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                      onClick={() => openViewDialog(template)}
+                      title={translate("rulesPrompts:clickToViewFullContent")}
+                    >
+                      <span className="line-clamp-3 whitespace-pre-wrap break-words font-mono text-xs leading-6 text-slate-800 dark:text-emerald-400">
+                        {template.content_zh || template.content_en || translate("rulesPrompts:noContent")}
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="flex flex-col gap-2 border-t border-border bg-muted/20 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+                    <div className="grid grid-cols-4 gap-1 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
+                      <Button variant="ghost" size="sm" onClick={() => openViewDialog(template)} className="cyber-btn-ghost h-9 justify-center px-1.5 sm:h-8 sm:px-2">
+                        <FileText className="mr-1 h-4 w-4" />
+                        {translate("rulesPrompts:view")}
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={() => openTestDialog(template)} className="cyber-btn-ghost h-9 justify-center px-1.5 sm:h-8 sm:px-2">
+                        <Play className="mr-1 h-4 w-4" />
+                        {translate("common:test")}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        title={translate("rulesPrompts:copyPromptContent")}
+                        onClick={() => copyToClipboard(template.content_zh || template.content_en || '')}
+                        className="cyber-btn-ghost h-9 justify-center px-1.5 sm:h-8 sm:px-2"
+                      >
+                        <Copy className="mr-1 h-4 w-4" />
+                        {translate("common:copy")}
+                      </Button>
+                      {isAdmin && !template.is_default && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={updating || !template.is_active}
+                          className="cyber-btn-ghost h-9 justify-center px-1.5 sm:h-8 sm:px-2"
+                          onClick={() => changeSystemSetting(template, "default")}
+                        >
+                          {translate("rulesPrompts:setDefault")}
+                        </Button>
+                      )}
+                    </div>
+                    {!template.is_system && (
+                      <div className="flex flex-wrap items-center justify-end gap-1">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={translate("rulesPrompts:editTemplate")}
+                          title={translate("rulesPrompts:editTemplate")}
+                          onClick={() => openEditDialog(template)}
+                          className="cyber-btn-ghost h-9 w-9 sm:h-8 sm:w-8"
+                        >
+                          <Edit className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={translate("rulesPrompts:deleteTemplate")}
+                          title={translate("rulesPrompts:deleteTemplate")}
+                          onClick={() => handleDelete(template.id)}
+                          className="h-9 w-9 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 sm:h-8 sm:w-8"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </div>
       </div>
 
       {/* Create/Edit Dialog */}
