@@ -10,6 +10,19 @@ export default {
     "loading": "正在读取运行状态",
     "loadFailed": "运行状态加载失败",
     "refreshFailed": "运行状态刷新失败，当前展示上次结果。",
+    "tabs": {
+      "label": "运行监控分区",
+      "overview": "运行概览",
+      "containers": "服务与容器",
+      "performance": "资源与性能",
+      "activeTasks": "活跃任务",
+      "issueCount_one": "{{count}} 项运行异常",
+      "issueCount_other": "{{count}} 项运行异常",
+      "unhealthyServiceCount_one": "{{count}} 个异常服务",
+      "unhealthyServiceCount_other": "{{count}} 个异常服务",
+      "activeTaskCount_one": "{{count}} 个活跃任务",
+      "activeTaskCount_other": "{{count}} 个活跃任务"
+    },
     "range": {
       "label": "统计周期",
       "24h": "24 小时",

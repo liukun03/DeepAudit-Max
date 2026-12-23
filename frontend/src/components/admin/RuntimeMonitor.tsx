@@ -1,8 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { AxiosError } from "axios";
 import {
+  Boxes,
   CircleAlert,
+  Gauge,
+  LayoutDashboard,
+  ListTodo,
   LoaderCircle,
   Play,
   RefreshCw,
@@ -22,6 +26,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { DatabaseHealthCheck } from "@/components/database/DatabaseHealthCheck";
 import { uiLocale } from "@/i18n";
 import {
   getAdminRuntime,
@@ -107,6 +113,7 @@ export function RuntimeMonitor() {
   const [error, setError] = useState<string | null>(null);
   const [target, setTarget] = useState<ActionTarget | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [databaseRefreshToken, setDatabaseRefreshToken] = useState(0);
   const [pending, setPending] = useState<{
     containerId: string;
     action: ContainerAction;
@@ -137,6 +144,11 @@ export function RuntimeMonitor() {
       }
     }
   }, [t]);
+
+  const refreshAll = useCallback(async () => {
+    setDatabaseRefreshToken(current => current + 1);
+    await load();
+  }, [load]);
 
   useEffect(() => {
     void load();
@@ -197,7 +209,7 @@ export function RuntimeMonitor() {
     setPending(null);
     setTarget(null);
     toast.success(t(`admin:runtime.${section}.${action}Success`));
-    void load();
+    void refreshAll();
   };
 
   if (loading && !snapshot) return <RuntimeSkeleton label={t("admin:runtime.loading")} />;
@@ -230,6 +242,25 @@ export function RuntimeMonitor() {
       action === "stop" ? "stopping" : action === "restart" ? "restarting" : "starting"
     }`,
   );
+  const containerAlertCount = snapshot.docker.available
+    ? snapshot.docker.unhealthy_services
+    : 1;
+  const containerAlertLabel = snapshot.docker.available
+    ? t("admin:runtime.tabs.unhealthyServiceCount", { count: containerAlertCount })
+    : t("admin:runtime.docker.unavailable");
+  const overviewAlertCount =
+    (snapshot.engine.healthy ? 0 : 1) +
+    (snapshot.docker.available ? snapshot.docker.unhealthy_services : 1);
+  const activeTaskCount = snapshot.active_tasks.length;
+  const overviewTabLabel = overviewAlertCount > 0
+    ? `${t("admin:runtime.tabs.overview")}, ${t("admin:runtime.tabs.issueCount", { count: overviewAlertCount })}`
+    : t("admin:runtime.tabs.overview");
+  const containersTabLabel = containerAlertCount > 0
+    ? `${t("admin:runtime.tabs.containers")}, ${containerAlertLabel}`
+    : t("admin:runtime.tabs.containers");
+  const activeTasksTabLabel = activeTaskCount > 0
+    ? `${t("admin:runtime.tabs.activeTasks")}, ${t("admin:runtime.tabs.activeTaskCount", { count: activeTaskCount })}`
+    : t("admin:runtime.tabs.activeTasks");
 
   return (
     <div className="space-y-5">
@@ -257,7 +288,7 @@ export function RuntimeMonitor() {
             size="sm"
             className="cyber-btn-outline"
             disabled={refreshing}
-            onClick={() => void load()}
+            onClick={() => void refreshAll()}
           >
             <RefreshCw className={refreshing ? "motion-safe:animate-spin" : undefined} aria-hidden="true" />
             {refreshing ? t("admin:runtime.refreshing") : t("admin:runtime.refresh")}
@@ -281,7 +312,7 @@ export function RuntimeMonitor() {
             size="sm"
             variant="outline"
             className="cyber-btn-outline"
-            onClick={() => void load()}
+            onClick={() => void refreshAll()}
             disabled={refreshing}
           >
             {t("common:retry")}
@@ -289,32 +320,99 @@ export function RuntimeMonitor() {
         </div>
       )}
 
-      <RuntimeStatusSummary engine={snapshot.engine} docker={snapshot.docker} />
-      <RuntimeServiceTable
-        services={snapshot.services}
-        dockerAvailable={snapshot.docker.available}
-        pending={pending}
-        onStart={container => requestAction(container, "start")}
-        onStop={container => requestAction(container, "stop")}
-        onRestart={container => requestAction(container, "restart")}
-      />
-      <RuntimeResourceSummary resources={snapshot.resources} />
-      <RuntimePerformanceSummary
-        activeTaskCount={snapshot.active_task_count}
-        queuedTaskCount={snapshot.queued_task_count}
-        windows={snapshot.performance_windows}
-      />
-      <RuntimeTrendChart
-        windows={snapshot.performance_windows}
-      />
-      <RuntimeActiveTasks tasks={snapshot.active_tasks} />
-      <RuntimeSandboxTable
-        containers={snapshot.containers}
-        dockerAvailable={snapshot.docker.available}
-        pending={pending}
-        onStart={container => requestAction(container, "start")}
-        onStop={container => requestAction(container, "stop")}
-      />
+      <Tabs defaultValue="overview" className="w-full">
+        <TabsList
+          aria-label={t("admin:runtime.tabs.label")}
+          className="grid h-auto w-full grid-cols-2 gap-1 rounded-sm border border-border bg-muted/70 p-1 sm:grid-cols-4"
+        >
+          <TabsTrigger
+            value="overview"
+            aria-label={overviewTabLabel}
+            className="h-10 min-w-0 gap-2 px-2 py-2 text-xs font-semibold normal-case tracking-normal sm:px-3 sm:text-sm"
+          >
+            <LayoutDashboard className="size-4" aria-hidden="true" />
+            <span className="truncate">{t("admin:runtime.tabs.overview")}</span>
+            {overviewAlertCount > 0 && (
+              <TabCount
+                tone="danger"
+                label={t("admin:runtime.tabs.issueCount", { count: overviewAlertCount })}
+              >
+                {overviewAlertCount}
+              </TabCount>
+            )}
+          </TabsTrigger>
+          <TabsTrigger
+            value="containers"
+            aria-label={containersTabLabel}
+            className="h-10 min-w-0 gap-2 px-2 py-2 text-xs font-semibold normal-case tracking-normal sm:px-3 sm:text-sm"
+          >
+            <Boxes className="size-4" aria-hidden="true" />
+            <span className="truncate">{t("admin:runtime.tabs.containers")}</span>
+            {containerAlertCount > 0 && (
+              <TabCount tone="danger" label={containerAlertLabel}>
+                {containerAlertCount}
+              </TabCount>
+            )}
+          </TabsTrigger>
+          <TabsTrigger
+            value="performance"
+            className="h-10 min-w-0 gap-2 px-2 py-2 text-xs font-semibold normal-case tracking-normal sm:px-3 sm:text-sm"
+          >
+            <Gauge className="size-4" aria-hidden="true" />
+            <span className="truncate">{t("admin:runtime.tabs.performance")}</span>
+          </TabsTrigger>
+          <TabsTrigger
+            value="activeTasks"
+            aria-label={activeTasksTabLabel}
+            className="h-10 min-w-0 gap-2 px-2 py-2 text-xs font-semibold normal-case tracking-normal sm:px-3 sm:text-sm"
+          >
+            <ListTodo className="size-4" aria-hidden="true" />
+            <span className="truncate">{t("admin:runtime.tabs.activeTasks")}</span>
+            {activeTaskCount > 0 && (
+              <TabCount
+                tone="info"
+                label={t("admin:runtime.tabs.activeTaskCount", { count: activeTaskCount })}
+              >
+                {activeTaskCount}
+              </TabCount>
+            )}
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="overview" className="mt-2 space-y-5">
+          <RuntimeStatusSummary engine={snapshot.engine} docker={snapshot.docker} />
+          <DatabaseHealthCheck refreshToken={databaseRefreshToken} />
+        </TabsContent>
+        <TabsContent value="containers" className="mt-2 space-y-5">
+          <RuntimeServiceTable
+            services={snapshot.services}
+            dockerAvailable={snapshot.docker.available}
+            pending={pending}
+            onStart={container => requestAction(container, "start")}
+            onStop={container => requestAction(container, "stop")}
+            onRestart={container => requestAction(container, "restart")}
+          />
+          <RuntimeSandboxTable
+            containers={snapshot.containers}
+            dockerAvailable={snapshot.docker.available}
+            pending={pending}
+            onStart={container => requestAction(container, "start")}
+            onStop={container => requestAction(container, "stop")}
+          />
+        </TabsContent>
+        <TabsContent value="performance" className="mt-2 space-y-5">
+          <RuntimeResourceSummary resources={snapshot.resources} />
+          <RuntimePerformanceSummary
+            activeTaskCount={snapshot.active_task_count}
+            queuedTaskCount={snapshot.queued_task_count}
+            windows={snapshot.performance_windows}
+          />
+          <RuntimeTrendChart windows={snapshot.performance_windows} />
+        </TabsContent>
+        <TabsContent value="activeTasks" className="mt-2">
+          <RuntimeActiveTasks tasks={snapshot.active_tasks} />
+        </TabsContent>
+      </Tabs>
 
       <AlertDialog
         open={Boolean(target)}
@@ -367,6 +465,30 @@ export function RuntimeMonitor() {
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+function TabCount({
+  tone,
+  label,
+  children,
+}: {
+  tone: "danger" | "info";
+  label: string;
+  children: ReactNode;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      title={label}
+      className={`inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full border px-1.5 text-[10px] font-bold leading-none tabular-nums ${
+        tone === "danger"
+          ? "border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300"
+          : "border-sky-500/40 bg-sky-500/15 text-sky-700 dark:text-sky-300"
+      }`}
+    >
+      {children}
+    </span>
   );
 }
 

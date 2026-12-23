@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import i18n from "@/i18n";
 import type { AdminRuntimeSnapshot } from "@/shared/api/adminRuntime";
+import { api } from "@/shared/api/database";
 import { apiClient } from "@/shared/api/serverClient";
 import { RuntimeMonitor } from "../RuntimeMonitor";
 import {
@@ -14,6 +15,15 @@ import {
   runtimeSnapshot,
   stoppedContainer,
 } from "./runtimeFixture";
+
+const databaseHealth = {
+  status: "healthy" as const,
+  database_connected: true,
+  total_records: 1234,
+  last_backup_date: null,
+  issues: [],
+  warnings: [],
+};
 
 vi.mock("recharts", async importOriginal => ({
   ...await importOriginal<typeof import("recharts")>(),
@@ -28,6 +38,7 @@ vi.mock("recharts", async importOriginal => ({
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
+  vi.spyOn(api, "checkDatabaseHealth").mockResolvedValue(databaseHealth);
 });
 
 afterEach(() => {
@@ -41,11 +52,29 @@ function mockSnapshot(data: AdminRuntimeSnapshot = runtimeSnapshot) {
   return vi.spyOn(apiClient, "get").mockResolvedValue({ data });
 }
 
-it("shows engine, Docker, performance, trend, active tasks and managed container metrics", async () => {
+async function openTab(name: string | RegExp) {
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("tab", { name }));
+}
+
+it("groups runtime data into operational tabs and exposes status counts", async () => {
   const get = mockSnapshot();
   render(<RuntimeMonitor />);
 
   expect(await screen.findByRole("heading", { name: "Analysis Engine" })).toBeVisible();
+  const tabs = screen.getByRole("tablist", { name: "Runtime monitoring sections" });
+  expect(within(tabs).getByRole("tab", { name: /^Overview/ })).toHaveAttribute(
+    "data-state",
+    "active",
+  );
+  expect(within(tabs).getByRole("tab", { name: "Overview, 1 runtime issue" }))
+    .toHaveTextContent("1");
+  expect(within(tabs).getByRole("tab", { name: "Containers, 1 unhealthy service" }))
+    .toHaveTextContent("1");
+  expect(within(tabs).getByRole("tab", { name: "Active tasks, 1 active task" }))
+    .toHaveTextContent("1");
+  expect(screen.queryByText("sandbox-runner-1")).not.toBeInTheDocument();
+
   expect(screen.getByText("Current backend process")).toBeVisible();
   expect(screen.getByText("In-process")).toBeVisible();
   expect(screen.getByText("worker-api-01")).toBeVisible();
@@ -61,6 +90,14 @@ it("shows engine, Docker, performance, trend, active tasks and managed container
   expect(screen.getByText("Running sandboxes").nextElementSibling).toHaveTextContent("1");
   expect(screen.getByText("Stopped sandboxes").nextElementSibling).toHaveTextContent("1");
 
+  const database = within(
+    await screen.findByRole("region", { name: "Database health" }),
+  );
+  expect(database.getAllByText("Healthy")).toHaveLength(2);
+  expect(database.getAllByText("Healthy")[0]).toBeVisible();
+  expect(database.getByText("1,234")).toBeVisible();
+
+  await openTab(/^Containers/);
   const services = within(screen.getByRole("region", { name: "Service Containers" }));
   expect(services.getByText("1 unhealthy")).toBeVisible();
   const redisRow = within(services.getByText("Redis").closest("tr")!);
@@ -83,6 +120,29 @@ it("shows engine, Docker, performance, trend, active tasks and managed container
   expect(postgresRow.getByRole("button", { name: "Start" })).toBeEnabled();
   expect(postgresRow.getByRole("button", { name: "Start" })).toHaveClass("cyber-btn-success");
 
+  const runningRow = within(screen.getByText("sandbox-runner-1").closest("tr")!);
+  expect(runningRow.getByText("qzaudit/sandbox:latest")).toBeVisible();
+  expect(runningRow.getByText("Payment API audit")).toBeVisible();
+  expect(runningRow.getByText("task-1")).toBeVisible();
+  expect(runningRow.getByText("Project")).toBeVisible();
+  expect(runningRow.getByText("Payments")).toBeVisible();
+  expect(runningRow.getByText("Submitted by")).toBeVisible();
+  expect(runningRow.getByText("Liu Kun")).toBeVisible();
+  expect(runningRow.getByText("run-1")).toBeVisible();
+  expect(runningRow.getByText("42.5%")).toBeVisible();
+  expect(runningRow.getByText("512 MB")).toBeVisible();
+  expect(runningRow.getByText("50% / 1 GB")).toBeVisible();
+  expect(runningRow.getByText("2h 1m")).toBeVisible();
+  expect(runningRow.getByText("2")).toBeVisible();
+  expect(runningRow.getByRole("button", { name: "Stop" })).toBeEnabled();
+
+  const stoppedRow = within(screen.getByText("sandbox-runner-2").closest("tr")!);
+  expect(stoppedRow.getByText("No task linked")).toBeVisible();
+  expect(stoppedRow.getByText("Resource metrics unavailable: stats unavailable")).toBeVisible();
+  expect(stoppedRow.getByText("Exit code 1")).toBeVisible();
+  expect(stoppedRow.getByRole("button", { name: "Start" })).toBeEnabled();
+
+  await openTab("Performance");
   const resources = within(screen.getByRole("region", { name: "Runtime Resources" }));
   expect(resources.getByText("Linux")).toBeVisible();
   expect(resources.getByText("CPU usage").nextElementSibling).toHaveTextContent("36.5%");
@@ -118,6 +178,7 @@ it("shows engine, Docker, performance, trend, active tasks and managed container
   expect(performance.getByText("Avg. tool latency").nextElementSibling).toHaveTextContent("125 ms");
   expect(screen.getByRole("img", { name: "24-hour Trend" })).toBeVisible();
 
+  await openTab(/^Active tasks/);
   expect(screen.getByText("Gateway API audit")).toBeVisible();
   expect(screen.getByText("Gateway")).toBeVisible();
   expect(screen.getByText("64.5%")).toBeVisible();
@@ -127,27 +188,6 @@ it("shows engine, Docker, performance, trend, active tasks and managed container
   expect(gatewayTask.getByText("Analysis")).toBeVisible();
   expect(gatewayTask.getByText("4.3K")).toHaveAttribute("title", "4,321 tokens");
 
-  const runningRow = within(screen.getByText("sandbox-runner-1").closest("tr")!);
-  expect(runningRow.getByText("qzaudit/sandbox:latest")).toBeVisible();
-  expect(runningRow.getByText("Payment API audit")).toBeVisible();
-  expect(runningRow.getByText("task-1")).toBeVisible();
-  expect(runningRow.getByText("Project")).toBeVisible();
-  expect(runningRow.getByText("Payments")).toBeVisible();
-  expect(runningRow.getByText("Submitted by")).toBeVisible();
-  expect(runningRow.getByText("Liu Kun")).toBeVisible();
-  expect(runningRow.getByText("run-1")).toBeVisible();
-  expect(runningRow.getByText("42.5%")).toBeVisible();
-  expect(runningRow.getByText("512 MB")).toBeVisible();
-  expect(runningRow.getByText("50% / 1 GB")).toBeVisible();
-  expect(runningRow.getByText("2h 1m")).toBeVisible();
-  expect(runningRow.getByText("2")).toBeVisible();
-  expect(runningRow.getByRole("button", { name: "Stop" })).toBeEnabled();
-
-  const stoppedRow = within(screen.getByText("sandbox-runner-2").closest("tr")!);
-  expect(stoppedRow.getByText("No task linked")).toBeVisible();
-  expect(stoppedRow.getByText("Resource metrics unavailable: stats unavailable")).toBeVisible();
-  expect(stoppedRow.getByText("Exit code 1")).toBeVisible();
-  expect(stoppedRow.getByRole("button", { name: "Start" })).toBeEnabled();
   expect(get.mock.calls.map(([url]) => url)).toEqual(["/admin/runtime"]);
 });
 
@@ -156,8 +196,9 @@ it("defaults each panel to 24 hours and switches performance and trend independe
   const user = userEvent.setup();
   render(<RuntimeMonitor />);
 
+  await openTab("Performance");
   const performancePanel = within(
-    await screen.findByRole("region", { name: "Last 24 Hours" }),
+    screen.getByRole("region", { name: "Last 24 Hours" }),
   );
   const trendPanel = within(
     screen.getByRole("region", { name: "24-hour Trend" }),
@@ -221,8 +262,9 @@ it("translates active task phase values into Chinese", async () => {
   });
   render(<RuntimeMonitor />);
 
+  await openTab(/^活跃任务/);
   const activeTasks = within(
-    await screen.findByRole("region", { name: "活跃任务" }),
+    screen.getByRole("region", { name: "活跃任务" }),
   );
   const baselineRow = within(activeTasks.getByText("基线审计任务").closest("tr")!);
   expect(baselineRow.getByText("基线分析")).toBeVisible();
@@ -250,8 +292,9 @@ it("shows explicit unknown ownership when a sandbox task record no longer exists
   });
   render(<RuntimeMonitor />);
 
+  await openTab(/^Containers/);
   const row = within(
-    (await screen.findByText(orphanedContainer.name)).closest("tr")!,
+    screen.getByText(orphanedContainer.name).closest("tr")!,
   );
   expect(row.getByText("deleted-task")).toBeVisible();
   expect(row.getByText("Unknown project")).toBeVisible();
@@ -267,12 +310,14 @@ it("keeps auto-refresh disabled by default and starts a 15-second cadence only w
   const autoRefresh = screen.getByRole("switch", { name: "Auto-refresh every 15s" });
   expect(autoRefresh).not.toBeChecked();
   expect(get).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(api.checkDatabaseHealth).toHaveBeenCalledTimes(1));
 
   vi.useFakeTimers();
   await act(async () => {
     await vi.advanceTimersByTimeAsync(30_000);
   });
   expect(get).toHaveBeenCalledTimes(1);
+  expect(api.checkDatabaseHealth).toHaveBeenCalledTimes(1);
 
   fireEvent.click(autoRefresh);
   expect(autoRefresh).toBeChecked();
@@ -280,6 +325,7 @@ it("keeps auto-refresh disabled by default and starts a 15-second cadence only w
     await vi.advanceTimersByTimeAsync(15_000);
   });
   expect(get).toHaveBeenCalledTimes(2);
+  expect(api.checkDatabaseHealth).toHaveBeenCalledTimes(1);
 });
 
 it("shows a resource probe failure without hiding other runtime data", async () => {
@@ -299,6 +345,8 @@ it("shows a resource probe failure without hiding other runtime data", async () 
   });
   render(<RuntimeMonitor />);
 
+  expect(await screen.findByRole("heading", { name: "Analysis Engine" })).toBeVisible();
+  await openTab("Performance");
   const resources = within(await screen.findByRole("region", { name: "Runtime Resources" }));
   expect(resources.getByRole("note")).toHaveTextContent(
     "Some resource metrics could not be collected: memory probe failed",
@@ -307,8 +355,6 @@ it("shows a resource probe failure without hiding other runtime data", async () 
     resources.getByText("CPU, memory and disk metrics are unavailable in this runtime environment."),
   ).toBeVisible();
   expect(resources.getByText("PID 5252")).toBeVisible();
-  expect(screen.getByRole("heading", { name: "Analysis Engine" })).toBeVisible();
-  expect(screen.getByText("worker-api-01")).toBeVisible();
 });
 
 it.each([
@@ -339,7 +385,8 @@ it.each([
     const user = userEvent.setup();
     render(<RuntimeMonitor />);
 
-    const row = within((await screen.findByText(container.name)).closest("tr")!);
+    await openTab(/^Containers/);
+    const row = within(screen.getByText(container.name).closest("tr")!);
     await user.click(row.getByRole("button", { name: button }));
     const dialog = within(screen.getByRole("alertdialog"));
     expect(dialog.getByText(title)).toBeVisible();
@@ -407,7 +454,8 @@ it.each([
     const user = userEvent.setup();
     render(<RuntimeMonitor />);
 
-    const row = within((await screen.findByText(container.name)).closest("tr")!);
+    await openTab(/^Containers/);
+    const row = within(screen.getByText(container.name).closest("tr")!);
     await user.click(row.getByRole("button", { name: button }));
     const dialog = within(screen.getByRole("alertdialog"));
     expect(dialog.getByText(title)).toBeVisible();
@@ -447,7 +495,8 @@ it("keeps the action result visible when the follow-up refresh fails", async () 
   const user = userEvent.setup();
   render(<RuntimeMonitor />);
 
-  const row = within((await screen.findByText(redisService.name)).closest("tr")!);
+  await openTab(/^Containers/);
+  const row = within(screen.getByText(redisService.name).closest("tr")!);
   await user.click(row.getByRole("button", { name: "Stop" }));
   await user.click(
     within(screen.getByRole("alertdialog")).getByRole("button", { name: "Stop" }),
@@ -492,8 +541,9 @@ it("preserves sandbox ownership when an action response omits task metadata", as
   const user = userEvent.setup();
   render(<RuntimeMonitor />);
 
+  await openTab(/^Containers/);
   const row = within(
-    (await screen.findByText(runningContainer.name)).closest("tr")!,
+    screen.getByText(runningContainer.name).closest("tr")!,
   );
   await user.click(row.getByRole("button", { name: "Stop" }));
   await user.click(
@@ -520,7 +570,8 @@ it("keeps the confirmation open and shows the backend detail when a container ac
   const user = userEvent.setup();
   render(<RuntimeMonitor />);
 
-  const row = within((await screen.findByText(runningContainer.name)).closest("tr")!);
+  await openTab(/^Containers/);
+  const row = within(screen.getByText(runningContainer.name).closest("tr")!);
   await user.click(row.getByRole("button", { name: "Stop" }));
   const dialog = within(screen.getByRole("alertdialog"));
   await user.click(dialog.getByRole("button", { name: "Stop" }));
@@ -550,10 +601,12 @@ it("degrades to readable engine and performance data while Docker is unavailable
   expect(await screen.findByRole("heading", { name: "Analysis Engine" })).toBeVisible();
   expect(screen.getByText("Docker unavailable")).toBeVisible();
   expect(screen.getByText("Cannot connect to Docker daemon")).toBeVisible();
+  await openTab("Performance");
   expect(
     within(screen.getByRole("region", { name: "Last 24 Hours" }))
       .getByText("Completed tasks").nextElementSibling,
   ).toHaveTextContent("9");
+  await openTab(/^Containers/);
   expect(screen.getByText("Docker is unavailable, so managed containers cannot be listed.")).toBeVisible();
   expect(screen.getByText("Docker is unavailable, so service containers cannot be listed.")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
@@ -575,6 +628,8 @@ it("preserves the last snapshot when a manual refresh fails", async () => {
   );
   expect(screen.getByText("Runtime collector timed out")).toBeVisible();
   expect(screen.getByText("worker-api-01")).toBeVisible();
+  await waitFor(() => expect(api.checkDatabaseHealth).toHaveBeenCalledTimes(2));
+  await openTab(/^Containers/);
   expect(screen.getByText(runningContainer.name)).toBeVisible();
   expect(get).toHaveBeenCalledTimes(2);
 });

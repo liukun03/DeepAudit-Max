@@ -2,16 +2,19 @@
  * Database Health Check Component
  */
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Activity, AlertCircle, AlertTriangle, CheckCircle2, Info, RefreshCw } from "lucide-react";
+import { Activity, AlertCircle, AlertTriangle, CheckCircle2, Info } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { api } from "@/shared/api/database";
 
-export function DatabaseHealthCheck() {
+interface DatabaseHealthCheckProps {
+  refreshToken?: number;
+}
+
+export function DatabaseHealthCheck({ refreshToken = 0 }: DatabaseHealthCheckProps) {
   const { t: translate } = useTranslation();
-  const [healthLoading, setHealthLoading] = useState(false);
+  const [healthLoading, setHealthLoading] = useState(true);
   const [health, setHealth] = useState<{
     status: "healthy" | "warning" | "error";
     database_connected: boolean;
@@ -21,11 +24,7 @@ export function DatabaseHealthCheck() {
     warnings: string[];
   } | null>(null);
 
-  useEffect(() => {
-    void loadHealth();
-  }, []);
-
-  const loadHealth = async () => {
+  const loadHealth = useCallback(async () => {
     try {
       setHealthLoading(true);
       const healthData = await api.checkDatabaseHealth();
@@ -35,7 +34,11 @@ export function DatabaseHealthCheck() {
     } finally {
       setHealthLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    void loadHealth();
+  }, [loadHealth, refreshToken]);
 
   const getHealthStatusBadge = (status: string) => {
     switch (status) {
@@ -51,25 +54,15 @@ export function DatabaseHealthCheck() {
   };
 
   return (
-    <div className="cyber-card p-0">
+    <section className="cyber-card p-0" aria-labelledby="database-health-title">
       <div className="cyber-card-header">
         <Activity className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
-        <h3 className="text-lg font-bold uppercase tracking-wider text-foreground">
+        <h3
+          id="database-health-title"
+          className="text-lg font-bold uppercase tracking-wider text-foreground"
+        >
           {translate("system:databaseHealth")}
         </h3>
-        <div className="ml-auto">
-          <Button
-            variant="outline"
-            size="sm"
-            type="button"
-            onClick={loadHealth}
-            disabled={healthLoading}
-            className="cyber-btn-ghost h-8"
-          >
-            <RefreshCw className={`h-3 w-3 mr-2 ${healthLoading ? "animate-spin" : ""}`} />
-            {translate("common:refresh")}
-          </Button>
-        </div>
       </div>
       <div className="p-6">
         {healthLoading ? (
@@ -140,6 +133,6 @@ export function DatabaseHealthCheck() {
           </div>
         )}
       </div>
-    </div>
+    </section>
   );
 }

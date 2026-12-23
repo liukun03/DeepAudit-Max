@@ -10,6 +10,19 @@ export default {
     "loading": "Loading runtime status",
     "loadFailed": "Could not load runtime status",
     "refreshFailed": "Refresh failed. Showing the last successful snapshot.",
+    "tabs": {
+      "label": "Runtime monitoring sections",
+      "overview": "Overview",
+      "containers": "Containers",
+      "performance": "Performance",
+      "activeTasks": "Active tasks",
+      "issueCount_one": "{{count}} runtime issue",
+      "issueCount_other": "{{count}} runtime issues",
+      "unhealthyServiceCount_one": "{{count}} unhealthy service",
+      "unhealthyServiceCount_other": "{{count}} unhealthy services",
+      "activeTaskCount_one": "{{count}} active task",
+      "activeTaskCount_other": "{{count}} active tasks"
+    },
     "range": {
       "label": "Time range",
       "24h": "24 hours",
