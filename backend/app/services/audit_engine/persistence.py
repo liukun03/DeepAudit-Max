@@ -1914,6 +1914,7 @@ def build_json_report(
             "audit_profile": task.audit_profile or "standard",
             "generated_at": datetime.now(UTC).isoformat(),
             "task_status": task.status,
+            "task_note": task.error_message,
             "duration_seconds": duration,
         },
         "summary": {
@@ -1972,10 +1973,47 @@ def build_json_report(
     }
 
 
+def _markdown_cell(value: object) -> str:
+    """Keep values inside a GFM table row without breaking columns or line structure."""
+    text = "" if value is None else str(value)
+    text = re.sub(r"\s*\r?\n\s*", " ", text).strip()
+    return text.replace("\\", "\\\\").replace("|", "\\|")
+
+
+def _markdown_line(value: object) -> str:
+    """Keep headings and metadata labels on a single readable line."""
+    return re.sub(r"\s+", " ", "" if value is None else str(value)).strip()
+
+
+def _markdown_inline_code(value: object, *, in_table: bool = False) -> str:
+    """Wrap inline code safely, including values containing pipes or backticks."""
+    text = _markdown_line(value)
+    if in_table:
+        text = text.replace("|", "\\|")
+    longest_run = max((len(match.group(0)) for match in re.finditer(r"`+", text)), default=0)
+    fence = "`" * max(1, longest_run + 1)
+    padding = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{padding}{text}{padding}{fence}"
+
+
+def _markdown_code(value: object, language: str = "") -> str:
+    """Choose a fence longer than any backtick run in the code sample."""
+    code = "" if value is None else str(value)
+    longest_run = max((len(match.group(0)) for match in re.finditer(r"`+", code)), default=0)
+    fence = "`" * max(3, longest_run + 1)
+    return f"{fence}{language}\n{code}\n{fence}"
+
+
+def _markdown_ratio(value: int, total: int) -> str:
+    if total <= 0:
+        return f"{value}/{total}"
+    return f"{value}/{total} ({round(value * 100 / total)}%)"
+
+
 def build_markdown_report(
     task: AgentTask, project_name: str, findings: list[AgentFinding], *, locale: str = "zh"
 ) -> str:
-    """Build rich Markdown audit report with cross-file evidence chains and Critic verdicts."""
+    """Build a presentation-friendly Markdown audit report with evidence chains."""
     t = ReportLocale(locale)
     scope = (
         t("定向深扫", "Targeted Scan")
@@ -1984,88 +2022,224 @@ def build_markdown_report(
     )
     active = [f for f in findings if f.critic_verdict != CriticVerdict.REJECTED_FP]
     rejected_count = sum(1 for f in findings if f.critic_verdict == CriticVerdict.REJECTED_FP)
-    review = t(
-        "（已验证 `{verified}`，Critic 拦截误报 `{rejected}`）",
-        " (Verified `{verified}`, Rejected by Critic as false positives `{rejected}`)",
-    ).format(verified=sum(1 for f in active if f.is_verified), rejected=rejected_count)
+    verified_count = sum(1 for f in active if f.is_verified)
+    severity_order = ("critical", "high", "medium", "low")
+    severity_counts = {
+        severity: sum(1 for finding in active if (finding.severity or "").lower() == severity)
+        for severity in severity_order
+    }
+    other_findings = len(active) - sum(severity_counts.values())
+    total = len(active)
+    score = (
+        f"{task.security_score:g}" if task.security_score is not None else t("未评分", "Not scored")
+    )
+    generated_at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
+    engine_mode = task.engine_mode or "standard"
+    severity_labels = {
+        "critical": t("严重", "Critical"),
+        "high": t("高危", "High"),
+        "medium": t("中危", "Medium"),
+        "low": t("低危", "Low"),
+        "info": t("提示", "Info"),
+    }
+    verdict_labels = {
+        CriticVerdict.ACCEPTED: t("接受", "Accepted"),
+        CriticVerdict.DOWNGRADED: t("降级", "Downgraded"),
+        CriticVerdict.REJECTED_FP: t("已拦截", "Filtered"),
+    }
+
+    if total:
+        conclusion = t(
+            "本次审计识别出 **{total}** 个有效漏洞，其中 **{verified}** 个已完成验证；"
+            "Critic 在候选阶段拦截了 **{rejected}** 个不可复现项。",
+            "This audit identified **{total}** active findings, with **{verified}** verified; "
+            "the Critic filtered **{rejected}** candidates before they became findings.",
+        ).format(total=total, verified=verified_count, rejected=rejected_count)
+    elif (task.slices_completed or 0) == 0 and (task.slices_total or 0) > 0:
+        conclusion = t(
+            "本次审计未能完成任何切片，请检查 Token 预算或任务提示；当前不能据此作出漏洞结论。",
+            "No slices were completed. Check the token budget or task note; "
+            "the current run does not support a vulnerability conclusion.",
+        )
+    else:
+        conclusion = t(
+            "本次审计未发现有效安全漏洞。",
+            "No active security findings were identified in this audit.",
+        )
+
     lines = [
-        f"# QZAUDIT {t('安全审计报告', 'Security Audit Report')} — {project_name}",
+        f"# QZAUDIT {t('安全审计报告', 'Security Audit Report')} — {_markdown_line(project_name)}",
         "",
-        f"- **{t('任务 ID', 'Task ID')}**: `{task.id}`",
-        f"- **{t('引擎版本', 'Engine Version')}**: `{task.engine_version or 'v1'}` ({task.engine_mode or 'standard'} / {scope})",
-        f"- **{t('任务状态', 'Task Status')}**: `{task.status}`",
-        f"- **{t('安全评分', 'Security Score')}**: `{task.security_score if task.security_score is not None else 'N/A'}`",
-        f"- **{t('有效漏洞数', 'Active Findings')}**: `{len(active)}`{review}",
-        f"- **{t('覆盖率', 'Coverage')}**: {t('切片', 'Slices')} `{task.slices_completed or 0}/{task.slices_total or 0}` | {t('SAST 信号', 'SAST Signals')} `{task.signals_triaged or 0}/{task.signals_total or 0}`",
+        f"## {t('报告信息', 'Report Information')}",
         "",
-        "---",
-        "",
-        f"## {t('漏洞明细', 'Finding Details')}",
-        "",
+        f"| {t('字段', 'Field')} | {t('内容', 'Value')} |",
+        "| --- | --- |",
+        f"| {t('任务 ID', 'Task ID')} | {_markdown_inline_code(task.id, in_table=True)} |",
+        f"| {t('引擎版本', 'Engine Version')} | {_markdown_inline_code(task.engine_version or 'v1', in_table=True)} |",
+        f"| {t('审计模式', 'Audit Mode')} | {_markdown_inline_code(f'{engine_mode} / {scope}', in_table=True)} |",
+        f"| {t('任务状态', 'Task Status')} | {_markdown_inline_code(task.status, in_table=True)} |",
+        f"| {t('分析文件', 'Files Analyzed')} | {task.analyzed_files or 0} / {task.total_files or 0} |",
+        f"| {t('报告生成时间', 'Report Generated')} | {generated_at} |",
     ]
     if task.error_message:
-        lines.insert(len(lines) - 4, f"- **{t('任务提示', 'Task Note')}**: {task.error_message}")
-    if not active:
-        if (task.slices_completed or 0) == 0 and (task.slices_total or 0) > 0:
-            lines.append(
-                t(
-                    "本次审计未能完成任何切片（请检查 Token 预算或错误提示），暂无有效漏洞结论。",
-                    "No slices were completed. Check the token budget or error messages. No conclusion can be drawn about vulnerabilities.",
-                )
-            )
-        else:
-            lines.append(
-                t(
-                    "本次审计未发现有效安全漏洞。",
-                    "No active security findings were identified in this audit.",
-                )
-            )
-        return "\n".join(lines) + "\n"
+        lines.append(f"| {t('任务提示', 'Task Note')} | {_markdown_cell(task.error_message)} |")
 
-    for idx, f in enumerate(active, start=1):
-        loc = (
-            f"{f.file_path}:{f.line_start}"
-            if f.file_path and f.line_start
-            else (f.file_path or "N/A")
-        )
+    lines.extend(
+        [
+            "",
+            f"## {t('执行摘要', 'Execution Summary')}",
+            "",
+            f"> **{t('审计结论', 'Audit Conclusion')}**: {conclusion}",
+            "",
+            f"| {t('指标', 'Metric')} | {t('结果', 'Result')} |",
+            "| --- | --- |",
+            f"| {t('安全评分', 'Security Score')} | {score} |",
+            f"| {t('有效漏洞数', 'Active Findings')} | {total} |",
+            f"| {t('已验证漏洞', 'Verified Findings')} | {_markdown_ratio(verified_count, total)} |",
+            f"| {t('Critic 拦截项', 'Critic Filtered')} | {rejected_count} |",
+            f"| {t('切片覆盖率', 'Slice Coverage')} | {_markdown_ratio(task.slices_completed or 0, task.slices_total or 0)} |",
+            f"| {t('SAST 信号处理', 'SAST Signal Triage')} | {_markdown_ratio(task.signals_triaged or 0, task.signals_total or 0)} |",
+            "",
+            f"## {t('严重程度分布', 'Severity Distribution')}",
+            "",
+            f"| {t('严重程度', 'Severity')} | {t('数量', 'Count')} |",
+            "| --- | ---: |",
+            f"| {severity_labels['critical']} | {severity_counts['critical']} |",
+            f"| {severity_labels['high']} | {severity_counts['high']} |",
+            f"| {severity_labels['medium']} | {severity_counts['medium']} |",
+            f"| {severity_labels['low']} | {severity_counts['low']} |",
+        ]
+    )
+    if other_findings:
+        lines.append(f"| {t('其他', 'Other')} | {other_findings} |")
+
+    if active:
+        lines.extend(["", f"## {t('发现总览', 'Findings Overview')}", ""])
         lines.extend(
             [
-                f"### {idx}. [{(f.severity or 'low').upper()}] {f.title}",
-                "",
-                f"- **{t('类型 / CWE', 'Type / CWE')}**: `{f.vulnerability_type}`"
-                + (f" (`{f.cwe_id}`)" if f.cwe_id else ""),
-                f"- **{t('主位置', 'Primary Location')}**: `{loc}`",
-                f"- **{t('验证级别', 'Verification Tier')}**: `{f.verification_tier or 'unverified'}` | **{t('Critic 裁决', 'Critic Verdict')}**: `{f.critic_verdict or 'N/A'}`",
-                "",
+                f"| # | {t('严重度', 'Severity')} | {t('发现', 'Finding')} | {t('主位置', 'Primary Location')} | {t('验证级别', 'Verification Tier')} | {t('Critic 裁决', 'Critic Verdict')} |",
+                "| ---: | --- | --- | --- | --- | --- |",
             ]
         )
-        if f.description:
-            lines.extend([f"**{t('漏洞说明', 'Description')}**: {f.description}", ""])
-        if f.critic_reasoning:
-            lines.extend(
-                [f"**{t('红蓝对抗审查结论', 'Adversarial Review')}**: {f.critic_reasoning}", ""]
+        for idx, finding in enumerate(active, start=1):
+            severity = (finding.severity or "low").lower()
+            severity_label = severity_labels.get(severity, severity.upper())
+            location = (
+                f"{finding.file_path}:{finding.line_start}"
+                if finding.file_path and finding.line_start
+                else (finding.file_path or "N/A")
             )
-        chain = f.evidence_chain or []
+            verdict = finding.critic_verdict or "N/A"
+            verdict_label = verdict_labels.get(verdict)
+            if verdict_label is None:
+                verdict_label = (
+                    _markdown_inline_code(verdict, in_table=True) if verdict != "N/A" else verdict
+                )
+            lines.append(
+                "| {idx} | {severity} | {title} | {location} | {tier} | {verdict} |".format(
+                    idx=idx,
+                    severity=severity_label,
+                    title=_markdown_cell(finding.title),
+                    location=_markdown_inline_code(location, in_table=True),
+                    tier=_markdown_inline_code(
+                        finding.verification_tier or "unverified", in_table=True
+                    ),
+                    verdict=verdict_label,
+                )
+            )
+        lines.append("")
+
+    lines.extend([f"## {t('漏洞明细', 'Finding Details')}", ""])
+    if not active:
+        lines.append(
+            t(
+                "本次报告没有需要展开的有效漏洞。",
+                "No active findings require detail in this report.",
+            )
+        )
+        return "\n".join(lines) + "\n"
+
+    for idx, finding in enumerate(active, start=1):
+        if idx > 1:
+            lines.extend(["---", ""])
+        severity = (finding.severity or "low").lower()
+        severity_label = severity_labels.get(severity, severity.upper())
+        severity_token = f"[{severity.upper()}]"
+        location = (
+            f"{finding.file_path}:{finding.line_start}"
+            if finding.file_path and finding.line_start
+            else (finding.file_path or "N/A")
+        )
+        verdict = finding.critic_verdict or "N/A"
+        verdict_label = verdict_labels.get(verdict)
+        if verdict_label:
+            verdict_display = f"{verdict_label} ({_markdown_inline_code(verdict)})"
+        elif verdict != "N/A":
+            verdict_display = _markdown_inline_code(verdict)
+        else:
+            verdict_display = verdict
+        lines.extend(
+            [
+                f"### {idx}. {severity_token} {_markdown_line(finding.title)}",
+                "",
+                f"- **{t('严重程度', 'Severity')}**: {severity_label}",
+                f"- **{t('类型 / CWE', 'Type / CWE')}**: "
+                f"{_markdown_inline_code(finding.vulnerability_type)}"
+                + (f" ({_markdown_inline_code(finding.cwe_id)})" if finding.cwe_id else ""),
+                f"- **{t('主位置', 'Primary Location')}**: {_markdown_inline_code(location)}",
+                f"- **{t('验证级别', 'Verification Tier')}**: "
+                f"{_markdown_inline_code(finding.verification_tier or 'unverified')}",
+                f"- **{t('Critic 裁决', 'Critic Verdict')}**: {verdict_display}",
+            ]
+        )
+        if finding.critic_confidence is not None:
+            confidence = max(0.0, min(1.0, finding.critic_confidence))
+            lines.append(f"- **{t('Critic 置信度', 'Critic Confidence')}**: {confidence:.0%}")
+        lines.append("")
+
+        if finding.description:
+            lines.extend([f"#### {t('漏洞说明', 'Description')}", "", str(finding.description), ""])
+        if finding.critic_reasoning:
+            lines.extend(
+                [
+                    f"#### {t('红蓝对抗审查结论', 'Adversarial Review')}",
+                    "",
+                    str(finding.critic_reasoning),
+                    "",
+                ]
+            )
+        chain = finding.evidence_chain or []
         if chain:
-            lines.append(f"**{t('跨文件证据链', 'Cross-File Evidence Chain')}**:")
-            lines.append("")
+            lines.extend([f"#### {t('跨文件证据链', 'Cross-File Evidence Chain')}", ""])
             for step in chain:
                 step_num = step.get("step", "")
-                role = step.get("role", "propagator")
-                spath = step.get("file_path", "")
-                sline = step.get("line_start", "")
-                sym = f" `{step['symbol']}`" if step.get("symbol") else ""
-                expl = step.get("explanation", "")
-                lines.append(f"{step_num}. **[{role}]** `{spath}:{sline}`{sym} — {expl}")
+                role = _markdown_line(step.get("role", "propagator"))
+                spath = _markdown_line(step.get("file_path", ""))
+                sline = _markdown_line(step.get("line_start", ""))
+                location = f"{spath}:{sline}" if sline else spath
+                symbol = _markdown_inline_code(step["symbol"]) if step.get("symbol") else ""
+                sym = f" · {symbol}" if symbol else ""
+                explanation = _markdown_line(step.get("explanation", ""))
+                detail = f" — {explanation}" if explanation else ""
+                lines.append(
+                    f"{step_num}. **[{role}]** {_markdown_inline_code(location)}{sym}{detail}"
+                )
                 if step.get("code_snippet"):
-                    lines.extend(["```", str(step["code_snippet"]), "```"])
-            lines.append("")
-        elif f.code_snippet:
-            lines.extend(["```", f.code_snippet, "```", ""])
-        if f.suggestion:
-            lines.extend([f"**{t('修复建议', 'Remediation')}**: {f.suggestion}", ""])
-        if f.fix_code:
-            lines.extend([f"**{t('修复补丁', 'Patch')}**:", "```diff", f.fix_code, "```", ""])
-        lines.append("---")
-        lines.append("")
-    return "\n".join(lines)
+                    lines.extend(["", _markdown_code(step["code_snippet"]), ""])
+            if lines[-1] != "":
+                lines.append("")
+        elif finding.code_snippet:
+            lines.extend([_markdown_code(finding.code_snippet), ""])
+        if finding.suggestion:
+            lines.extend([f"#### {t('修复建议', 'Remediation')}", "", str(finding.suggestion), ""])
+        if finding.fix_code:
+            lines.extend(
+                [
+                    f"#### {t('修复补丁', 'Patch')}",
+                    "",
+                    _markdown_code(finding.fix_code, "diff"),
+                    "",
+                ]
+            )
+
+    return "\n".join(lines).rstrip() + "\n"

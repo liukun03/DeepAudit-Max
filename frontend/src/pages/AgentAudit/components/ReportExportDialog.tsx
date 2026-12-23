@@ -8,7 +8,6 @@
 import { useTranslation } from "react-i18next";
 import { uiLocale } from "@/i18n";
 import { useState, useEffect, useLayoutEffect, useCallback, memo, useMemo, useRef } from "react";
-import { Marked } from "marked";
 import {
   Dialog,
   DialogContent,
@@ -18,6 +17,12 @@ import {
 import { Button } from "@/components/ui/button";
 import { formatTitle } from "../utils";
 import { compactMarkdown, DEFAULT_EXPORT_OPTIONS, filteredReportMarkdown, serializeReportJson, type ExportOptions } from "../reportExport";
+import {
+  countHtmlReportMatches,
+  generateHtmlReport,
+  highlightHtmlReport,
+} from "../reportHtml";
+import ReportMarkdownPreview from "./ReportMarkdownPreview";
 import { Badge } from "@/components/ui/badge";
 import { toast } from "sonner";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -33,7 +38,6 @@ import {
   AlertTriangle,
   RefreshCw,
   Eye,
-  Terminal,
   Bug,
   CheckCircle2,
   Sparkles,
@@ -116,29 +120,6 @@ function formatBytes(bytes: number): string {
   const i = Math.floor(Math.log(bytes) / Math.log(k));
   return `${parseFloat((bytes / Math.pow(k, i)).toFixed(1))} ${sizes[i]}`;
 }
-
-// Generate HTML report from markdown (XSS-safe: escape raw HTML and disallow unsafe URL schemes)
-const escapeHtml = (value: string): string =>
-  value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-
-const safeReportUrl = (href?: string | null): string | null => {
-  if (!href) return null;
-  const trimmed = href.trim();
-  if (trimmed.startsWith("#") || trimmed.startsWith("/")) return trimmed;
-  try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "mailto:"
-      ? trimmed
-      : null;
-  } catch {
-    return null;
-  }
-};
 
 // 获取安全评分颜色
 function getScoreColor(score: number): { text: string; bg: string; glow: string } {
@@ -424,193 +405,6 @@ const PreviewSkeleton = memo(function PreviewSkeleton() {
   );
 });
 
-// Markdown preview renderer - Enhanced with search highlighting
-const MarkdownPreview = memo(function MarkdownPreview({
-  content,
-  searchQuery = "",
-}: {
-  content: string;
-  searchQuery?: string;
-}) {
-  // 高亮搜索匹配文本
-  const highlightText = useCallback((text: string, query: string) => {
-    if (!query) return text;
-    const regex = new RegExp(`(${query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
-    const parts = text.split(regex);
-    return parts.map((part, i) =>
-      regex.test(part) ? (
-        <mark key={i} className="bg-primary/40 text-foreground px-0.5 rounded">{part}</mark>
-      ) : (
-        part
-      )
-    );
-  }, []);
-
-  // Simple markdown to styled elements renderer
-  const renderMarkdown = (text: string) => {
-    const lines = text.split("\n");
-    const elements: React.ReactNode[] = [];
-    let inCodeBlock = false;
-    let codeContent: string[] = [];
-    let codeLanguage = "";
-
-    lines.forEach((line, index) => {
-      // Code block handling
-      if (line.startsWith("```")) {
-        if (inCodeBlock) {
-          elements.push(
-            <div key={`code-${index}`} className="my-4 rounded-xl bg-card border border-border/50 overflow-hidden shadow-lg">
-              <div className="flex items-center justify-between px-4 py-2 bg-gradient-to-r from-muted to-muted/40 border-b border-border/50">
-                <div className="flex items-center gap-2">
-                  <div className="flex gap-1.5">
-                    <div className="w-2.5 h-2.5 rounded-full bg-rose-500/80" />
-                    <div className="w-2.5 h-2.5 rounded-full bg-amber-500/80" />
-                    <div className="w-2.5 h-2.5 rounded-full bg-emerald-500/80" />
-                  </div>
-                  <span className="text-xs text-muted-foreground uppercase tracking-wider font-mono ml-2">
-                    {codeLanguage || "code"}
-                  </span>
-                </div>
-                <Terminal className="w-3.5 h-3.5 text-muted-foreground" />
-              </div>
-              <div className="relative">
-                {/* 行号 */}
-                <div className="absolute left-0 top-0 bottom-0 w-10 bg-background border-r border-border select-none">
-                  <div className="p-3 text-xs font-mono text-muted-foreground leading-5">
-                    {codeContent.map((_, i) => (
-                      <div key={i}>{i + 1}</div>
-                    ))}
-                  </div>
-                </div>
-                <pre className="p-3 pl-14 text-xs font-mono text-foreground overflow-x-auto leading-5">
-                  {codeContent.map((codeLine, i) => (
-                    <div key={i}>{highlightText(codeLine, searchQuery) || " "}</div>
-                  ))}
-                </pre>
-              </div>
-            </div>
-          );
-          codeContent = [];
-          codeLanguage = "";
-          inCodeBlock = false;
-        } else {
-          inCodeBlock = true;
-          codeLanguage = line.slice(3).trim();
-        }
-        return;
-      }
-
-      if (inCodeBlock) {
-        codeContent.push(line);
-        return;
-      }
-
-      // Headers with decorative elements
-      if (line.startsWith("# ")) {
-        elements.push(
-          <h1 key={index} className="text-xl font-bold text-foreground mt-8 mb-4 pb-3 border-b border-border/50 flex items-center gap-3">
-            <span className="w-1 h-6 bg-primary rounded-full" />
-            {highlightText(line.slice(2), searchQuery)}
-          </h1>
-        );
-        return;
-      }
-      if (line.startsWith("## ")) {
-        elements.push(
-          <h2 key={index} className="text-lg font-bold text-foreground mt-6 mb-3 flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-primary/60" />
-            {highlightText(line.slice(3), searchQuery)}
-          </h2>
-        );
-        return;
-      }
-      if (line.startsWith("### ")) {
-        elements.push(
-          <h3 key={index} className="text-base font-semibold text-foreground mt-5 mb-2 pl-2 border-l-2 border-border">
-            {highlightText(line.slice(4), searchQuery)}
-          </h3>
-        );
-        return;
-      }
-
-      // Horizontal rule with style
-      if (line.match(/^---+$/)) {
-        elements.push(
-          <div key={index} className="my-6 flex items-center gap-3">
-            <div className="flex-1 h-px bg-gradient-to-r from-transparent via-border to-transparent" />
-            <div className="w-1.5 h-1.5 rounded-full bg-muted" />
-            <div className="flex-1 h-px bg-gradient-to-r from-transparent via-border to-transparent" />
-          </div>
-        );
-        return;
-      }
-
-      const renderInline = (text: string) => {
-        const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
-        return tokens.map((token, i) => {
-          if (token.startsWith("**") && token.endsWith("**") && token.length > 4) {
-            return (
-              <strong key={i} className="text-foreground font-semibold">
-                {highlightText(token.slice(2, -2), searchQuery)}
-              </strong>
-            );
-          }
-          if (token.startsWith("`") && token.endsWith("`") && token.length > 2) {
-            return (
-              <code key={i} className="px-1.5 py-0.5 mx-0.5 rounded bg-muted border border-border font-mono text-xs text-foreground">
-                {highlightText(token.slice(1, -1), searchQuery)}
-              </code>
-            );
-          }
-          return <span key={i}>{highlightText(token, searchQuery)}</span>;
-        });
-      };
-
-      // List items with better styling
-      if (line.match(/^[-*]\s/)) {
-        elements.push(
-          <div key={index} className="flex gap-3 text-sm text-foreground ml-3 my-1 group">
-            <span className="text-primary mt-1.5 text-xs group-hover:scale-125 transition-transform">●</span>
-            <span className="flex-1 leading-relaxed">{renderInline(line.slice(2))}</span>
-          </div>
-        );
-        return;
-      }
-
-      // Bold / inline-code text handling
-      if (line.includes("**") || line.includes("`")) {
-        elements.push(
-          <p key={index} className="text-sm text-foreground my-1.5 leading-relaxed">
-            {renderInline(line)}
-          </p>
-        );
-        return;
-      }
-
-      // Empty lines
-      if (line.trim() === "") {
-        elements.push(<div key={index} className="h-3" />);
-        return;
-      }
-
-      // Regular paragraphs
-      elements.push(
-        <p key={index} className="text-sm text-foreground my-1.5 leading-relaxed">
-          {highlightText(line, searchQuery)}
-        </p>
-      );
-    });
-
-    return elements;
-  };
-
-  return (
-    <div className="prose prose-invert max-w-none">
-      {renderMarkdown(content)}
-    </div>
-  );
-});
-
 // JSON preview with XSS-safe single-pass React syntax highlighting
 const JsonPreview = memo(function JsonPreview({
   content,
@@ -681,7 +475,38 @@ const JsonPreview = memo(function JsonPreview({
   );
 });
 
-// HTML预览组件（增强版）
+export function bindReportAnchorNavigation(reportDocument: Document): () => void {
+  const handleInternalLink = (event: MouseEvent) => {
+    if (event.defaultPrevented) return;
+    const target = event.target as { closest?: (selector: string) => Element | null } | null;
+    const anchor = target?.closest?.('a[href^="#"]') as HTMLAnchorElement | null;
+    const rawId = anchor?.getAttribute("href")?.slice(1);
+    if (!rawId) return;
+
+    let decodedId = rawId;
+    try {
+      decodedId = decodeURIComponent(rawId);
+    } catch {
+      // Keep the literal fragment when it contains malformed escape sequences.
+    }
+    const destination =
+      reportDocument.getElementById(decodedId) ?? reportDocument.getElementById(rawId);
+    if (!destination) return;
+
+    event.preventDefault();
+    const reduceMotion =
+      reportDocument.defaultView?.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    destination.scrollIntoView({
+      behavior: reduceMotion ? "auto" : "smooth",
+      block: "start",
+    });
+  };
+
+  reportDocument.addEventListener("click", handleInternalLink);
+  return () => reportDocument.removeEventListener("click", handleInternalLink);
+}
+
+// HTML 成品报告预览，保留完整样式与交互链接
 const HtmlPreview = memo(function HtmlPreview({
   content,
   searchQuery = "",
@@ -690,54 +515,36 @@ const HtmlPreview = memo(function HtmlPreview({
   searchQuery?: string;
 }) {
   const { t: translate } = useTranslation();
-  const truncatedContent = content.slice(0, 5000);
-  const isTruncated = content.length > 5000;
+  const highlighted = useMemo(
+    () => highlightHtmlReport(content, searchQuery),
+    [content, searchQuery],
+  );
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const anchorCleanupRef = useRef<(() => void) | null>(null);
 
-  // 单遍安全的 HTML 语法高亮（避免正则二次替换破坏已生成的 span 标签）
-  const renderHighlightedHtml = (html: string) => {
-    const tokenRegex = /(<!DOCTYPE[^>]*>|<\/?[a-zA-Z][a-zA-Z0-9-]*|\s+[a-zA-Z-:]+(?==)|"[^"]*"|\/?>)/gi;
-    const nodes: React.ReactNode[] = [];
-    let lastIndex = 0;
-    let key = 0;
-    let match: RegExpExecArray | null;
-    while ((match = tokenRegex.exec(html)) !== null) {
-      if (match.index > lastIndex) {
-        nodes.push(html.slice(lastIndex, match.index));
-      }
-      const token = match[0];
-      let cls = "text-muted-foreground";
-      if (token.startsWith("<!DOCTYPE")) cls = "text-muted-foreground";
-      else if (token.startsWith("<")) cls = "text-rose-500 dark:text-rose-400";
-      else if (token.startsWith('"')) cls = "text-emerald-600 dark:text-emerald-400";
-      else if (token === ">" || token === "/>") cls = "text-rose-500 dark:text-rose-400";
-      else cls = "text-amber-600 dark:text-amber-400";
-      nodes.push(<span key={key++} className={cls}>{token}</span>);
-      lastIndex = match.index + token.length;
-    }
-    if (lastIndex < html.length) {
-      nodes.push(html.slice(lastIndex));
-    }
-    if (!searchQuery) return nodes;
-    const regex = new RegExp(`(${searchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'gi');
-    return html.split(regex).map((part, idx) =>
-      idx % 2 === 1
-        ? <mark key={idx} className="bg-primary/40 text-foreground px-0.5 rounded">{part}</mark>
-        : <span key={idx}>{part}</span>
-    );
-  };
+  useEffect(() => () => anchorCleanupRef.current?.(), []);
+
+  const handleFrameLoad = useCallback(() => {
+    anchorCleanupRef.current?.();
+    anchorCleanupRef.current = null;
+
+    const frame = frameRef.current;
+    const reportDocument = frame?.contentDocument;
+    if (!reportDocument) return;
+    anchorCleanupRef.current = bindReportAnchorNavigation(reportDocument);
+  }, []);
 
   return (
-    <div className="relative">
-      <pre className="text-xs font-mono text-muted-foreground whitespace-pre-wrap leading-5">
-        {renderHighlightedHtml(truncatedContent)}
-      </pre>
-      {isTruncated && (
-        <div className="mt-4 pt-4 border-t border-border text-center">
-          <span className="text-xs text-muted-foreground bg-muted px-3 py-1.5 rounded-full">
-            {translate("agent:previewTruncatedDownloadTheReportToSeeTheFull")}
-          </span>
-        </div>
-      )}
+    <div className="overflow-hidden rounded-lg border border-border bg-white shadow-sm">
+      <iframe
+        ref={frameRef}
+        title={translate("agent:reportPreview")}
+        // Same-origin access lets the host handle in-frame TOC links; scripts remain disabled.
+        sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+        srcDoc={highlighted}
+        onLoad={handleFrameLoad}
+        className="h-[calc(90vh-366px)] min-h-[400px] w-full border-0 bg-white"
+      />
     </div>
   );
 });
@@ -779,694 +586,12 @@ export const ReportExportDialog = memo(function ReportExportDialog({
   // 计算搜索匹配数
   const searchMatchCount = useMemo(() => {
     if (!searchQuery || !preview.content) return 0;
+    if (activeFormat === "html") {
+      return countHtmlReportMatches(preview.content, searchQuery);
+    }
     const regex = new RegExp(searchQuery.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
     return (preview.content.match(regex) || []).length;
-  }, [searchQuery, preview.content]);
-
-  const generateHtmlReport = useCallback(async (markdown: string, task: AgentTask): Promise<string> => {
-    const safeMarked = new Marked({
-      renderer: {
-        html({ text }) {
-          return escapeHtml(text);
-        },
-        link({ href, title, tokens }) {
-          const label = this.parser.parseInline(tokens);
-          const safeHref = safeReportUrl(href);
-          if (!safeHref) return label;
-          const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
-          return `<a href="${escapeHtml(safeHref)}"${titleAttr} target="_blank" rel="noopener noreferrer">${label}</a>`;
-        },
-        image({ href, title, text }) {
-          const safeHref = safeReportUrl(href);
-          if (!safeHref) return escapeHtml(text || "");
-          const titleAttr = title ? ` title="${escapeHtml(title)}"` : "";
-          return `<img src="${escapeHtml(safeHref)}" alt="${escapeHtml(text || "")}"${titleAttr} />`;
-        },
-      },
-    });
-    const contentHtml = await safeMarked.parse(markdown);
-    const score = task.security_score;
-    const scoreDisplay = score?.toFixed(0) ?? "—";
-    const totalFindings = task.findings_count || 0;
-    const criticalCount = task.critical_count || 0;
-    const highCount = task.high_count || 0;
-    const mediumCount = task.medium_count || 0;
-    const lowCount = task.low_count || 0;
-    const verifiedCount = task.verified_count || 0;
-    const reportTitle = translate("agent:securityAuditReport");
-    const taskName = exportOptions.includeMetadata ? escapeHtml(formatTitle(task.name || "") || `Task ${task.id.slice(0, 8)}`) : "";
-    const generateDate = new Date().toLocaleString(uiLocale(), {
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
-
-    // 计算评分等级和颜色
-    const getScoreGrade = (s: number) => {
-      if (s >= 90) return { grade: 'A', color: '#10b981', bg: 'rgba(16, 185, 129, 0.1)' };
-      if (s >= 80) return { grade: 'B', color: '#22c55e', bg: 'rgba(34, 197, 94, 0.1)' };
-      if (s >= 70) return { grade: 'C', color: '#eab308', bg: 'rgba(234, 179, 8, 0.1)' };
-      if (s >= 60) return { grade: 'D', color: '#f97316', bg: 'rgba(249, 115, 22, 0.1)' };
-      return { grade: 'F', color: '#ef4444', bg: 'rgba(239, 68, 68, 0.1)' };
-    };
-    const scoreInfo = score == null ? { grade: translate("agent:unscored"), color: "#64748b", bg: "transparent" } : getScoreGrade(score);
-
-    // SVG 圆环进度条
-    const circumference = 2 * Math.PI * 40; // r=40 (smaller)
-    const strokeDashoffset = circumference - ((score ?? 0) / 100) * circumference;
-
-    return `<!DOCTYPE html>
-<html lang="${uiLocale()}">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${reportTitle}${taskName ? " - " + taskName : ""}</title>
-  <style>
-    :root {
-      --bg-body: #06060a;
-      --bg-primary: #0a0a0f;
-      --bg-secondary: #0f0f15;
-      --bg-tertiary: #16161f;
-      --bg-card: #12121a;
-      --text-primary: #f8fafc;
-      --text-secondary: #94a3b8;
-      --text-muted: #64748b;
-      --accent: #ff6b2c;
-      --accent-glow: rgba(255, 107, 44, 0.2);
-      --border: #1e293b;
-      --border-light: #334155;
-      --success: #10b981;
-      --critical: #dc2626;
-      --critical-bg: rgba(220, 38, 38, 0.12);
-      --high: #f97316;
-      --high-bg: rgba(249, 115, 22, 0.1);
-      --medium: #eab308;
-      --medium-bg: rgba(234, 179, 8, 0.08);
-      --low: #3b82f6;
-      --low-bg: rgba(59, 130, 246, 0.08);
-      --info: #6366f1;
-      --info-bg: rgba(99, 102, 241, 0.08);
-      --code-bg: #0d1117;
-    }
-
-    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
-    html { scroll-behavior: smooth; }
-
-    body {
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-      background: var(--bg-body);
-      color: var(--text-secondary);
-      line-height: 1.6;
-      font-size: 14px;
-    }
-
-    .container { max-width: 900px; margin: 0 auto; padding: 0 1.5rem; }
-
-    /* Header */
-    .header {
-      background: linear-gradient(135deg, var(--bg-primary), var(--bg-secondary));
-      border-bottom: 1px solid var(--border);
-      padding: 1.25rem 0;
-      position: relative;
-    }
-
-    .header::before {
-      content: "";
-      position: absolute;
-      top: -50%;
-      right: -10%;
-      width: 300px;
-      height: 300px;
-      background: radial-gradient(circle, var(--accent-glow) 0%, transparent 70%);
-      pointer-events: none;
-    }
-
-    .header-content {
-      position: relative;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-
-    .brand {
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-    }
-
-    .brand-logo {
-      width: 28px;
-      height: 28px;
-      background: linear-gradient(135deg, var(--accent), #ff8f5a);
-      border-radius: 6px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-weight: 800;
-      font-size: 0.9rem;
-      color: white;
-    }
-
-    .brand-text { font-size: 1rem; font-weight: 700; color: var(--text-primary); }
-
-    .header-title {
-      font-size: 1.25rem;
-      font-weight: 700;
-      color: var(--text-primary);
-      text-align: center;
-      flex: 1;
-      margin: 0 1rem;
-    }
-
-    .header-meta {
-      text-align: right;
-      font-size: 0.7rem;
-      color: var(--text-muted);
-    }
-
-    /* Stats Section */
-    .stats-section {
-      padding: 1rem 0;
-      background: var(--bg-primary);
-      border-bottom: 1px solid var(--border);
-    }
-
-    .stats-grid {
-      display: flex;
-      align-items: center;
-      gap: 1.25rem;
-    }
-
-    .score-ring-container {
-      display: flex;
-      align-items: center;
-      gap: 0.75rem;
-      padding: 0.75rem 1rem;
-      background: var(--bg-card);
-      border-radius: 12px;
-      border: 1px solid var(--border);
-    }
-
-    .score-ring {
-      position: relative;
-      width: 56px;
-      height: 56px;
-    }
-
-    .score-ring svg {
-      transform: rotate(-90deg);
-      width: 56px;
-      height: 56px;
-    }
-
-    .score-ring-bg { fill: none; stroke: var(--border); stroke-width: 5; }
-    .score-ring-progress {
-      fill: none;
-      stroke: ${scoreInfo.color};
-      stroke-width: 5;
-      stroke-linecap: round;
-      stroke-dasharray: ${circumference};
-      stroke-dashoffset: ${strokeDashoffset};
-      filter: drop-shadow(0 0 4px ${scoreInfo.color}40);
-    }
-
-    .score-ring-content {
-      position: absolute;
-      inset: 0;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-    }
-
-    .score-value {
-      font-size: 1.1rem;
-      font-weight: 800;
-      color: ${scoreInfo.color};
-      line-height: 1;
-      font-family: 'SF Mono', monospace;
-    }
-
-    .score-grade {
-      font-size: 0.55rem;
-      font-weight: 600;
-      color: ${scoreInfo.color};
-      background: ${scoreInfo.bg};
-      padding: 0.1rem 0.3rem;
-      border-radius: 3px;
-      margin-top: 0.15rem;
-    }
-
-    .score-label {
-      font-size: 0.65rem;
-      color: var(--text-muted);
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-    }
-
-    .stats-cards {
-      display: flex;
-      gap: 0.5rem;
-      flex: 1;
-    }
-
-    .stat-card {
-      flex: 1;
-      background: var(--bg-card);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 0.6rem 0.75rem;
-    }
-
-    .stat-card-header {
-      display: flex;
-      align-items: center;
-      gap: 0.4rem;
-      margin-bottom: 0.25rem;
-    }
-
-    .stat-card-icon {
-      width: 18px;
-      height: 18px;
-      border-radius: 4px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 0.65rem;
-      font-weight: 700;
-    }
-
-    .stat-card-icon.critical { background: var(--critical-bg); color: var(--critical); }
-    .stat-card-icon.high { background: var(--high-bg); color: var(--high); }
-    .stat-card-icon.total { background: var(--info-bg); color: var(--info); }
-    .stat-card-icon.verified { background: rgba(16,185,129,0.1); color: var(--success); }
-
-    .stat-card-label { font-size: 0.6rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.05em; }
-    .stat-card-value { font-size: 1.25rem; font-weight: 700; color: var(--text-primary); font-family: 'SF Mono', monospace; line-height: 1; }
-    .stat-card-value.critical { color: var(--critical); }
-    .stat-card-value.high { color: var(--high); }
-
-    /* Severity Bar */
-    .severity-section {
-      padding: 0.75rem 0;
-      background: var(--bg-primary);
-    }
-
-    .severity-bar-wrap {
-      display: flex;
-      align-items: center;
-      gap: 1rem;
-    }
-
-    .severity-bar-title {
-      font-size: 0.65rem;
-      color: var(--text-muted);
-      text-transform: uppercase;
-      white-space: nowrap;
-    }
-
-    .severity-bar {
-      flex: 1;
-      display: flex;
-      height: 6px;
-      border-radius: 3px;
-      overflow: hidden;
-      background: var(--border);
-    }
-
-    .severity-segment { height: 100%; }
-    .severity-segment.critical { background: var(--critical); }
-    .severity-segment.high { background: var(--high); }
-    .severity-segment.medium { background: var(--medium); }
-    .severity-segment.low { background: var(--low); }
-
-    .severity-legend {
-      display: flex;
-      gap: 0.75rem;
-    }
-
-    .severity-legend-item {
-      display: flex;
-      align-items: center;
-      gap: 0.25rem;
-      font-size: 0.6rem;
-      color: var(--text-muted);
-    }
-
-    .severity-dot { width: 6px; height: 6px; border-radius: 50%; }
-    .severity-dot.critical { background: var(--critical); }
-    .severity-dot.high { background: var(--high); }
-    .severity-dot.medium { background: var(--medium); }
-    .severity-dot.low { background: var(--low); }
-
-    /* Main Content */
-    .main-content {
-      padding: 1.5rem 0;
-      background: var(--bg-body);
-    }
-
-    .content-wrapper {
-      background: var(--bg-primary);
-      border-radius: 12px;
-      border: 1px solid var(--border);
-      padding: 1.5rem;
-    }
-
-    /* Typography */
-    h1, h2, h3, h4 {
-      color: var(--text-primary);
-      font-weight: 600;
-      letter-spacing: -0.01em;
-    }
-
-    h1 {
-      font-size: 1.25rem;
-      margin: 1.5rem 0 0.75rem;
-      padding-bottom: 0.5rem;
-      border-bottom: 2px solid var(--accent);
-      display: flex;
-      align-items: center;
-      gap: 0.5rem;
-    }
-
-    h1::before { content: "§"; color: var(--accent); font-weight: 400; }
-
-    h2 {
-      font-size: 1.1rem;
-      margin: 1.25rem 0 0.5rem;
-      padding-bottom: 0.35rem;
-      border-bottom: 1px solid var(--border);
-    }
-
-    h2::before { content: "//"; color: var(--accent); margin-right: 0.35rem; font-weight: 400; opacity: 0.7; }
-
-    h3 {
-      font-size: 1rem;
-      margin: 1rem 0 0.4rem;
-      padding-left: 0.75rem;
-      border-left: 2px solid var(--accent);
-    }
-
-    h4 { font-size: 0.9rem; margin: 0.75rem 0 0.35rem; color: var(--text-secondary); }
-
-    p { margin-bottom: 0.6rem; font-size: 0.875rem; }
-
-    /* Code Blocks */
-    pre {
-      background: var(--code-bg);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      margin: 0.75rem 0;
-      overflow: hidden;
-      font-size: 0.8rem;
-    }
-
-    pre::before {
-      content: "CODE";
-      display: block;
-      background: var(--bg-tertiary);
-      padding: 0.35rem 0.75rem;
-      font-size: 0.6rem;
-      color: var(--text-muted);
-      text-transform: uppercase;
-      letter-spacing: 0.05em;
-      border-bottom: 1px solid var(--border);
-    }
-
-    pre code {
-      display: block;
-      padding: 0.75rem;
-      overflow-x: auto;
-      line-height: 1.5;
-    }
-
-    code {
-      font-family: 'SF Mono', 'Monaco', 'Consolas', monospace;
-      font-size: 0.85em;
-      color: #e2e8f0;
-    }
-
-    p code, li code, td code {
-      background: var(--bg-tertiary);
-      color: var(--accent);
-      padding: 0.15em 0.35em;
-      border-radius: 4px;
-      font-size: 0.8em;
-      border: 1px solid var(--border);
-    }
-
-    /* Tables */
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      margin: 0.75rem 0;
-      background: var(--bg-card);
-      border-radius: 8px;
-      overflow: hidden;
-      border: 1px solid var(--border);
-      font-size: 0.8rem;
-    }
-
-    th {
-      padding: 0.6rem 0.75rem;
-      text-align: left;
-      font-weight: 600;
-      font-size: 0.65rem;
-      color: var(--text-secondary);
-      text-transform: uppercase;
-      background: var(--bg-tertiary);
-      border-bottom: 1px solid var(--border);
-    }
-
-    td {
-      padding: 0.5rem 0.75rem;
-      border-bottom: 1px solid var(--border);
-    }
-
-    tr:last-child td { border-bottom: none; }
-    tr:hover td { background: rgba(255, 255, 255, 0.02); }
-
-    /* Lists */
-    ul, ol { margin: 0.5rem 0 0.5rem 1.25rem; }
-    li { margin-bottom: 0.25rem; font-size: 0.875rem; }
-    li::marker { color: var(--accent); }
-
-    /* Blockquotes */
-    blockquote {
-      margin: 0.75rem 0;
-      padding: 0.6rem 1rem;
-      background: var(--bg-card);
-      border-left: 3px solid var(--accent);
-      border-radius: 0 8px 8px 0;
-      font-size: 0.85rem;
-    }
-
-    blockquote p:last-child { margin-bottom: 0; }
-
-    /* Links */
-    a { color: var(--accent); text-decoration: none; }
-    a:hover { text-decoration: underline; }
-
-    /* HR */
-    hr {
-      border: none;
-      height: 1px;
-      background: linear-gradient(90deg, transparent, var(--border), transparent);
-      margin: 1.5rem 0;
-    }
-
-    strong { color: var(--text-primary); font-weight: 600; }
-    em { color: var(--text-muted); }
-
-    /* Footer */
-    .report-footer {
-      padding: 1rem 0;
-      background: var(--bg-primary);
-      border-top: 1px solid var(--border);
-      text-align: center;
-    }
-
-    .footer-content {
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      gap: 0.5rem;
-      font-size: 0.7rem;
-      color: var(--text-muted);
-    }
-
-    .footer-brand {
-      display: flex;
-      align-items: center;
-      gap: 0.35rem;
-      color: var(--text-secondary);
-      font-weight: 600;
-    }
-
-    .footer-brand-icon {
-      width: 16px;
-      height: 16px;
-      background: linear-gradient(135deg, var(--accent), #ff8f5a);
-      border-radius: 4px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 0.6rem;
-      color: white;
-      font-weight: 800;
-    }
-
-    /* Responsive */
-    @media (max-width: 768px) {
-      .container { padding: 0 1rem; }
-      .stats-grid { flex-direction: column; gap: 0.75rem; }
-      .score-ring-container { width: 100%; justify-content: center; }
-      .stats-cards { flex-wrap: wrap; }
-      .stat-card { min-width: calc(50% - 0.25rem); }
-      .severity-bar-wrap { flex-direction: column; align-items: stretch; gap: 0.5rem; }
-      .severity-legend { justify-content: center; }
-      .content-wrapper { padding: 1rem; }
-    }
-
-    ${exportOptions.compactMode ? `
-    .header, .stats-section, .main-content, .report-footer { padding: .5rem 0; }
-    .content-wrapper { padding: .75rem; }
-    .content-wrapper p, .content-wrapper pre, .content-wrapper ul { margin-block: .25rem; }
-    ` : ""}
-    /* Print */
-    @media print {
-      :root {
-        --bg-body: #fff;
-        --bg-primary: #fff;
-        --bg-secondary: #f8fafc;
-        --bg-tertiary: #f1f5f9;
-        --bg-card: #fff;
-        --text-primary: #0f172a;
-        --text-secondary: #475569;
-        --text-muted: #64748b;
-        --border: #e2e8f0;
-        --code-bg: #f8fafc;
-      }
-      body { background: white; font-size: 11pt; }
-      .header::before { display: none; }
-      .content-wrapper { border: none; padding: 0; }
-      pre { break-inside: avoid; }
-      code { color: #1e293b; }
-      p code, li code { background: #f1f5f9; color: #c2410c; }
-      a { color: #2563eb; }
-    }
-  </style>
-</head>
-<body>
-  <header class="header">
-    <div class="container">
-      <div class="header-content">
-        <div class="brand">
-          <div class="brand-logo">D</div>
-          <span class="brand-text">QZAUDIT</span>
-        </div>
-        <h1 class="header-title">${taskName || reportTitle}</h1>
-        ${exportOptions.includeMetadata ? `<div class="header-meta">${generateDate}</div>` : ""}
-      </div>
-    </div>
-  </header>
-
-  <section class="stats-section">
-    <div class="container">
-      <div class="stats-grid">
-        <div class="score-ring-container">
-          <div class="score-ring">
-            <svg viewBox="0 0 56 56">
-              <circle class="score-ring-bg" cx="28" cy="28" r="23"></circle>
-              <circle class="score-ring-progress" cx="28" cy="28" r="23"></circle>
-            </svg>
-            <div class="score-ring-content">
-              <span class="score-value">${scoreDisplay}</span>
-              <span class="score-grade">${scoreInfo.grade}</span>
-            </div>
-          </div>
-          <span class="score-label">${translate("common:securityScore")}</span>
-        </div>
-        <div class="stats-cards">
-          <div class="stat-card">
-            <div class="stat-card-header">
-              <div class="stat-card-icon total">∑</div>
-              <span class="stat-card-label">${translate("agent:total")}</span>
-            </div>
-            <div class="stat-card-value">${totalFindings}</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-card-header">
-              <div class="stat-card-icon critical">!</div>
-              <span class="stat-card-label">${translate("common:critical")}</span>
-            </div>
-            <div class="stat-card-value critical">${criticalCount}</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-card-header">
-              <div class="stat-card-icon high">▲</div>
-              <span class="stat-card-label">${translate("agent:highSeverity")}</span>
-            </div>
-            <div class="stat-card-value high">${highCount}</div>
-          </div>
-          <div class="stat-card">
-            <div class="stat-card-header">
-              <div class="stat-card-icon verified">✓</div>
-              <span class="stat-card-label">${translate("agent:verification")}</span>
-            </div>
-            <div class="stat-card-value" style="color:var(--success)">${verifiedCount}</div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <section class="severity-section">
-    <div class="container">
-      <div class="severity-bar-wrap">
-        <span class="severity-bar-title">${translate("agent:distribution")}</span>
-        <div class="severity-bar">
-          ${totalFindings > 0 ? `
-            <div class="severity-segment critical" style="width:${(criticalCount/totalFindings)*100}%"></div>
-            <div class="severity-segment high" style="width:${(highCount/totalFindings)*100}%"></div>
-            <div class="severity-segment medium" style="width:${(mediumCount/totalFindings)*100}%"></div>
-            <div class="severity-segment low" style="width:${(lowCount/totalFindings)*100}%"></div>
-          ` : ''}
-        </div>
-        <div class="severity-legend">
-          <div class="severity-legend-item"><div class="severity-dot critical"></div>${criticalCount}</div>
-          <div class="severity-legend-item"><div class="severity-dot high"></div>${highCount}</div>
-          <div class="severity-legend-item"><div class="severity-dot medium"></div>${mediumCount}</div>
-          <div class="severity-legend-item"><div class="severity-dot low"></div>${lowCount}</div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <main class="main-content">
-    <div class="container">
-      <div class="content-wrapper">
-        ${contentHtml}
-      </div>
-    </div>
-  </main>
-
-  <footer class="report-footer">
-    <div class="container">
-      <div class="footer-content">
-        <div class="footer-brand">
-          <div class="footer-brand-icon">D</div>
-          QZAUDIT
-        </div>
-        ${exportOptions.includeMetadata ? `<span>${generateDate}</span>` : ""}
-      </div>
-    </div>
-  </footer>
-</body>
-</html>`;
-  }, [translate, exportOptions.includeMetadata, exportOptions.compactMode]);
+  }, [activeFormat, searchQuery, preview.content]);
 
   const fetchPreview = useCallback(async (forceRefresh = false) => {
     if (!task) return;
@@ -1501,7 +626,9 @@ export const ReportExportDialog = memo(function ReportExportDialog({
       if (activeFormat !== "json") {
         if (filtered) content = filteredReportMarkdown(content);
         if (exportOptions.compactMode) content = compactMarkdown(content);
-        if (activeFormat === "html") content = await generateHtmlReport(content, task);
+        if (activeFormat === "html") {
+          content = generateHtmlReport(content, task, exportOptions, translate, uiLocale());
+        }
       }
       if (request !== previewRequest.current) return;
       previewCache.current.set(cacheKey, content);
@@ -1511,7 +638,7 @@ export const ReportExportDialog = memo(function ReportExportDialog({
         setPreview({ key: cacheKey, content: "", loading: false, error: translate("agent:couldNotLoadPreviewTryAgain") });
       }
     }
-  }, [task, activeFormat, exportOptions, cacheKey, translate, generateHtmlReport]);
+  }, [task, activeFormat, exportOptions, cacheKey, translate]);
 
   // Load preview when format changes or dialog opens
   useEffect(() => {
@@ -1808,17 +935,16 @@ export const ReportExportDialog = memo(function ReportExportDialog({
                         </Button>
                       </div>
                     </div>
+                  ) : activeFormat === "html" ? (
+                    <HtmlPreview content={preview.content} searchQuery={searchQuery} />
                   ) : (
                     <div className="rounded-xl border border-border overflow-hidden bg-card">
                       <div className="p-5 min-h-[300px]">
                         {activeFormat === "markdown" && (
-                          <MarkdownPreview content={preview.content} searchQuery={searchQuery} />
+                          <ReportMarkdownPreview content={preview.content} searchQuery={searchQuery} />
                         )}
                         {activeFormat === "json" && (
                           <JsonPreview content={preview.content} searchQuery={searchQuery} />
-                        )}
-                        {activeFormat === "html" && (
-                          <HtmlPreview content={preview.content} searchQuery={searchQuery} />
                         )}
                       </div>
                     </div>
