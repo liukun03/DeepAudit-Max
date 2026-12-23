@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { toast } from "sonner";
-import { Lock, User, Terminal, Shield, Fingerprint, Cpu } from "lucide-react";
+import { Lock, User, Terminal, Shield, Fingerprint } from "lucide-react";
 import { version } from "../../package.json";
 
 export default function Login() {
@@ -52,13 +52,22 @@ export default function Login() {
     }
   }, [isAuthenticated, navigate, from, loading]);
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const submitted = new FormData(e.currentTarget);
+    const submittedIdentifier = String(submitted.get("username") ?? identifier).trim();
+    const submittedPassword = String(submitted.get("password") ?? password);
+
+    if (!submittedIdentifier || !submittedPassword) {
+      toast.error(translate("auth:signInFailedCheckYourEmailAndPassword"));
+      return;
+    }
+
     setLoading(true);
     try {
       const formData = new URLSearchParams();
-      formData.append("username", identifier);
-      formData.append("password", password);
+      formData.append("username", submittedIdentifier);
+      formData.append("password", submittedPassword);
 
       const response = await apiClient.post("/auth/login", formData, {
         headers: {
@@ -67,7 +76,7 @@ export default function Login() {
       });
 
       if (rememberMe) {
-        localStorage.setItem("remembered_email", identifier);
+        localStorage.setItem("remembered_email", submittedIdentifier);
       } else {
         localStorage.removeItem("remembered_email");
       }
@@ -208,6 +217,7 @@ export default function Login() {
                 <div className="relative">
                   <Input
                     id="identifier"
+                    name="username"
                     type="text"
                     autoComplete="username"
                     placeholder={translate("auth:usernameOrEmailPlaceholder")}
@@ -230,7 +240,9 @@ export default function Login() {
                 <div className="relative">
                   <Input
                     id="password"
+                    name="password"
                     type="password"
+                    autoComplete="current-password"
                     placeholder="••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}

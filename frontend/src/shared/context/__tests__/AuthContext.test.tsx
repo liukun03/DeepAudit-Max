@@ -1,4 +1,4 @@
-import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { toast } from "sonner";
@@ -97,4 +97,24 @@ it("shows a profile error on sign-in and returns to the original search after a 
   await user.click(submit);
   expect(await screen.findByText("/projects?page=2")).toBeVisible();
   expect(success).toHaveBeenCalledWith(i18n.t("auth:signedIn"));
+});
+
+it("submits DOM values when browser autofill does not update React state", async () => {
+  vi.spyOn(apiClient, "get").mockResolvedValue({ data: { id: "user" } });
+  const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: { access_token: "candidate" } });
+  render(<AuthProvider><MemoryRouter initialEntries={["/login"]}>
+    <Routes><Route path="/login" element={<Login />} /><Route path="*" element={<p>Signed in</p>} /></Routes>
+  </MemoryRouter></AuthProvider>);
+
+  const identifier = screen.getByLabelText(i18n.t("auth:usernameOrEmail")) as HTMLInputElement;
+  const password = screen.getByLabelText(i18n.t("auth:password")) as HTMLInputElement;
+  identifier.value = "admin";
+  password.value = "test-password";
+
+  fireEvent.submit(identifier.closest("form")!);
+
+  await waitFor(() => expect(post).toHaveBeenCalled());
+  const body = post.mock.calls[0][1] as URLSearchParams;
+  expect(body.get("username")).toBe("admin");
+  expect(body.get("password")).toBe("test-password");
 });
