@@ -63,17 +63,17 @@ docker pull ghcr.io/lintsinghua/deepaudit-sandbox:native-latest
 docker pull ghcr.io/lintsinghua/deepaudit-sandbox:deep-latest
 ```
 
-后端优先使用下表中的本地构建标签，再查找与 `SANDBOX_IMAGE` 同仓库、同版本的扩展标签（`<扩展名>-<基础镜像标签>`）。国内生产清单请把命令中的 `ghcr.io` 换成 `ghcr.nju.edu.cn`。源码部署默认也能识别上面的 GHCR 标签。任务不会自动下载镜像，更新基础镜像后请同步拉取需要的扩展。
+后端优先使用下表中的本地构建标签，再查找与 `SANDBOX_IMAGE` 同仓库、同版本的扩展标签（`<扩展名>-<基础镜像标签>`），并兼容上面的上游 GHCR 扩展标签。国内生产清单请把命令中的 `ghcr.io` 换成 `ghcr.nju.edu.cn`。源码部署默认使用 `qzaudit/sandbox-base:latest`。任务不会自动下载镜像，更新基础镜像后请同步拉取需要的扩展。
 
 Release 发布版本标签和 `latest`，手动 Docker Publish 勾选沙箱时只发布指定标签及对应扩展。预构建的 `deep` 包含 Joern，不含 CodeQL。使用 CodeQL 或 v4.0.4 等尚未提供扩展的版本时，请在对应版本的源码根目录按下表构建。
 
 | 任务模式 / 语言 | 构建命令 | 路由器使用的镜像 |
 | :--- | :--- | :--- |
-| `standard` 基础 | `bash docker/sandbox/build.sh base` | `deepaudit/sandbox-base:latest` |
-| `standard`，Java / Kotlin / Go | `bash docker/sandbox/build.sh jvm-go` | `deepaudit/sandbox-jvm-go:latest` |
-| `standard`，C / C++ / Rust | `bash docker/sandbox/build.sh native` | `deepaudit/sandbox-native:latest` |
-| `deep_joern`，Joern CPG | `bash docker/sandbox/build.sh deep` | `deepaudit/sandbox-deep:latest` |
-| `deep_codeql`，已获许可的 CodeQL | `bash docker/sandbox/build.sh deep --with-codeql` | 同一 `deepaudit/sandbox-deep:latest`，构建时加入 CLI 与查询包 |
+| `standard` 基础 | `bash docker/sandbox/build.sh base` | `qzaudit/sandbox-base:latest` |
+| `standard`，Java / Kotlin / Go | `bash docker/sandbox/build.sh jvm-go` | `qzaudit/sandbox-jvm-go:latest` |
+| `standard`，C / C++ / Rust | `bash docker/sandbox/build.sh native` | `qzaudit/sandbox-native:latest` |
+| `deep_joern`，Joern CPG | `bash docker/sandbox/build.sh deep` | `qzaudit/sandbox-deep:latest` |
+| `deep_codeql`，已获许可的 CodeQL | `bash docker/sandbox/build.sh deep --with-codeql` | 同一 `qzaudit/sandbox-deep:latest`，构建时加入 CLI 与查询包 |
 
 构建扩展时脚本会按需补建基础镜像。构建阶段需要下载依赖，任务容器运行时断网。缺少语言扩展会回退到基础镜像并提示原因，缺少基础镜像时只使用可用的源码索引能力。[安全工具与许可](SECURITY_TOOLS_SETUP.md)
 

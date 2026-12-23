@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.core import config
+
 
 class SandboxProfile(StrEnum):
     BASE = "base"
@@ -14,9 +16,13 @@ class SandboxProfile(StrEnum):
 
     @property
     def image(self) -> str:
-        default = f"deepaudit/sandbox-{self.value}:latest"
+        default = f"qzaudit/sandbox-{self.value}:latest"
         if self is SandboxProfile.BASE:
-            return os.getenv("SANDBOX_IMAGE", "").strip() or default
+            return (
+                os.getenv("SANDBOX_IMAGE", "").strip()
+                or config.settings.SANDBOX_IMAGE.strip()
+                or default
+            )
         return default
 
 

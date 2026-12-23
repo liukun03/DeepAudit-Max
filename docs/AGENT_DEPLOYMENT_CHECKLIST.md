@@ -6,7 +6,7 @@
 - [ ] `db-migrate` 以状态 0 退出，后端 `/health` 可访问。源码 Compose 在启动 API 的命令中执行 `alembic upgrade head`。
 - [ ] 后端与迁移服务读取同一个持久化 `SECRET_KEY`。升级前已备份数据库与上传卷，并核对旧密钥。
 - [ ] 首次登录使用 `BOOTSTRAP_ADMIN_EMAIL` 和 `BOOTSTRAP_ADMIN_PASSWORD` 配置的账户。已有部署验证原管理员可以登录。
-- [ ] 后端可以访问 Docker 守护进程。该主机有 `deepaudit/sandbox-base:latest` 和任务所需的语言扩展。对于深度模式，已检查 Joern 或有授权的 CodeQL bundle。[镜像与工具检查](SECURITY_TOOLS_SETUP.md)
+- [ ] 后端可以访问 Docker 守护进程。该主机有 `qzaudit/sandbox-base:latest` 和任务所需的语言扩展。对于深度模式，已检查 Joern 或有授权的 CodeQL bundle。[镜像与工具检查](SECURITY_TOOLS_SETUP.md)
 
 ## 模型、代理与缓存
 

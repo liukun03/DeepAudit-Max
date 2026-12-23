@@ -69,7 +69,7 @@ def test_router_fallback_names_the_extension(languages, mode, preferred, monkeyp
     client.images.get.side_effect = ImageNotFound("missing")
     selection = SandboxImageRouter(client).route(languages, mode)
     assert selection.profile == SandboxProfile.BASE
-    assert selection.image == "deepaudit/sandbox-base:latest"
+    assert selection.image == "qzaudit/sandbox-base:latest"
     assert preferred.image in selection.fallback_notice
     assert "pull" in selection.fallback_notice.lower()
     client.images.pull.assert_not_called()
@@ -125,7 +125,13 @@ def test_sandbox_image_override_applies_only_to_base(monkeypatch):
     client.images.get.side_effect = ImageNotFound("missing")
     selection = SandboxImageRouter(client).route(["go"])
     assert selection.image == image
-    client.images.get.assert_called_once_with("deepaudit/sandbox-jvm-go:latest")
+    client.images.get.assert_called_once_with("qzaudit/sandbox-jvm-go:latest")
+
+
+def test_sandbox_image_uses_settings_when_env_is_missing(monkeypatch, mock_settings):
+    monkeypatch.delenv("SANDBOX_IMAGE", raising=False)
+    mock_settings.SANDBOX_IMAGE = "qzaudit/sandbox-base:test"
+    assert SandboxSpec(task_id="base").image == "qzaudit/sandbox-base:test"
 
 
 def test_router_reports_daemon_errors():

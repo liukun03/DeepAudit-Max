@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-ARG BASE_IMAGE=deepaudit/sandbox-base:latest
+ARG BASE_IMAGE=qzaudit/sandbox-base:latest
 FROM ${BASE_IMAGE}
 ARG TARGETARCH
 USER root

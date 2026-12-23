@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-ARG BASE_IMAGE=deepaudit/sandbox-base:latest
+ARG BASE_IMAGE=qzaudit/sandbox-base:latest
 
 # Share the 2 GB upstream ZIP across targets and resume interrupted downloads.
 FROM --platform=$BUILDPLATFORM alpine:3.23 AS joern-release
