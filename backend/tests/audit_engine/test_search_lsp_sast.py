@@ -551,8 +551,8 @@ def docker_client():
 async def sandbox(request, docker_client):
     root = GOLDEN / getattr(request, "param", PYTHON)
     task = f"search-lsp-sast-{uuid4().hex}"
-    spec = SandboxSpec(task_id=task, labels={"deepaudit.test_suite": "search_lsp_sast"})
-    filters = {"label": f"deepaudit.task_id={task}"}
+    spec = SandboxSpec(task_id=task, labels={"qzaudit.test_suite": "search_lsp_sast"})
+    filters = {"label": f"qzaudit.task_id={task}"}
     try:
         async with PersistentSandbox(spec, root, client=docker_client) as box:
             (container,) = docker_client.containers.list(filters=filters)

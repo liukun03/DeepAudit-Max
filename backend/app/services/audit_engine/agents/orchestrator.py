@@ -413,7 +413,7 @@ class AuditOrchestrator:
                         task_id=self.config.task_id,
                         profile=selection.profile,
                         image=selection.image,
-                        labels={"deepaudit.run_id": self.config.run_id}
+                        labels={"qzaudit.run_id": self.config.run_id}
                         if self.config.run_id
                         else {},
                         exclude_patterns=self.config.exclude_patterns,
@@ -1204,7 +1204,7 @@ class AuditOrchestrator:
             raise RuntimeError("An audit orchestrator owns a single task run")
         self.started = True
         self._run_started = monotonic()
-        with TemporaryDirectory(prefix="deepaudit-pipeline-") as temp:
+        with TemporaryDirectory(prefix="qzaudit-pipeline-") as temp:
             scratch = Path(temp)
             self.task_dir = self.config.task_dir or scratch
             self.board = AuditBlackboard(self.config.task_id, self.task_dir)

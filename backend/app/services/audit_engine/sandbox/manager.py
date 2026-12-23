@@ -204,12 +204,12 @@ class PersistentSandbox:
             mount["VolumeOptions"]["Subpath"] = subpath
 
         # A cancelled run can still be tearing down its container when a peer resumes.
-        key = spec.labels.get("deepaudit.run_id") or spec.task_id
+        key = spec.labels.get("qzaudit.run_id") or spec.task_id
         task_key = hashlib.sha256(key.encode()).hexdigest()[:32]
         container = self._container = client.containers.create(
             spec.image,
             ["sleep", "infinity"],
-            name=f"deepaudit-task-{task_key}",
+            name=f"qzaudit-task-{task_key}",
             detach=True,
             init=True,
             network_mode=spec.network_mode,
@@ -220,7 +220,11 @@ class PersistentSandbox:
             nano_cpus=int(spec.cpu_limit * 1_000_000_000),
             pids_limit=spec.pids_limit,
             read_only=spec.read_only_root,
-            labels={**spec.labels, "deepaudit.managed": "true", "deepaudit.task_id": spec.task_id},
+            labels={
+                **spec.labels,
+                "qzaudit.managed": "true",
+                "qzaudit.task_id": spec.task_id,
+            },
             mounts=[mount],
             working_dir="/workspace",
             tmpfs={
@@ -431,7 +435,7 @@ async def cleanup_orphaned_containers(
     client: docker.DockerClient | None = None,
     active_task_ids: Collection[str] = (),
 ) -> int:
-    """Remove old managed containers, exempting any task IDs still owned by the caller."""
+    """Remove old managed sandbox containers, exempting live task IDs and services."""
     if not math.isfinite(max_age_seconds) or max_age_seconds < 0:
         raise ValueError("Expected a nonnegative maximum age")
 
@@ -441,9 +445,15 @@ async def cleanup_orphaned_containers(
             now = datetime.now(UTC)
             removed = 0
             for container in engine.containers.list(
-                all=True, filters={"label": "deepaudit.managed=true"}
+                all=True, filters={"label": "qzaudit.managed=true"}
             ):
-                if container.labels.get("deepaudit.task_id") in active_task_ids:
+                labels = getattr(container, "labels", None) or {}
+                if (
+                    labels.get("qzaudit.managed") != "true"
+                    or labels.get("qzaudit.service")
+                ):
+                    continue
+                if labels.get("qzaudit.task_id") in active_task_ids:
                     continue
                 created = datetime.fromisoformat(container.attrs["Created"])
                 if (now - created).total_seconds() >= max_age_seconds:
@@ -486,7 +496,7 @@ class LocalProcessSandbox:
                 if self._root != root:
                     raise RuntimeError("This task already has a different workspace")
                 return
-            temp = tempfile.TemporaryDirectory(prefix="deepaudit-test-")
+            temp = tempfile.TemporaryDirectory(prefix="qzaudit-test-")
             base = Path(temp.name)
 
             def prepare() -> None:
