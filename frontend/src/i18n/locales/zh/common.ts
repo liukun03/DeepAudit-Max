@@ -1,5 +1,9 @@
 export default {
   "personalSettings": "个人设置",
+  "personalSettingsDescription": "管理当前账号的模型配置、分析参数、代码托管与个人数据",
+  "settingsAccountScope": "仅对当前账号生效",
+  "settingsCategories": "设置分类",
+  "settingsScopeHint": "所有配置仅适用于当前登录账号",
   "userManagement": "用户管理",
   "account": "账号管理",
   "active": "活跃:",

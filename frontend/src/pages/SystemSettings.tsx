@@ -10,20 +10,25 @@ import { SystemConfig } from "@/components/system/SystemConfig";
 export default function SystemSettings() {
   const { t: translate } = useTranslation();
   return (
-    <div className="space-y-6 p-6 cyber-bg-elevated min-h-screen font-mono relative">
+    <div className="cyber-bg-elevated relative min-h-screen p-4 font-mono sm:p-6">
       {/* Grid background */}
-      <div className="absolute inset-0 cyber-grid-subtle pointer-events-none" />
+      <div className="cyber-grid-subtle pointer-events-none absolute inset-0" />
 
-      <div className="relative z-10 space-y-6">
-        {/* Header */}
-        <div className="cyber-card p-0">
-          <div className="cyber-card-header max-md:pl-14">
-            <Settings2 className="w-5 h-5 text-primary" />
-            <h1 className="text-lg font-bold uppercase tracking-wider text-foreground">{translate("common:systemSettings")}</h1>
+      <div className="relative z-10 mx-auto max-w-[1600px] space-y-4">
+        <header className="flex items-center gap-3 px-1">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-md border border-primary/35 bg-primary/10 text-primary">
+            <Settings2 className="size-5" />
           </div>
-        </div>
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold tracking-normal text-foreground">
+              {translate("common:systemSettings")}
+            </h1>
+            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+              {translate("system:settingsPageDescription")}
+            </p>
+          </div>
+        </header>
 
-        {/* Model and repository configuration */}
         <SystemConfig />
       </div>
     </div>

@@ -1,5 +1,9 @@
 export default {
   "personalSettings": "Personal Settings",
+  "personalSettingsDescription": "Manage model profiles, analysis parameters, code hosting and personal data for this account",
+  "settingsAccountScope": "Applies to this account",
+  "settingsCategories": "Settings categories",
+  "settingsScopeHint": "All settings apply only to the signed-in account",
   "userManagement": "User Management",
   "account": "Account",
   "active": "Active:",

@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { AlertCircle, Info, RotateCcw, Save } from "lucide-react";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -116,7 +117,24 @@ export function AnalysisParametersConfig() {
       )}
 
       <div className="cyber-card p-6 space-y-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+        <div className="flex flex-col gap-3 border-b border-border pb-5 sm:flex-row sm:items-start">
+          <Badge
+            variant="outline"
+            className="w-fit shrink-0 border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300"
+          >
+            {translate("system:fileByFileScanOnly")}
+          </Badge>
+          <div className="space-y-1">
+            <h4 className="text-sm font-semibold text-foreground">
+              {translate("system:fileByFileScanParameters")}
+            </h4>
+            <p className="text-xs leading-5 text-muted-foreground">
+              {translate("system:fileByFileScanParametersDescription")}
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
           <div className="space-y-2">
             <Label htmlFor="maxAnalyzeFiles" className="text-xs font-bold text-muted-foreground uppercase">
               {translate("system:maximumFilesToAnalyze")}
@@ -144,6 +162,9 @@ export function AnalysisParametersConfig() {
               className="h-10 cyber-input" />
             <p className="text-xs text-muted-foreground">{translate("system:delayBetweenRequests")}</p>
           </div>
+        </div>
+
+        <div className="border-t border-border pt-6">
           <div className="space-y-2">
             <Label htmlFor="output-language" className="text-xs font-bold text-muted-foreground uppercase">
               {translate("system:outputLanguageLabel")}
