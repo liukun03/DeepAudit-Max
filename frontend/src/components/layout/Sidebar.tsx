@@ -10,6 +10,7 @@ import { Link, useLocation } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { ThemeToggle } from "@/components/ui/theme-toggle";
 import {
+    Activity,
     Menu,
     X,
     LayoutDashboard,
@@ -42,6 +43,7 @@ const routeIcons: Record<string, React.ReactNode> = {
     "/prompts": <MessageSquare className="w-[18px] h-[18px]" />,
     "/settings": <Settings className="w-[18px] h-[18px]" />,
     "/system-settings": <Settings2 className="w-[18px] h-[18px]" />,
+    "/admin/runtime": <Activity className="w-[18px] h-[18px]" />,
     "/admin": <Users className="w-[18px] h-[18px]" />,
     "/recycle-bin": <Trash2 className="w-[18px] h-[18px]" />,
 };

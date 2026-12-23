@@ -73,6 +73,13 @@ const entries = [
     adminOnly: true,
   },
   {
+    titleKey: "admin:runtimeMonitor",
+    path: "/admin/runtime",
+    page: "RuntimeMonitor",
+    visible: true,
+    adminOnly: true,
+  },
+  {
     titleKey: "common:userManagement",
     path: "/admin",
     page: "AdminDashboard",

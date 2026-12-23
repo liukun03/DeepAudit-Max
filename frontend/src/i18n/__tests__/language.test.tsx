@@ -8,6 +8,17 @@ import { severityLabels } from "@/pages/AgentAudit/workbench";
 
 afterEach(async () => { await act(() => i18n.changeLanguage("zh")); });
 
+function flattenTranslations(value: unknown, prefix = ""): Record<string, string> {
+  if (typeof value === "string") return { [prefix]: value };
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+
+  return Object.entries(value).reduce<Record<string, string>>((flattened, [key, nested]) => {
+    const path = prefix ? `${prefix}.${key}` : key;
+    Object.assign(flattened, flattenTranslations(nested, path));
+    return flattened;
+  }, {});
+}
+
 it("normalizes regional languages and updates live controls, metadata and utility labels", async () => {
   await i18n.changeLanguage("zh-TW");
   render(<AppWrapper><LanguageToggle /><PageMeta titleKey="common:projects" /></AppWrapper>);
@@ -29,8 +40,10 @@ it("normalizes regional languages and updates live controls, metadata and utilit
 it("has the same nonempty keys in every namespace", () => {
   expect(Object.keys(resources.en).sort()).toEqual(Object.keys(resources.zh).sort());
   for (const ns of Object.keys(resources.zh) as (keyof typeof resources.zh)[]) {
-    expect(Object.keys(resources.en[ns]).sort()).toEqual(Object.keys(resources.zh[ns]).sort());
-    for (const value of [...Object.values(resources.en[ns]), ...Object.values(resources.zh[ns])]) {
+    const en = flattenTranslations(resources.en[ns]);
+    const zh = flattenTranslations(resources.zh[ns]);
+    expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort());
+    for (const value of [...Object.values(en), ...Object.values(zh)]) {
       expect(value.trim()).not.toBe("");
     }
   }

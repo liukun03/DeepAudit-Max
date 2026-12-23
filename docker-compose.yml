@@ -13,6 +13,9 @@ services:
   db:
     image: postgres:15-alpine
     restart: unless-stopped
+    labels:
+      qzaudit.managed: "true"
+      qzaudit.service: "postgresql"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     environment:
@@ -108,6 +111,9 @@ services:
   redis:
     image: redis:7-alpine
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-}"]
+    labels:
+      qzaudit.managed: "true"
+      qzaudit.service: "redis"
     environment:
       REDISCLI_AUTH: "${REDIS_PASSWORD:-}"
     restart: unless-stopped

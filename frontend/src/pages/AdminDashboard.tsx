@@ -8,11 +8,11 @@ export default function AdminDashboard() {
     <div className="space-y-6 p-6 cyber-bg-elevated min-h-screen font-mono relative">
       <div className="absolute inset-0 cyber-grid-subtle pointer-events-none" />
       <div className="relative z-10 space-y-6">
-        <div className="cyber-card p-0">
-          <div className="cyber-card-header max-md:pl-14">
-            <Users className="size-5 text-primary" />
-            <h1 className="text-lg font-bold uppercase tracking-wider">{t("common:userManagement")}</h1>
-          </div>
+        <div className="flex items-center gap-2 border-b border-border pb-4 max-md:pl-12">
+          <Users className="size-5 text-primary" aria-hidden="true" />
+          <h1 className="min-w-0 text-xl font-bold uppercase tracking-wider sm:text-2xl">
+            {t("common:userManagement")}
+          </h1>
         </div>
         <UserManagement />
       </div>

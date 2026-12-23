@@ -1,0 +1,593 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { cloneElement, type ReactElement } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import i18n from "@/i18n";
+import type { AdminRuntimeSnapshot } from "@/shared/api/adminRuntime";
+import { apiClient } from "@/shared/api/serverClient";
+import { RuntimeMonitor } from "../RuntimeMonitor";
+import {
+  postgresService,
+  redisService,
+  runningContainer,
+  runtimeSnapshot,
+  stoppedContainer,
+} from "./runtimeFixture";
+
+vi.mock("recharts", async importOriginal => ({
+  ...await importOriginal<typeof import("recharts")>(),
+  ResponsiveContainer: ({
+    children,
+    height,
+  }: {
+    children: ReactElement<{ width: number; height: number }>;
+    height: number;
+  }) => cloneElement(children, { width: 480, height }),
+}));
+
+beforeEach(async () => {
+  await i18n.changeLanguage("en");
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+});
+
+function mockSnapshot(data: AdminRuntimeSnapshot = runtimeSnapshot) {
+  return vi.spyOn(apiClient, "get").mockResolvedValue({ data });
+}
+
+it("shows engine, Docker, performance, trend, active tasks and managed container metrics", async () => {
+  const get = mockSnapshot();
+  render(<RuntimeMonitor />);
+
+  expect(await screen.findByRole("heading", { name: "Analysis Engine" })).toBeVisible();
+  expect(screen.getByText("Current backend process")).toBeVisible();
+  expect(screen.getByText("In-process")).toBeVisible();
+  expect(screen.getByText("worker-api-01")).toBeVisible();
+  expect(screen.getByText("4242")).toBeVisible();
+  expect(
+    within(screen.getByRole("region", { name: "Analysis Engine" }))
+      .getByText("Joern deep analysis"),
+  ).toBeVisible();
+  expect(screen.getByText("Docker available")).toBeVisible();
+  expect(screen.getByText("Running services").nextElementSibling).toHaveTextContent("1");
+  expect(screen.getByText("Stopped services").nextElementSibling).toHaveTextContent("1");
+  expect(screen.getByText("Unhealthy services").nextElementSibling).toHaveTextContent("1");
+  expect(screen.getByText("Running sandboxes").nextElementSibling).toHaveTextContent("1");
+  expect(screen.getByText("Stopped sandboxes").nextElementSibling).toHaveTextContent("1");
+
+  const services = within(screen.getByRole("region", { name: "Service Containers" }));
+  expect(services.getByText("1 unhealthy")).toBeVisible();
+  const redisRow = within(services.getByText("Redis").closest("tr")!);
+  expect(redisRow.getByText("8-task-redis-1")).toBeVisible();
+  expect(redisRow.getByText("Running")).toBeVisible();
+  expect(redisRow.getByText("Unhealthy")).toBeVisible();
+  expect(redisRow.getByText("redis:7-alpine")).toBeVisible();
+  expect(redisRow.getByText("3.3%")).toBeVisible();
+  expect(redisRow.getByText("64 MB")).toBeVisible();
+  expect(redisRow.getByText("12.5% / 512 MB")).toBeVisible();
+  expect(redisRow.getByText("1h")).toBeVisible();
+  expect(redisRow.getByRole("button", { name: "Restart" })).toBeEnabled();
+  expect(redisRow.getByRole("button", { name: "Restart" })).toHaveClass("cyber-btn-info");
+  expect(redisRow.getByRole("button", { name: "Stop" })).toBeEnabled();
+  expect(redisRow.getByRole("button", { name: "Stop" })).toHaveClass("cyber-btn-danger");
+
+  const postgresRow = within(services.getByText("PostgreSQL").closest("tr")!);
+  expect(postgresRow.getByText("Stopped")).toBeVisible();
+  expect(postgresRow.getByText("Start")).toBeVisible();
+  expect(postgresRow.getByRole("button", { name: "Start" })).toBeEnabled();
+  expect(postgresRow.getByRole("button", { name: "Start" })).toHaveClass("cyber-btn-success");
+
+  const resources = within(screen.getByRole("region", { name: "Runtime Resources" }));
+  expect(resources.getByText("Linux")).toBeVisible();
+  expect(resources.getByText("CPU usage").nextElementSibling).toHaveTextContent("36.5%");
+  expect(resources.getByText("8 logical cores")).toBeVisible();
+  expect(resources.getByText("Memory usage").nextElementSibling).toHaveTextContent("37.5%");
+  expect(resources.getByText("12 GB used / 32 GB total")).toBeVisible();
+  expect(resources.getByText("Disk usage").nextElementSibling).toHaveTextContent("50%");
+  expect(resources.getByText("1 TB used / 2 TB total · /")).toBeVisible();
+  expect(resources.getByText("System load").nextElementSibling).toHaveTextContent("1.23 / 0.99 / 0.88");
+  expect(resources.getByText("Backend process")).toBeVisible();
+  expect(resources.getByText("PID 5252")).toBeVisible();
+  expect(resources.getByText("Process CPU").nextElementSibling).toHaveTextContent("1.2%");
+  expect(resources.getByText("Resident memory").nextElementSibling).toHaveTextContent("512 MB");
+  expect(resources.getByText("Threads").nextElementSibling).toHaveTextContent("18");
+  expect(resources.getByText("Uptime").nextElementSibling).toHaveTextContent("1h");
+
+  const performance = within(screen.getByRole("region", { name: "Last 24 Hours" }));
+  expect(performance.getByText("Avg. active duration").nextElementSibling)
+    .toHaveTextContent("1m 30s");
+  expect(performance.getByText("Avg. output speed").nextElementSibling)
+    .toHaveTextContent("10 tokens/s");
+  expect(performance.getByText("Avg. output speed").nextElementSibling)
+    .toHaveAttribute("title", "10 tokens/s");
+  expect(
+    performance.getByText("18K output tokens · 41.2K tokens/min total (input + output)"),
+  ).toHaveAttribute(
+    "title",
+    "18,000 output tokens · 41,152.2 tokens/min total (input + output)",
+  );
+  expect(performance.getByText("Estimated cost").nextElementSibling).toHaveTextContent("¥90.00");
+  expect(performance.getByText("Converted at 1 USD = ¥7.20")).toBeVisible();
+  expect(performance.getByText("Tool calls").nextElementSibling).toHaveTextContent("342");
+  expect(performance.getByText("Avg. tool latency").nextElementSibling).toHaveTextContent("125 ms");
+  expect(screen.getByRole("img", { name: "24-hour Trend" })).toBeVisible();
+
+  expect(screen.getByText("Gateway API audit")).toBeVisible();
+  expect(screen.getByText("Gateway")).toBeVisible();
+  expect(screen.getByText("64.5%")).toBeVisible();
+  expect(screen.getByText("2m 5s")).toBeVisible();
+  const activeTasks = within(screen.getByRole("region", { name: "Active Tasks" }));
+  const gatewayTask = within(activeTasks.getByText("Gateway API audit").closest("tr")!);
+  expect(gatewayTask.getByText("Analysis")).toBeVisible();
+  expect(gatewayTask.getByText("4.3K")).toHaveAttribute("title", "4,321 tokens");
+
+  const runningRow = within(screen.getByText("sandbox-runner-1").closest("tr")!);
+  expect(runningRow.getByText("qzaudit/sandbox:latest")).toBeVisible();
+  expect(runningRow.getByText("Payment API audit")).toBeVisible();
+  expect(runningRow.getByText("task-1")).toBeVisible();
+  expect(runningRow.getByText("Project")).toBeVisible();
+  expect(runningRow.getByText("Payments")).toBeVisible();
+  expect(runningRow.getByText("Submitted by")).toBeVisible();
+  expect(runningRow.getByText("Liu Kun")).toBeVisible();
+  expect(runningRow.getByText("run-1")).toBeVisible();
+  expect(runningRow.getByText("42.5%")).toBeVisible();
+  expect(runningRow.getByText("512 MB")).toBeVisible();
+  expect(runningRow.getByText("50% / 1 GB")).toBeVisible();
+  expect(runningRow.getByText("2h 1m")).toBeVisible();
+  expect(runningRow.getByText("2")).toBeVisible();
+  expect(runningRow.getByRole("button", { name: "Stop" })).toBeEnabled();
+
+  const stoppedRow = within(screen.getByText("sandbox-runner-2").closest("tr")!);
+  expect(stoppedRow.getByText("No task linked")).toBeVisible();
+  expect(stoppedRow.getByText("Resource metrics unavailable: stats unavailable")).toBeVisible();
+  expect(stoppedRow.getByText("Exit code 1")).toBeVisible();
+  expect(stoppedRow.getByRole("button", { name: "Start" })).toBeEnabled();
+  expect(get.mock.calls.map(([url]) => url)).toEqual(["/admin/runtime"]);
+});
+
+it("defaults each panel to 24 hours and switches performance and trend independently", async () => {
+  const get = mockSnapshot();
+  const user = userEvent.setup();
+  render(<RuntimeMonitor />);
+
+  const performancePanel = within(
+    await screen.findByRole("region", { name: "Last 24 Hours" }),
+  );
+  const trendPanel = within(
+    screen.getByRole("region", { name: "24-hour Trend" }),
+  );
+
+  expect(performancePanel.getByRole("button", { name: "24 hours" }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(performancePanel.getByRole("button", { name: "7 days" }))
+    .toHaveAttribute("aria-pressed", "false");
+  expect(trendPanel.getByRole("button", { name: "24 hours" }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(trendPanel.getByRole("button", { name: "7 days" }))
+    .toHaveAttribute("aria-pressed", "false");
+  expect(get).toHaveBeenCalledTimes(1);
+  expect(get).toHaveBeenCalledWith("/admin/runtime");
+
+  await user.click(performancePanel.getByRole("button", { name: "7 days" }));
+
+  expect(performancePanel.getByText("Tasks in 7d").nextElementSibling)
+    .toHaveTextContent("32");
+  expect(performancePanel.getByText("Completed tasks").nextElementSibling)
+    .toHaveTextContent("24");
+  expect(trendPanel.getByRole("heading", { name: "24-hour Trend" })).toBeVisible();
+  expect(trendPanel.getByRole("button", { name: "24 hours" }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(trendPanel.getByRole("button", { name: "7 days" }))
+    .toHaveAttribute("aria-pressed", "false");
+  expect(get).toHaveBeenCalledTimes(1);
+
+  await user.click(performancePanel.getByRole("button", { name: "24 hours" }));
+  await user.click(trendPanel.getByRole("button", { name: "7 days" }));
+
+  expect(screen.getByRole("heading", { name: "Last 24 Hours" })).toBeVisible();
+  expect(screen.getByRole("img", { name: "7-day Trend" })).toBeVisible();
+  expect(performancePanel.getByRole("button", { name: "24 hours" }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(trendPanel.getByRole("button", { name: "7 days" }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(get).toHaveBeenCalledTimes(1);
+});
+
+it("translates active task phase values into Chinese", async () => {
+  await i18n.changeLanguage("zh");
+  mockSnapshot({
+    ...runtimeSnapshot,
+    active_task_count: 2,
+    active_tasks: [
+      {
+        ...runtimeSnapshot.active_tasks[0],
+        id: "task-baseline",
+        name: "基线审计任务",
+        current_phase: "baseline",
+      },
+      {
+        ...runtimeSnapshot.active_tasks[0],
+        id: "task-hunt",
+        name: "并行挖掘任务",
+        current_phase: "hunting",
+      },
+    ],
+  });
+  render(<RuntimeMonitor />);
+
+  const activeTasks = within(
+    await screen.findByRole("region", { name: "活跃任务" }),
+  );
+  const baselineRow = within(activeTasks.getByText("基线审计任务").closest("tr")!);
+  expect(baselineRow.getByText("基线分析")).toBeVisible();
+  expect(baselineRow.queryByText("baseline")).not.toBeInTheDocument();
+
+  const huntingRow = within(activeTasks.getByText("并行挖掘任务").closest("tr")!);
+  expect(huntingRow.getByText("并行挖掘")).toBeVisible();
+  expect(huntingRow.queryByText("hunting")).not.toBeInTheDocument();
+});
+
+it("shows explicit unknown ownership when a sandbox task record no longer exists", async () => {
+  const orphanedContainer = {
+    ...stoppedContainer,
+    task_id: "deleted-task",
+    task_name: null,
+    project_id: null,
+    project_name: null,
+    created_by: null,
+    created_by_name: null,
+    run_id: "run-orphaned",
+  };
+  mockSnapshot({
+    ...runtimeSnapshot,
+    containers: [orphanedContainer],
+  });
+  render(<RuntimeMonitor />);
+
+  const row = within(
+    (await screen.findByText(orphanedContainer.name)).closest("tr")!,
+  );
+  expect(row.getByText("deleted-task")).toBeVisible();
+  expect(row.getByText("Unknown project")).toBeVisible();
+  expect(row.getByText("Unknown user")).toBeVisible();
+  expect(row.getByText("run-orphaned")).toBeVisible();
+});
+
+it("keeps auto-refresh disabled by default and starts a 15-second cadence only when enabled", async () => {
+  const get = mockSnapshot();
+  render(<RuntimeMonitor />);
+
+  expect(await screen.findByText("worker-api-01")).toBeVisible();
+  const autoRefresh = screen.getByRole("switch", { name: "Auto-refresh every 15s" });
+  expect(autoRefresh).not.toBeChecked();
+  expect(get).toHaveBeenCalledTimes(1);
+
+  vi.useFakeTimers();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(get).toHaveBeenCalledTimes(1);
+
+  fireEvent.click(autoRefresh);
+  expect(autoRefresh).toBeChecked();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(15_000);
+  });
+  expect(get).toHaveBeenCalledTimes(2);
+});
+
+it("shows a resource probe failure without hiding other runtime data", async () => {
+  mockSnapshot({
+    ...runtimeSnapshot,
+    resources: {
+      ...runtimeSnapshot.resources,
+      available: false,
+      error: "memory probe failed",
+      cpu_percent: null,
+      memory_used_bytes: null,
+      memory_percent: null,
+      disk_used_bytes: null,
+      disk_percent: null,
+      load_average: null,
+    },
+  });
+  render(<RuntimeMonitor />);
+
+  const resources = within(await screen.findByRole("region", { name: "Runtime Resources" }));
+  expect(resources.getByRole("note")).toHaveTextContent(
+    "Some resource metrics could not be collected: memory probe failed",
+  );
+  expect(
+    resources.getByText("CPU, memory and disk metrics are unavailable in this runtime environment."),
+  ).toBeVisible();
+  expect(resources.getByText("PID 5252")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Analysis Engine" })).toBeVisible();
+  expect(screen.getByText("worker-api-01")).toBeVisible();
+});
+
+it.each([
+  {
+    action: "Stop",
+    button: "Stop",
+    container: runningContainer,
+    endpoint: "/admin/runtime/containers/container-1/stop",
+    title: "Stop sandbox container",
+    success: "Sandbox container stopped",
+  },
+  {
+    action: "Start",
+    button: "Start",
+    container: stoppedContainer,
+    endpoint: "/admin/runtime/containers/container-2/start",
+    title: "Start sandbox container",
+    success: "Sandbox container started",
+  },
+] as const)(
+  "confirms $action, sends the request and reloads the runtime snapshot",
+  async ({ action, button, container, endpoint, title, success }) => {
+    const get = mockSnapshot();
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({
+      data: { message: "ok", container },
+    });
+    const successToast = vi.spyOn(toast, "success");
+    const user = userEvent.setup();
+    render(<RuntimeMonitor />);
+
+    const row = within((await screen.findByText(container.name)).closest("tr")!);
+    await user.click(row.getByRole("button", { name: button }));
+    const dialog = within(screen.getByRole("alertdialog"));
+    expect(dialog.getByText(title)).toBeVisible();
+    if (action === "Stop") {
+      expect(dialog.getByText(/interrupts any sandbox task/)).toBeVisible();
+    }
+    expect(post).not.toHaveBeenCalled();
+    expect(get).toHaveBeenCalledTimes(1);
+
+    await user.click(dialog.getByRole("button", { name: button }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith(endpoint));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    expect(successToast).toHaveBeenCalledWith(success);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  },
+);
+
+it.each([
+  {
+    action: "Restart",
+    button: "Restart",
+    confirmationClass: "cyber-btn-info",
+    container: redisService,
+    endpoint: "/admin/runtime/containers/service-redis/restart",
+    title: "Restart service container",
+    description: /briefly interrupts its connections/,
+    success: "Service container restarted",
+  },
+  {
+    action: "Stop",
+    button: "Stop",
+    confirmationClass: "cyber-btn-danger",
+    container: redisService,
+    endpoint: "/admin/runtime/containers/service-redis/stop",
+    title: "Stop service container",
+    description: /may interrupt tasks and requests that depend on it/,
+    success: "Service container stopped",
+  },
+  {
+    action: "Start",
+    button: "Start",
+    confirmationClass: "cyber-btn-success",
+    container: postgresService,
+    endpoint: "/admin/runtime/containers/service-postgres/start",
+    title: "Start service container",
+    description: /runtime overview will refresh after it starts/,
+    success: "Service container started",
+  },
+] as const)(
+  "confirms $action for a managed service and refreshes the runtime snapshot",
+  async ({
+    button,
+    confirmationClass,
+    container,
+    endpoint,
+    title,
+    description,
+    success,
+  }) => {
+    const get = mockSnapshot();
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({
+      data: { message: "ok", container },
+    });
+    const successToast = vi.spyOn(toast, "success");
+    const user = userEvent.setup();
+    render(<RuntimeMonitor />);
+
+    const row = within((await screen.findByText(container.name)).closest("tr")!);
+    await user.click(row.getByRole("button", { name: button }));
+    const dialog = within(screen.getByRole("alertdialog"));
+    expect(dialog.getByText(title)).toBeVisible();
+    expect(dialog.getByText(description)).toBeVisible();
+    expect(dialog.getByRole("button", { name: button })).toHaveClass(confirmationClass);
+    expect(post).not.toHaveBeenCalled();
+
+    await user.click(dialog.getByRole("button", { name: button }));
+    await waitFor(() => expect(post).toHaveBeenCalledWith(endpoint));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    expect(successToast).toHaveBeenCalledWith(success);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  },
+);
+
+it("keeps the action result visible when the follow-up refresh fails", async () => {
+  const get = vi.spyOn(apiClient, "get")
+    .mockResolvedValueOnce({ data: runtimeSnapshot })
+    .mockRejectedValue({
+      response: { status: 503, data: { detail: "PostgreSQL is unavailable" } },
+    });
+  const stoppedRedis = {
+    ...redisService,
+    status: "exited",
+    health_status: null,
+    uptime_seconds: null,
+    cpu_percent: null,
+    memory_usage_bytes: null,
+    memory_percent: null,
+    can_start: true,
+    can_stop: false,
+    can_restart: false,
+  };
+  vi.spyOn(apiClient, "post").mockResolvedValue({
+    data: { message: "ok", container: stoppedRedis },
+  });
+  const user = userEvent.setup();
+  render(<RuntimeMonitor />);
+
+  const row = within((await screen.findByText(redisService.name)).closest("tr")!);
+  await user.click(row.getByRole("button", { name: "Stop" }));
+  await user.click(
+    within(screen.getByRole("alertdialog")).getByRole("button", { name: "Stop" }),
+  );
+
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Refresh failed. Showing the last successful snapshot.",
+  );
+  expect(screen.getByText("PostgreSQL is unavailable")).toBeVisible();
+  const updatedRow = within(
+    screen.getByText(redisService.name).closest("tr")!,
+  );
+  expect(updatedRow.getByText("Stopped")).toBeVisible();
+  expect(updatedRow.getByRole("button", { name: "Start" })).toBeEnabled();
+});
+
+it("preserves sandbox ownership when an action response omits task metadata", async () => {
+  const get = vi.spyOn(apiClient, "get")
+    .mockResolvedValueOnce({ data: runtimeSnapshot })
+    .mockRejectedValueOnce(new Error("refresh unavailable"));
+  const stoppedWithoutOwnership = {
+    ...runningContainer,
+    status: "exited",
+    health_status: null,
+    uptime_seconds: null,
+    cpu_percent: null,
+    memory_usage_bytes: null,
+    memory_percent: null,
+    task_name: null,
+    project_id: null,
+    project_name: null,
+    created_by: null,
+    created_by_name: null,
+    can_start: true,
+    can_stop: false,
+    can_restart: false,
+  };
+  vi.spyOn(apiClient, "post").mockResolvedValue({
+    data: { message: "ok", container: stoppedWithoutOwnership },
+  });
+  const user = userEvent.setup();
+  render(<RuntimeMonitor />);
+
+  const row = within(
+    (await screen.findByText(runningContainer.name)).closest("tr")!,
+  );
+  await user.click(row.getByRole("button", { name: "Stop" }));
+  await user.click(
+    within(screen.getByRole("alertdialog")).getByRole("button", { name: "Stop" }),
+  );
+
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  const updatedRow = within(
+    screen.getByText(runningContainer.name).closest("tr")!,
+  );
+  expect(updatedRow.getByText("Stopped")).toBeVisible();
+  expect(updatedRow.getByText("Payment API audit")).toBeVisible();
+  expect(updatedRow.getByText("Payments")).toBeVisible();
+  expect(updatedRow.getByText("Liu Kun")).toBeVisible();
+  expect(updatedRow.getByRole("button", { name: "Start" })).toBeEnabled();
+});
+
+it("keeps the confirmation open and shows the backend detail when a container action fails", async () => {
+  mockSnapshot();
+  vi.spyOn(apiClient, "post").mockRejectedValue({
+    response: { status: 409, data: { detail: "Container cannot be stopped right now" } },
+  });
+  const errorToast = vi.spyOn(toast, "error");
+  const user = userEvent.setup();
+  render(<RuntimeMonitor />);
+
+  const row = within((await screen.findByText(runningContainer.name)).closest("tr")!);
+  await user.click(row.getByRole("button", { name: "Stop" }));
+  const dialog = within(screen.getByRole("alertdialog"));
+  await user.click(dialog.getByRole("button", { name: "Stop" }));
+
+  expect(await dialog.findByRole("alert")).toHaveTextContent("Container cannot be stopped right now");
+  expect(screen.getByRole("alertdialog")).toBeVisible();
+  expect(errorToast).toHaveBeenCalledWith("Container cannot be stopped right now");
+});
+
+it("degrades to readable engine and performance data while Docker is unavailable", async () => {
+  mockSnapshot({
+    ...runtimeSnapshot,
+    docker: {
+      available: false,
+      error: "Cannot connect to Docker daemon",
+      running_containers: 0,
+      stopped_containers: 0,
+      running_services: 0,
+      stopped_services: 0,
+      unhealthy_services: 0,
+    },
+    containers: [],
+    services: [],
+  });
+  render(<RuntimeMonitor />);
+
+  expect(await screen.findByRole("heading", { name: "Analysis Engine" })).toBeVisible();
+  expect(screen.getByText("Docker unavailable")).toBeVisible();
+  expect(screen.getByText("Cannot connect to Docker daemon")).toBeVisible();
+  expect(
+    within(screen.getByRole("region", { name: "Last 24 Hours" }))
+      .getByText("Completed tasks").nextElementSibling,
+  ).toHaveTextContent("9");
+  expect(screen.getByText("Docker is unavailable, so managed containers cannot be listed.")).toBeVisible();
+  expect(screen.getByText("Docker is unavailable, so service containers cannot be listed.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+});
+
+it("preserves the last snapshot when a manual refresh fails", async () => {
+  const get = vi.spyOn(apiClient, "get")
+    .mockResolvedValueOnce({ data: runtimeSnapshot })
+    .mockRejectedValueOnce({
+      response: { status: 503, data: { detail: "Runtime collector timed out" } },
+    });
+  const user = userEvent.setup();
+  render(<RuntimeMonitor />);
+
+  expect(await screen.findByText("worker-api-01")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Refresh failed. Showing the last successful snapshot.",
+  );
+  expect(screen.getByText("Runtime collector timed out")).toBeVisible();
+  expect(screen.getByText("worker-api-01")).toBeVisible();
+  expect(screen.getByText(runningContainer.name)).toBeVisible();
+  expect(get).toHaveBeenCalledTimes(2);
+});
+
+it("shows an initial load alert and recovers on retry", async () => {
+  vi.spyOn(apiClient, "get")
+    .mockRejectedValueOnce(new Error("offline"))
+    .mockResolvedValueOnce({ data: runtimeSnapshot });
+  const user = userEvent.setup();
+  render(<RuntimeMonitor />);
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Could not load runtime status");
+  await user.click(within(alert).getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("worker-api-01")).toBeVisible();
+});

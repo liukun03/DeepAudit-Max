@@ -1,0 +1,404 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import type { AxiosError } from "axios";
+import {
+  CircleAlert,
+  LoaderCircle,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Square,
+  Wrench,
+} from "lucide-react";
+import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
+import { uiLocale } from "@/i18n";
+import {
+  getAdminRuntime,
+  restartRuntimeContainer,
+  startRuntimeContainer,
+  stopRuntimeContainer,
+  type AdminRuntimeSnapshot,
+  type ContainerActionResponse,
+  type ManagedContainer,
+} from "@/shared/api/adminRuntime";
+import { RuntimeActiveTasks } from "./runtime/RuntimeActiveTasks";
+import {
+  type ContainerAction,
+  containerActionButtonClassName,
+} from "./runtime/RuntimeContainerControls";
+import { RuntimePerformanceSummary } from "./runtime/RuntimePerformanceSummary";
+import { RuntimeResourceSummary } from "./runtime/RuntimeResourceSummary";
+import { RuntimeSandboxTable } from "./runtime/RuntimeSandboxTable";
+import { RuntimeServiceTable } from "./runtime/RuntimeServiceTable";
+import { RuntimeStatusSummary } from "./runtime/RuntimeStatusSummary";
+import { RuntimeTrendChart } from "./runtime/RuntimeTrendChart";
+import { formatDateTime } from "./runtime/runtimeFormat";
+
+interface ActionTarget {
+  container: ManagedContainer;
+  action: ContainerAction;
+}
+
+const refreshIntervalMs = 15_000;
+
+function errorMessage(error: unknown, fallback: string) {
+  const response = (error as AxiosError<{ detail?: unknown }>).response;
+  const detail = response?.data?.detail;
+  return typeof detail === "string" && detail.trim() ? detail : fallback;
+}
+
+function applyContainerAction(
+  snapshot: AdminRuntimeSnapshot | null,
+  container: ManagedContainer,
+) {
+  if (!snapshot) return null;
+  const replace = (items: ManagedContainer[]) =>
+    items.map(item =>
+      item.id === container.id
+        ? {
+            ...item,
+            ...container,
+            task_name: container.task_name ?? item.task_name,
+            project_id: container.project_id ?? item.project_id,
+            project_name: container.project_name ?? item.project_name,
+            created_by: container.created_by ?? item.created_by,
+            created_by_name: container.created_by_name ?? item.created_by_name,
+          }
+        : item,
+    );
+  const containers = replace(snapshot.containers);
+  const services = replace(snapshot.services);
+  const isActive = (status: string) => ["running", "restarting"].includes(status);
+  return {
+    ...snapshot,
+    containers,
+    services,
+    docker: {
+      ...snapshot.docker,
+      running_containers: containers.filter(item => isActive(item.status)).length,
+      stopped_containers: containers.filter(item => !isActive(item.status)).length,
+      running_services: services.filter(item => isActive(item.status)).length,
+      stopped_services: services.filter(item => !isActive(item.status)).length,
+      unhealthy_services: services.filter(
+        item => isActive(item.status) && item.health_status === "unhealthy",
+      ).length,
+    },
+  };
+}
+
+export function RuntimeMonitor() {
+  const { t } = useTranslation();
+  const locale = uiLocale();
+  const [snapshot, setSnapshot] = useState<AdminRuntimeSnapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [target, setTarget] = useState<ActionTarget | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [pending, setPending] = useState<{
+    containerId: string;
+    action: ContainerAction;
+  } | null>(null);
+  const snapshotRef = useRef<AdminRuntimeSnapshot | null>(null);
+  const requestSequence = useRef(0);
+
+  const load = useCallback(async () => {
+    const requestId = ++requestSequence.current;
+    setRefreshing(true);
+    if (!snapshotRef.current) {
+      setLoading(true);
+      setError(null);
+    }
+    try {
+      const next = await getAdminRuntime();
+      if (requestId !== requestSequence.current) return;
+      snapshotRef.current = next;
+      setSnapshot(next);
+      setError(null);
+    } catch (requestError) {
+      if (requestId !== requestSequence.current) return;
+      setError(errorMessage(requestError, t("admin:runtime.loadFailed")));
+    } finally {
+      if (requestId === requestSequence.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    }
+  }, [t]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    if (!autoRefresh) return;
+    const timer = window.setInterval(() => {
+      void load();
+    }, refreshIntervalMs);
+    return () => window.clearInterval(timer);
+  }, [autoRefresh, load]);
+
+  const requestAction = (container: ManagedContainer, action: ContainerAction) => {
+    if (pending) return;
+    setActionError(null);
+    setTarget({ container, action });
+  };
+
+  const closeAction = () => {
+    if (pending) return;
+    setTarget(null);
+    setActionError(null);
+  };
+
+  const confirmAction = async () => {
+    if (!target || pending) return;
+    const { container, action } = target;
+    setActionError(null);
+    setPending({ containerId: container.id, action });
+    try {
+      let result: ContainerActionResponse;
+      if (action === "stop") {
+        result = await stopRuntimeContainer(container.id);
+      } else if (action === "restart") {
+        result = await restartRuntimeContainer(container.id);
+      } else {
+        result = await startRuntimeContainer(container.id);
+      }
+      const next = applyContainerAction(snapshotRef.current, result.container);
+      if (next) {
+        snapshotRef.current = next;
+        setSnapshot(next);
+      }
+    } catch (requestError) {
+      const section = container.kind === "service" ? "services" : "containers";
+      const message = errorMessage(
+        requestError,
+        t(`admin:runtime.${section}.${action}Failed`),
+      );
+      setActionError(message);
+      toast.error(message);
+      setPending(null);
+      return;
+    }
+
+    const section = container.kind === "service" ? "services" : "containers";
+    setPending(null);
+    setTarget(null);
+    toast.success(t(`admin:runtime.${section}.${action}Success`));
+    void load();
+  };
+
+  if (loading && !snapshot) return <RuntimeSkeleton label={t("admin:runtime.loading")} />;
+
+  if (!snapshot) {
+    return (
+      <div role="alert" className="cyber-card flex flex-col items-center gap-4 p-10 text-center">
+        <CircleAlert className="size-9 text-destructive" aria-hidden="true" />
+        <div>
+          <h2 className="text-lg font-bold">{t("admin:runtime.loadFailed")}</h2>
+          {error && <p className="mt-1 text-sm text-muted-foreground">{error}</p>}
+        </div>
+        <Button className="cyber-btn-primary" onClick={() => void load()} disabled={refreshing}>
+          <RefreshCw className={refreshing ? "motion-safe:animate-spin" : undefined} aria-hidden="true" />
+          {refreshing ? t("admin:runtime.refreshing") : t("common:retry")}
+        </Button>
+      </div>
+    );
+  }
+
+  const action = target?.action || "start";
+  const actionSection = target?.container.kind === "service" ? "services" : "containers";
+  const actionTitle = t(`admin:runtime.${actionSection}.${action}Title`);
+  const actionDescription = t(`admin:runtime.${actionSection}.${action}Description`, {
+    name: target?.container.name || target?.container.id || "",
+  });
+  const confirmLabel = t(`admin:runtime.containers.${action}`);
+  const pendingLabel = t(
+    `admin:runtime.containers.${
+      action === "stop" ? "stopping" : action === "restart" ? "restarting" : "starting"
+    }`,
+  );
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="min-w-0">
+          <p className="text-xs text-muted-foreground">
+            {t("admin:runtime.lastUpdated")}{" "}
+            <time dateTime={snapshot.checked_at}>{formatDateTime(snapshot.checked_at, locale)}</time>
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
+          <label
+            htmlFor="runtime-auto-refresh"
+            className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground"
+          >
+            <Switch
+              id="runtime-auto-refresh"
+              checked={autoRefresh}
+              onCheckedChange={setAutoRefresh}
+            />
+            {t("admin:runtime.autoRefresh")}
+          </label>
+          <Button
+            variant="outline"
+            size="sm"
+            className="cyber-btn-outline"
+            disabled={refreshing}
+            onClick={() => void load()}
+          >
+            <RefreshCw className={refreshing ? "motion-safe:animate-spin" : undefined} aria-hidden="true" />
+            {refreshing ? t("admin:runtime.refreshing") : t("admin:runtime.refresh")}
+          </Button>
+        </div>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center gap-3 rounded-sm border border-destructive/40 bg-destructive/10 p-3 text-sm"
+        >
+          <CircleAlert className="size-4 shrink-0 text-destructive" aria-hidden="true" />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold">{t("admin:runtime.refreshFailed")}</p>
+            {error !== t("admin:runtime.loadFailed") && (
+              <p className="break-words text-xs text-muted-foreground">{error}</p>
+            )}
+          </div>
+          <Button
+            size="sm"
+            variant="outline"
+            className="cyber-btn-outline"
+            onClick={() => void load()}
+            disabled={refreshing}
+          >
+            {t("common:retry")}
+          </Button>
+        </div>
+      )}
+
+      <RuntimeStatusSummary engine={snapshot.engine} docker={snapshot.docker} />
+      <RuntimeServiceTable
+        services={snapshot.services}
+        dockerAvailable={snapshot.docker.available}
+        pending={pending}
+        onStart={container => requestAction(container, "start")}
+        onStop={container => requestAction(container, "stop")}
+        onRestart={container => requestAction(container, "restart")}
+      />
+      <RuntimeResourceSummary resources={snapshot.resources} />
+      <RuntimePerformanceSummary
+        activeTaskCount={snapshot.active_task_count}
+        queuedTaskCount={snapshot.queued_task_count}
+        windows={snapshot.performance_windows}
+      />
+      <RuntimeTrendChart
+        windows={snapshot.performance_windows}
+      />
+      <RuntimeActiveTasks tasks={snapshot.active_tasks} />
+      <RuntimeSandboxTable
+        containers={snapshot.containers}
+        dockerAvailable={snapshot.docker.available}
+        pending={pending}
+        onStart={container => requestAction(container, "start")}
+        onStop={container => requestAction(container, "stop")}
+      />
+
+      <AlertDialog
+        open={Boolean(target)}
+        onOpenChange={open => {
+          if (!open) closeAction();
+        }}
+      >
+        <AlertDialogContent className="cyber-dialog">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2">
+              {action === "stop"
+                ? <Square className="size-5 text-destructive" aria-hidden="true" />
+                : action === "restart"
+                  ? <RotateCcw className="size-5 text-secondary" aria-hidden="true" />
+                  : <Play className="size-5 text-success" aria-hidden="true" />}
+              {actionTitle}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {actionDescription}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {actionError && (
+            <div
+              role="alert"
+              className="mx-6 flex items-start gap-2 rounded-sm border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
+            >
+              <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <p className="break-words">{actionError}</p>
+            </div>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel className="cyber-btn-outline" disabled={Boolean(pending)}>
+              {t("admin:runtime.containers.cancel")}
+            </AlertDialogCancel>
+            <Button
+              className={containerActionButtonClassName(target?.action ?? "start")}
+              onClick={() => void confirmAction()}
+              disabled={Boolean(pending)}
+            >
+              {pending
+                ? <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" />
+                : action === "stop"
+                  ? <Square aria-hidden="true" />
+                  : action === "restart"
+                    ? <RotateCcw aria-hidden="true" />
+                    : <Play aria-hidden="true" />}
+              {pending ? pendingLabel : confirmLabel}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
+function RuntimeSkeleton({ label }: { label: string }) {
+  return (
+    <div role="status" aria-busy="true" aria-label={label} className="space-y-4">
+      <div className="flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2 text-sm text-muted-foreground">
+          <LoaderCircle className="size-5 motion-safe:animate-spin" aria-hidden="true" />
+          {label}
+        </div>
+        <div className="h-9 w-24 rounded-sm bg-muted motion-safe:animate-pulse" aria-hidden="true" />
+      </div>
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2" aria-hidden="true">
+        {[0, 1].map(index => (
+          <div key={index} className="cyber-card p-4">
+            <div className="h-4 w-32 rounded-sm bg-muted motion-safe:animate-pulse" />
+            <div className="mt-5 grid grid-cols-2 gap-4">
+              {[0, 1, 2, 3].map(cell => (
+                <div key={cell}>
+                  <div className="h-2.5 w-16 rounded-sm bg-muted motion-safe:animate-pulse" />
+                  <div className="mt-2 h-4 w-24 rounded-sm bg-muted motion-safe:animate-pulse" />
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="flex items-center gap-2 text-sm text-muted-foreground" aria-hidden="true">
+        <Wrench className="size-5 motion-safe:animate-pulse" />
+        <div className="h-3 w-40 rounded-sm bg-muted motion-safe:animate-pulse" />
+      </div>
+    </div>
+  );
+}

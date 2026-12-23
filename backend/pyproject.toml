@@ -56,6 +56,9 @@ dependencies = [
 
     # ============ Docker Sandbox ============
     "docker>=7.0.0",
+
+    # ============ Runtime Monitoring ============
+    "psutil>=5.9.0",
 ]
 
 [project.optional-dependencies]

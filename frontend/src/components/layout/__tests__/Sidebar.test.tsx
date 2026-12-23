@@ -14,24 +14,35 @@ it("keeps personal settings visible but hides admin menus for members", () => {
   auth.isAdmin = false;
   const nav = within(renderSidebar(false));
   expect(nav.queryByRole("link", { name: i18n.t("common:userManagement") })).toBeNull();
+  expect(nav.queryByRole("link", { name: i18n.t("admin:runtimeMonitor") })).toBeNull();
   expect(nav.queryByRole("link", { name: i18n.t("common:systemSettings") })).toBeNull();
   expect(nav.getByRole("link", { name: i18n.t("common:personalSettings") })).toHaveAttribute("href", "/settings");
-  expect(routeMetadata.filter(route => route.adminOnly).map(route => route.path)).toEqual(["/system-settings", "/admin"]);
+  expect(routeMetadata.filter(route => route.adminOnly).map(route => route.path)).toEqual([
+    "/system-settings",
+    "/admin/runtime",
+    "/admin",
+  ]);
 });
 
-it("shows the system settings menu to administrators", () => {
+it("shows separate system settings, runtime monitoring, and user management menus to administrators", () => {
   auth.isAdmin = true;
   const nav = within(renderSidebar(false));
   expect(nav.getByRole("link", { name: i18n.t("common:systemSettings") })).toHaveAttribute("href", "/system-settings");
+  expect(nav.getByRole("link", { name: i18n.t("admin:runtimeMonitor") })).toHaveAttribute("href", "/admin/runtime");
   expect(nav.getByRole("link", { name: i18n.t("common:userManagement") })).toHaveAttribute("href", "/admin");
 });
 
-it.each([true, false])("waits for the profile and guards a direct /admin visit with admin=%s", async isAdmin => {
+it.each([
+  ["/admin", true],
+  ["/admin", false],
+  ["/admin/runtime", true],
+  ["/admin/runtime", false],
+])("waits for the profile and guards a direct %s visit with admin=%s", async (path, isAdmin) => {
   auth.isAdmin = isAdmin;
   auth.isLoading = true;
-  const view = () => <MemoryRouter initialEntries={["/admin"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+  const view = () => <MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
     <Routes>
-      <Route path="/admin" element={<AdminRoute><div>admin page</div></AdminRoute>} />
+      <Route path={path} element={<AdminRoute><div>admin page</div></AdminRoute>} />
       <Route path="/settings" element={<div>settings page</div>} />
     </Routes>
   </MemoryRouter>;

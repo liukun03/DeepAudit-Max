@@ -342,15 +342,39 @@
   }
 
   .cyber-btn-success {
-    background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
-    border-color: rgba(34, 197, 94, 0.5);
+    background: linear-gradient(180deg, #15803d 0%, #166534 100%);
+    border-color: rgba(34, 197, 94, 0.6);
     color: white;
-    box-shadow: 0 0 20px rgba(34, 197, 94, 0.2);
+    box-shadow: var(--glow-success), inset 0 1px 0 rgba(255, 255, 255, 0.16);
   }
 
   .cyber-btn-success:hover:not(:disabled) {
-    background: linear-gradient(180deg, #4ade80 0%, #22c55e 100%);
-    box-shadow: 0 0 30px rgba(34, 197, 94, 0.35);
+    background: linear-gradient(180deg, #16a34a 0%, #15803d 100%);
+    box-shadow: 0 0 24px rgba(34, 197, 94, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  }
+
+  .cyber-btn-info {
+    background: linear-gradient(180deg, #075985 0%, #0c4a6e 100%);
+    border-color: rgba(14, 165, 233, 0.6);
+    color: white;
+    box-shadow: var(--glow-cyan), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
+
+  .cyber-btn-info:hover:not(:disabled) {
+    background: linear-gradient(180deg, #0369a1 0%, #075985 100%);
+    box-shadow: 0 0 24px rgba(14, 165, 233, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+  }
+
+  .cyber-btn-danger {
+    background: linear-gradient(180deg, #b91c1c 0%, #991b1b 100%);
+    border-color: rgba(239, 68, 68, 0.65);
+    color: white;
+    box-shadow: var(--glow-red), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
+
+  .cyber-btn-danger:hover:not(:disabled) {
+    background: linear-gradient(180deg, #dc2626 0%, #b91c1c 100%);
+    box-shadow: 0 0 24px rgba(239, 68, 68, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.2);
   }
 
   .cyber-btn-ghost {
