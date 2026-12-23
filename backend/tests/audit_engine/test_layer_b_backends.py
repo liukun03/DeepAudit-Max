@@ -6,7 +6,6 @@ from unittest.mock import create_autospec
 
 import pytest
 import yaml
-
 from app.services.audit_engine.blackboard.models import CustomTaintSpec, SastSignal
 from app.services.audit_engine.intelligence.backends import (
     CodeQLBackend,

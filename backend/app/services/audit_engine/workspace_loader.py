@@ -274,9 +274,7 @@ async def load_project_workspace(
                         **os.environ,
                         "QZAUDIT_GIT_AUTH": f"Authorization: {basic_auth_header(credential)}",
                     }
-                    git_command.append(
-                        f"--config-env=http.{origin}/.extraHeader=QZAUDIT_GIT_AUTH"
-                    )
+                    git_command.append(f"--config-env=http.{origin}/.extraHeader=QZAUDIT_GIT_AUTH")
 
             for branch in branches_to_try:
                 check_cancelled()

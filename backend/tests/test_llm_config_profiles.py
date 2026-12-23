@@ -80,7 +80,9 @@ async def test_members_keep_configs_private_while_admins_publish_shared_configs(
     # Another user cannot use, edit or delete a private configuration.
     denied_task = await _can_create_agent_task(rbac_client, llm_config_id=profile_id)
     assert denied_task.status_code == 403
-    assert (await rbac_client.put(f"/config/llm-configs/{profile_id}", json={"isPublic": True})).status_code == 403
+    assert (
+        await rbac_client.put(f"/config/llm-configs/{profile_id}", json={"isPublic": True})
+    ).status_code == 403
     assert (await rbac_client.delete(f"/config/llm-configs/{profile_id}")).status_code == 403
     assert project_setup["started"] == []
 
@@ -99,9 +101,7 @@ async def test_members_keep_configs_private_while_admins_publish_shared_configs(
     )
     assert created_public.status_code == 200, created_public.text
     shared_id = created_public.json()["id"]
-    made_public = await rbac_client.put(
-        f"/config/llm-configs/{shared_id}", json={"isPublic": True}
-    )
+    made_public = await rbac_client.put(f"/config/llm-configs/{shared_id}", json={"isPublic": True})
     assert made_public.status_code == 200
     assert made_public.json()["isPublic"] is True
 
@@ -118,13 +118,13 @@ async def test_members_keep_configs_private_while_admins_publish_shared_configs(
     created_task = await _can_create_agent_task(rbac_client, llm_config_id=shared_id)
     assert created_task.status_code == 200, created_task.text
     assert created_task.json()["llm_config_id"] == shared_id
-    assert (await rbac_client.put(f"/config/llm-configs/{shared_id}", json={"name": "x"})).status_code == 403
+    assert (
+        await rbac_client.put(f"/config/llm-configs/{shared_id}", json={"name": "x"})
+    ).status_code == 403
     assert (await rbac_client.delete(f"/config/llm-configs/{shared_id}")).status_code == 403
 
     # The worker resolves the selected public profile with its stored credential.
-    bundle = await persistence._load_user_config_bundle(
-        rbac_sessions, "member", shared_id
-    )
+    bundle = await persistence._load_user_config_bundle(rbac_sessions, "member", shared_id)
     assert bundle["llmConfig"]["llmApiKey"] == "shared-secret"
 
     _login(rbac_client, "system_admin")
@@ -148,9 +148,7 @@ async def test_members_cannot_publish_configs_through_api_or_backup(
     )
     assert denied_create.status_code == 403
 
-    created = await rbac_client.post(
-        "/config/llm-configs", json=_payload(name="Member config")
-    )
+    created = await rbac_client.post("/config/llm-configs", json=_payload(name="Member config"))
     assert created.status_code == 200, created.text
     profile_id = created.json()["id"]
 
@@ -159,9 +157,7 @@ async def test_members_cannot_publish_configs_through_api_or_backup(
         row = await db.get(LLMConfigProfile, profile_id)
         row.is_public = True
         await db.commit()
-    updated = await rbac_client.put(
-        f"/config/llm-configs/{profile_id}", json={"name": "Renamed"}
-    )
+    updated = await rbac_client.put(f"/config/llm-configs/{profile_id}", json={"name": "Renamed"})
     assert updated.status_code == 200, updated.text
     assert updated.json()["isPublic"] is False
     async with rbac_sessions() as db:
@@ -202,11 +198,19 @@ async def test_members_cannot_publish_configs_through_api_or_backup(
     assert restored[0]["isPublic"] is False
 
 
-async def test_disabled_profiles_are_not_usable_and_default_selects_enabled(project_setup, rbac_client, rbac_sessions):
+async def test_disabled_profiles_are_not_usable_and_default_selects_enabled(
+    project_setup, rbac_client, rbac_sessions
+):
     _login(rbac_client, "owner")
-    first = (await rbac_client.post("/config/llm-configs", json=_payload(name="Disabled", apiKey="a"))).json()
-    second = (await rbac_client.post("/config/llm-configs", json=_payload(name="Enabled", apiKey="b"))).json()
-    disabled = await rbac_client.put(f"/config/llm-configs/{first['id']}", json={"isEnabled": False})
+    first = (
+        await rbac_client.post("/config/llm-configs", json=_payload(name="Disabled", apiKey="a"))
+    ).json()
+    second = (
+        await rbac_client.post("/config/llm-configs", json=_payload(name="Enabled", apiKey="b"))
+    ).json()
+    disabled = await rbac_client.put(
+        f"/config/llm-configs/{first['id']}", json={"isEnabled": False}
+    )
     assert disabled.status_code == 200 and disabled.json()["isEnabled"] is False
 
     rejected = await _can_create_agent_task(rbac_client, llm_config_id=first["id"])
@@ -227,7 +231,9 @@ async def test_disabled_profiles_are_not_usable_and_default_selects_enabled(proj
     assert own_task.json()["llm_config_id"] == own_id
 
 
-async def test_only_owner_can_delete_and_removed_profile_is_unlinked(project_setup, rbac_client, rbac_sessions):
+async def test_only_owner_can_delete_and_removed_profile_is_unlinked(
+    project_setup, rbac_client, rbac_sessions
+):
     _login(rbac_client, "owner")
     created = (await rbac_client.post("/config/llm-configs", json=_payload())).json()
     task = await _can_create_agent_task(rbac_client, llm_config_id=created["id"])
@@ -241,7 +247,9 @@ async def test_only_owner_can_delete_and_removed_profile_is_unlinked(project_set
         assert row is not None
 
 
-async def test_backup_export_import_round_trips_llm_profiles(project_setup, rbac_client, rbac_sessions):
+async def test_backup_export_import_round_trips_llm_profiles(
+    project_setup, rbac_client, rbac_sessions
+):
     _login(rbac_client, "system_admin")
     created = await rbac_client.post(
         "/config/llm-configs",
@@ -283,13 +291,19 @@ async def test_backup_export_import_round_trips_llm_profiles(project_setup, rbac
         assert "backup-secret" not in row.llm_config
 
 
-async def test_default_profile_is_used_for_tasks_and_prompt_tests(project_setup, rbac_client, rbac_sessions):
+async def test_default_profile_is_used_for_tasks_and_prompt_tests(
+    project_setup, rbac_client, rbac_sessions
+):
     from app.services.llm.config_profiles import load_user_config_dict
 
     _login(rbac_client, "owner")
-    first = (await rbac_client.post("/config/llm-configs", json=_payload(name="First", api_key="key-1"))).json()
+    first = (
+        await rbac_client.post("/config/llm-configs", json=_payload(name="First", api_key="key-1"))
+    ).json()
     assert first["isDefault"] is True
-    second = (await rbac_client.post("/config/llm-configs", json=_payload(name="Second", api_key="key-2"))).json()
+    second = (
+        await rbac_client.post("/config/llm-configs", json=_payload(name="Second", api_key="key-2"))
+    ).json()
     assert second["isDefault"] is False
 
     promoted = await rbac_client.put(
@@ -320,7 +334,9 @@ async def test_default_profile_is_used_for_tasks_and_prompt_tests(project_setup,
     assert next(item for item in listed if item["id"] == first["id"])["isDefault"] is True
 
 
-async def test_fetch_model_list_uses_saved_profile_credentials(project_setup, rbac_client, monkeypatch):
+async def test_fetch_model_list_uses_saved_profile_credentials(
+    project_setup, rbac_client, monkeypatch
+):
     requests = []
 
     async def send(_, request):
@@ -347,9 +363,7 @@ async def test_fetch_model_list_uses_saved_profile_credentials(project_setup, rb
     assert str(requests[0].url) == "https://api.openai.com/v1/models"
     assert requests[0].headers["authorization"] == "Bearer profile-secret"
 
-    unsupported = await rbac_client.post(
-        "/config/llm-models", json={"provider": "not-a-provider"}
-    )
+    unsupported = await rbac_client.post("/config/llm-models", json={"provider": "not-a-provider"})
     assert unsupported.status_code == 200
     assert unsupported.json()["success"] is False
 
@@ -363,11 +377,7 @@ def test_public_model_migration_revokes_member_and_null_role_configs(monkeypatch
     with create_engine("sqlite://").begin() as connection:
         connection.execute(text("create table users (id text primary key, role text)"))
         connection.execute(
-            text(
-                "create table llm_configs ("
-                "owner_id text not null, "
-                "is_public boolean not null)"
-            )
+            text("create table llm_configs (owner_id text not null, is_public boolean not null)")
         )
         connection.execute(
             text(

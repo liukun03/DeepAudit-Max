@@ -15,11 +15,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from jinja2 import Template
-from markupsafe import Markup
-
 from app.services.report_locale import ReportLocale
 from app.services.task_markdown_report import build_task_markdown_report
+from jinja2 import Template
+from markupsafe import Markup
 
 logger = logging.getLogger(__name__)
 
@@ -548,7 +547,9 @@ class ReportGenerator:
         # Load the native renderer only for PDF downloads.
         if sys.platform == "darwin":
             fallback = os.environ.get("DYLD_FALLBACK_LIBRARY_PATH", "")
-            homebrew_lib = "/opt/homebrew/lib" if os.path.isdir("/opt/homebrew/lib") else "/usr/local/lib"
+            homebrew_lib = (
+                "/opt/homebrew/lib" if os.path.isdir("/opt/homebrew/lib") else "/usr/local/lib"
+            )
             if homebrew_lib not in fallback.split(os.pathsep):
                 os.environ["DYLD_FALLBACK_LIBRARY_PATH"] = f"{homebrew_lib}:{fallback}"
 

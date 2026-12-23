@@ -5,10 +5,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.encryption import SENSITIVE_LLM_FIELDS, decrypt_config
 from app.models.user_config import UserConfig
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from .base_adapter import model_http_client
 from .types import DEFAULT_BASE_URLS, LLMConfig, LLMProvider
@@ -55,10 +54,7 @@ def _extract_model_ids(payload: Any, provider: LLMProvider) -> list[str]:
             model_id = item
         elif isinstance(item, dict):
             model_id = (
-                item.get("id")
-                or item.get("name")
-                or item.get("model")
-                or item.get("model_name")
+                item.get("id") or item.get("name") or item.get("model") or item.get("model_name")
             )
         else:
             continue
@@ -66,7 +62,7 @@ def _extract_model_ids(payload: Any, provider: LLMProvider) -> list[str]:
             continue
         model_id = model_id.strip()
         if provider == LLMProvider.GEMINI and model_id.startswith("models/"):
-            model_id = model_id[len("models/"):]
+            model_id = model_id[len("models/") :]
         if not model_id or model_id in seen:
             continue
         seen.add(model_id)
@@ -78,7 +74,9 @@ async def fetch_provider_models(config: LLMConfig) -> list[str]:
     """Query the provider's model listing endpoint using its effective credentials."""
     url = _models_endpoint(config)
     timeout = min(float(config.timeout or 30), 30.0)
-    async with model_http_client(config.base_url or DEFAULT_BASE_URLS.get(config.provider), timeout) as client:
+    async with model_http_client(
+        config.base_url or DEFAULT_BASE_URLS.get(config.provider), timeout
+    ) as client:
         response = await client.get(url, headers=_model_headers(config))
         response.raise_for_status()
         try:

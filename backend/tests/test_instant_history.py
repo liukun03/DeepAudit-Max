@@ -19,19 +19,17 @@ async def test_instant_history_scopes_sequence_and_attribution(
 ):
     async with rbac_sessions() as db:
         await db.execute(
-            update(User).where(User.id == "member").values(
-                username="memberu", full_name="Member Name"
-            )
+            update(User)
+            .where(User.id == "member")
+            .values(username="memberu", full_name="Member Name")
         )
         await db.execute(
-            update(User).where(User.id == "owner").values(
-                username="owneru", full_name="Owner Name"
-            )
+            update(User).where(User.id == "owner").values(username="owneru", full_name="Owner Name")
         )
         await db.execute(
-            update(User).where(User.id == "system_admin").values(
-                username="adminu", full_name="Admin Name"
-            )
+            update(User)
+            .where(User.id == "system_admin")
+            .values(username="adminu", full_name="Admin Name")
         )
         db.add_all(
             [
@@ -78,9 +76,7 @@ async def test_instant_history_scopes_sequence_and_attribution(
     )
     assert [row["id"] for row in forced.json()] == ["member-new", "member-old"]
 
-    admin_all = await rbac_client.get(
-        "/scan/instant/history", headers=_headers("system_admin")
-    )
+    admin_all = await rbac_client.get("/scan/instant/history", headers=_headers("system_admin"))
     assert admin_all.status_code == 200
     all_rows = admin_all.json()
     assert [row["id"] for row in all_rows] == ["owner-record", "member-new", "member-old"]

@@ -1,4 +1,3 @@
-
 from pydantic import BaseModel
 
 
@@ -7,11 +6,6 @@ class Token(BaseModel):
     token_type: str
     must_change_password: bool = False
 
+
 class TokenPayload(BaseModel):
     sub: str | None = None
-
-
-
-
-
-

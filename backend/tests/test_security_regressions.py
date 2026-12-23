@@ -1,19 +1,18 @@
 import io
 import json
 import shutil
-from subprocess import CompletedProcess
 from pathlib import Path
+from subprocess import CompletedProcess
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, call, patch
 from uuid import uuid4
 
 import httpx
 import pytest
-from fastapi import HTTPException, UploadFile
-
 from app.api.v1.endpoints import agent_tasks, config, database
 from app.services import scanner, zip_storage
 from app.utils import repo_utils
+from fastapi import HTTPException, UploadFile
 
 
 async def test_configuration_defaults_do_not_return_operator_credentials(monkeypatch):
@@ -76,8 +75,12 @@ async def test_zip_and_metadata_replace_links_without_following_them(tmp_path, m
 
 
 @pytest.mark.parametrize("provider", ["gitlab", "gitea"])
-@pytest.mark.parametrize("origin", ["https://other.example", "http://git.example", "https://git.example:444"])
-async def test_branch_and_file_requests_require_the_configured_origin(monkeypatch, provider, origin):
+@pytest.mark.parametrize(
+    "origin", ["https://other.example", "http://git.example", "https://git.example:444"]
+)
+async def test_branch_and_file_requests_require_the_configured_origin(
+    monkeypatch, provider, origin
+):
     monkeypatch.setattr(repo_utils.settings, f"{provider.upper()}_ORIGIN", "https://git.example")
     url = f"{origin}/team/project"
     with patch.object(scanner.httpx, "AsyncClient") as client:
@@ -92,16 +95,24 @@ async def test_trusted_gitlab_preserves_subgroups_and_scopes_token(monkeypatch):
     monkeypatch.setattr(repo_utils.settings, "GITLAB_ORIGIN", "https://git.example:8443")
     with patch.object(scanner, "gitlab_api", new_callable=AsyncMock) as api:
         api.side_effect = [[{"name": "main"}], []]
-        result = await scanner.get_gitlab_branches("https://git.example:8443/team/sub/repo.git", "user-token")
+        result = await scanner.get_gitlab_branches(
+            "https://git.example:8443/team/sub/repo.git", "user-token"
+        )
     assert result == ["main"]
     base = "https://git.example:8443/api/v4/projects/team%2Fsub%2Frepo/repository/branches"
-    assert api.await_args_list == [call(f"{base}?per_page=100&page={page}", "user-token") for page in (1, 2)]
+    assert api.await_args_list == [
+        call(f"{base}?per_page=100&page={page}", "user-token") for page in (1, 2)
+    ]
 
 
 async def test_agent_rejects_an_untrusted_origin_before_download_or_clone(monkeypatch):
     monkeypatch.setattr(repo_utils.settings, "GITLAB_ORIGIN", "https://git.example")
-    project = SimpleNamespace(source_type="repository", repository_type="gitlab",
-                              repository_url="https://other.example/team/project", default_branch="main")
+    project = SimpleNamespace(
+        source_type="repository",
+        repository_type="gitlab",
+        repository_url="https://other.example/team/project",
+        default_branch="main",
+    )
     task_id = str(uuid4())
     try:
         with patch("httpx.AsyncClient") as http, patch("subprocess.run") as git:
@@ -116,8 +127,12 @@ async def test_agent_rejects_an_untrusted_origin_before_download_or_clone(monkey
 async def test_agent_redirect_falls_back_to_origin_scoped_git_auth(monkeypatch, public_git_dns):
     origin = "https://git.example"
     monkeypatch.setattr(repo_utils.settings, "GITLAB_ORIGIN", origin)
-    project = SimpleNamespace(source_type="repository", repository_type="gitlab",
-                              repository_url=f"{origin}/team/sub/project", default_branch="main")
+    project = SimpleNamespace(
+        source_type="repository",
+        repository_type="gitlab",
+        repository_url=f"{origin}/team/sub/project",
+        default_branch="main",
+    )
     task_id = str(uuid4())
     requests = []
 
@@ -136,12 +151,16 @@ async def test_agent_redirect_falls_back_to_origin_scoped_git_auth(monkeypatch, 
 
     transport = httpx.MockTransport(redirect)
     try:
-        with patch("app.utils.git_transport.GitHTTPTransport", return_value=transport), \
-                patch("subprocess.run", side_effect=run_git), \
-                patch.object(agent_tasks, "run_git_clone", side_effect=run_git):
+        with (
+            patch("app.utils.git_transport.GitHTTPTransport", return_value=transport),
+            patch("subprocess.run", side_effect=run_git),
+            patch.object(agent_tasks, "run_git_clone", side_effect=run_git),
+        ):
             await agent_tasks._get_project_root(project, task_id, gitlab_token="operator-value")
         assert requests
-        assert all(req.url.host == "git.example" and req.headers["PRIVATE-TOKEN"] == "operator-value"
-                   for req in requests)
+        assert all(
+            req.url.host == "git.example" and req.headers["PRIVATE-TOKEN"] == "operator-value"
+            for req in requests
+        )
     finally:
         shutil.rmtree(Path("/tmp/deepaudit") / task_id, ignore_errors=True)
