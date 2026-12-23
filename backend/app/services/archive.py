@@ -5,17 +5,24 @@ import os
 import stat
 import tempfile
 import zipfile
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
-from typing import Callable
 
 from app.core.config import settings
-
 
 MAX_ARCHIVE_BYTES = 500 * 1024 * 1024
 
 
 class ArchiveError(ValueError):
     pass
+
+
+def _entry_kind(entry: zipfile.ZipInfo) -> str | None:
+    mode = entry.external_attr >> 16
+    file_type = stat.S_IFMT(mode)
+    if file_type not in (0, stat.S_IFREG, stat.S_IFDIR):
+        return None
+    return "directory" if file_type == stat.S_IFDIR or entry.is_dir() else "file"
 
 
 def validate_zip(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
@@ -35,11 +42,6 @@ def validate_zip(archive: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
             or not path.parts
         ):
             raise ArchiveError("ZIP contains an unsafe path")
-        mode = entry.external_attr >> 16
-        if stat.S_ISLNK(mode) or (
-            stat.S_IFMT(mode) and not (stat.S_ISREG(mode) or stat.S_ISDIR(mode))
-        ):
-            raise ArchiveError("ZIP links and special files are not allowed")
         canonical = str(path).casefold()
         if canonical in names:
             raise ArchiveError("ZIP contains duplicate paths")
@@ -67,7 +69,11 @@ def extract_zip(
     root.mkdir(parents=True, exist_ok=True)
     if any(root.iterdir()):
         raise ArchiveError("ZIP destination must be empty")
-    useful = [e for e in entries if not e.filename.startswith("__MACOSX/")]
+    useful = [
+        entry
+        for entry in entries
+        if not entry.filename.startswith("__MACOSX/") and _entry_kind(entry) is not None
+    ]
     # Stage writes so a corrupt archive, quota violation or cancellation leaves no partial tree.
     with tempfile.TemporaryDirectory(prefix=".extract-", dir=root.parent) as staging:
         stage = Path(staging)
@@ -77,7 +83,7 @@ def extract_zip(
                 raise asyncio.CancelledError("ZIP extraction cancelled")
             path = PurePosixPath(entry.filename.replace("\\", "/"))
             target = stage.joinpath(*path.parts)
-            if entry.is_dir():
+            if _entry_kind(entry) == "directory":
                 target.mkdir(parents=True, exist_ok=True)
                 continue
             target.parent.mkdir(parents=True, exist_ok=True)
