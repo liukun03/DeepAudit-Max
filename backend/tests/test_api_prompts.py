@@ -24,11 +24,13 @@ from app.api.v1.endpoints.prompts import (
     get_prompt_template,
     list_prompt_templates,
     set_default_template,
+    test_prompt_template,
     update_prompt_template,
 )
 from app.schemas.prompt_template import (
     PromptTemplateCreate,
     PromptTemplateUpdate,
+    PromptTestRequest,
 )
 
 # ---------------------------------------------------------------------------
@@ -476,3 +478,74 @@ class TestSetDefaultTemplate:
         # The old default should have been unset
         assert old_default.is_default is False
         assert tmpl.is_default is True
+
+
+# ===================================================================
+# test_prompt_template
+# ===================================================================
+
+
+class TestTestPromptTemplate:
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("llm_config_id", [None, "llm-config-001"])
+    async def test_uses_requested_or_default_llm_config(self, monkeypatch, llm_config_id):
+        """Uses the selected model configuration and preserves default fallback."""
+        db = AsyncMock()
+        user = _make_user()
+        request = PromptTestRequest(
+            content="Analyze this code",
+            language="python",
+            code="print('hello')",
+            output_language="zh",
+            llm_config_id=llm_config_id,
+        )
+        user_config = {"llmConfig": {"llmModel": "test-model"}, "otherConfig": {}}
+        load_config = AsyncMock(return_value=user_config)
+        analyze = AsyncMock(return_value={"quality_score": 90})
+        service_cls = MagicMock()
+        service_cls.return_value.analyze_code_with_custom_prompt = analyze
+
+        monkeypatch.setattr("app.services.llm.config_profiles.load_user_config_dict", load_config)
+        monkeypatch.setattr("app.services.llm.service.LLMService", service_cls)
+
+        result = await test_prompt_template(request=request, db=db, current_user=user)
+
+        load_config.assert_awaited_once_with(db, user.id, llm_config_id)
+        service_cls.assert_called_once_with(user_config=user_config)
+        analyze.assert_awaited_once_with(
+            code="print('hello')",
+            language="python",
+            custom_prompt="Analyze this code",
+            output_language="zh",
+        )
+        assert result.success is True
+        assert result.result == {"quality_score": 90}
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("status_code", "detail"),
+        [
+            (400, "该模型配置未启用"),
+            (403, "无权使用该模型配置"),
+            (404, "模型配置不存在"),
+        ],
+    )
+    async def test_rejects_inaccessible_llm_config(self, monkeypatch, status_code, detail):
+        """Returns the access error status instead of silently using another config."""
+        from app.services.llm.config_profiles import LLMConfigAccessError
+
+        monkeypatch.setattr(
+            "app.services.llm.config_profiles.load_user_config_dict",
+            AsyncMock(side_effect=LLMConfigAccessError(detail, status_code)),
+        )
+        request = PromptTestRequest(
+            content="Analyze this code",
+            code="print('hello')",
+            llm_config_id="inaccessible-config",
+        )
+
+        with pytest.raises(HTTPException) as exc_info:
+            await test_prompt_template(request=request, db=AsyncMock(), current_user=_make_user())
+
+        assert exc_info.value.status_code == status_code
+        assert exc_info.value.detail == detail

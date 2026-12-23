@@ -62,6 +62,7 @@ class PromptTestRequest(BaseModel):
     language: str = Field("python", description="编程语言")
     code: str = Field(..., description="测试代码")
     output_language: str = Field("zh", description="输出语言: zh/en")
+    llm_config_id: str | None = Field(None, description="模型配置 ID，不指定时使用默认配置")
 
 
 class PromptTestResponse(BaseModel):

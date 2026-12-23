@@ -216,6 +216,15 @@ class TestPromptTestRequest:
         )
         assert req.language == "python"
         assert req.output_language == "zh"
+        assert req.llm_config_id is None
+
+    def test_prompt_test_request_llm_config_id(self):
+        req = PromptTestRequest(
+            content="Analyze this code",
+            code="print('hello')",
+            llm_config_id="llm-config-001",
+        )
+        assert req.llm_config_id == "llm-config-001"
 
     def test_prompt_test_request_missing_content(self):
         with pytest.raises(ValidationError):

@@ -53,6 +53,7 @@ export interface PromptTestRequest {
   language: string;
   code: string;
   output_language?: string;
+  llm_config_id?: string;
 }
 
 export interface PromptTestResponse {

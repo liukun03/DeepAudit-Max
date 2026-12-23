@@ -46,6 +46,8 @@ import {
   type PromptTemplate,
   type PromptTemplateCreate,
 } from '@/shared/api/prompts';
+import { api } from '@/shared/config/database';
+import type { LLMConfigProfile } from '@/shared/api/llmConfig';
 import { TEST_CODE_SAMPLES, TEMPLATE_TEST_CODES } from './prompt-manager/testCodeSamples';
 
 const TEMPLATE_TYPES = [
@@ -75,6 +77,9 @@ export default function PromptManager() {
   const [selectedTemplate, setSelectedTemplate] = useState<PromptTemplate | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<any>(null);
+  const [llmConfigs, setLLMConfigs] = useState<LLMConfigProfile[]>([]);
+  const [selectedLLMConfigId, setSelectedLLMConfigId] = useState('');
+  const [llmConfigsLoading, setLLMConfigsLoading] = useState(false);
   const [form, setForm] = useState<PromptTemplateCreate>({
     name: '', description: '', template_type: 'system', content_zh: '', content_en: '', is_active: true,
   });
@@ -83,6 +88,30 @@ export default function PromptManager() {
   const [viewTemplate, setViewTemplate] = useState<PromptTemplate | null>(null);
 
   useEffect(() => { loadTemplates(); }, []);
+
+  useEffect(() => {
+    if (!showTestDialog) return;
+    let active = true;
+    setLLMConfigsLoading(true);
+    api.getLLMConfigs({ enabled_only: true })
+      .then(items => {
+        if (!active) return;
+        setLLMConfigs(items);
+        const preferred = items.find(item => item.isDefault) ?? items[0];
+        setSelectedLLMConfigId(previous =>
+          previous && items.some(item => item.id === previous) ? previous : (preferred?.id || '')
+        );
+      })
+      .catch(() => {
+        if (!active) return;
+        setLLMConfigs([]);
+        setSelectedLLMConfigId('');
+      })
+      .finally(() => {
+        if (active) setLLMConfigsLoading(false);
+      });
+    return () => { active = false; };
+  }, [showTestDialog]);
 
   const loadTemplates = async () => {
     try {
@@ -149,7 +178,13 @@ export default function PromptManager() {
     setTesting(true);
     setTestResult(null);
     try {
-      const result = await testPromptTemplate({ content, language: testForm.language, code: testForm.code, output_language: testForm.promptLang });
+      const result = await testPromptTemplate({
+        content,
+        language: testForm.language,
+        code: testForm.code,
+        output_language: testForm.promptLang,
+        ...(selectedLLMConfigId ? { llm_config_id: selectedLLMConfigId } : {}),
+      });
       setTestResult(result);
       if (result.success) toast.success(translate("rulesPrompts:testCompletedInS", { execution_time: result.execution_time }));
       else toast.error(result.error || translate("rulesPrompts:testFailed"));
@@ -475,9 +510,9 @@ export default function PromptManager() {
           <div className="flex-1 min-h-0 overflow-y-auto p-6 grid grid-cols-2 gap-6">
             {/* Left: Input */}
             <div className="space-y-4">
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-3">
                 <div className="space-y-2">
-                  <Label className="text-xs font-bold text-muted-foreground uppercase">{translate("common:programmingLanguage")}</Label>
+                  <Label className="flex h-8 items-end text-xs font-bold text-muted-foreground uppercase">{translate("common:programmingLanguage")}</Label>
                   <Select value={testForm.language} onValueChange={v => {
                     const templateCodes = selectedTemplate ? TEMPLATE_TEST_CODES[selectedTemplate.name] : null;
                     const code = templateCodes?.[v] || TEST_CODE_SAMPLES[v] || TEST_CODE_SAMPLES.python;
@@ -492,12 +527,44 @@ export default function PromptManager() {
                   </Select>
                 </div>
                 <div className="space-y-2">
-                  <Label className="text-xs font-bold text-muted-foreground uppercase">{translate("rulesPrompts:promptLanguage")}</Label>
+                  <Label className="flex h-8 items-end text-xs font-bold text-muted-foreground uppercase">{translate("rulesPrompts:promptLanguage")}</Label>
                   <Select value={testForm.promptLang} onValueChange={(v: 'zh' | 'en') => setTestForm({ ...testForm, promptLang: v })}>
                     <SelectTrigger className="cyber-input"><SelectValue /></SelectTrigger>
                     <SelectContent className="cyber-dialog border-border">
                       <SelectItem value="zh">{translate("rulesPrompts:chinesePrompt")}</SelectItem>
                       <SelectItem value="en">{translate("rulesPrompts:englishPrompt")}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="prompt-test-model-config" className="flex h-8 items-end text-xs font-bold text-muted-foreground uppercase">
+                    {translate("system:selectModelConfig")}
+                  </Label>
+                  <Select
+                    value={selectedLLMConfigId}
+                    onValueChange={setSelectedLLMConfigId}
+                    disabled={testing || llmConfigsLoading || llmConfigs.length === 0}
+                  >
+                    <SelectTrigger
+                      id="prompt-test-model-config"
+                      aria-label={translate("system:selectModelConfig")}
+                      className="cyber-input"
+                    >
+                      <SelectValue placeholder={translate(
+                        llmConfigsLoading
+                          ? "common:loading"
+                          : llmConfigs.length
+                            ? "system:selectModelConfig"
+                            : "system:noEnabledModelConfigs"
+                      )} />
+                    </SelectTrigger>
+                    <SelectContent className="cyber-dialog border-border">
+                      {llmConfigs.map(config => (
+                        <SelectItem key={config.id} value={config.id}>
+                          {config.name}
+                          {config.isPublic && !config.isOwner ? ` · ${translate("system:publicConfig")}` : ""}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
                 </div>

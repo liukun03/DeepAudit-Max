@@ -157,6 +157,7 @@ describe("prompts API", () => {
 				language: "python",
 				code: "query = f'SELECT * FROM users WHERE id = {user_id}'",
 				output_language: "zh",
+				llm_config_id: "llm-config-001",
 			};
 			const mockResponse = {
 				success: true,

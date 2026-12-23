@@ -277,18 +277,14 @@ async def test_prompt_template(
     current_user: User = Depends(deps.get_current_user),
 ) -> Any:
     """测试提示词效果"""
+    from app.services.llm.config_profiles import LLMConfigAccessError, load_user_config_dict
     from app.services.llm.service import LLMService
 
     start_time = time.time()
 
     try:
-        # 获取用户配置（使用默认启用的模型配置，兼容旧版单配置）
-        from app.services.llm.config_profiles import LLMConfigAccessError, load_user_config_dict
-
-        try:
-            user_config = await load_user_config_dict(db, current_user.id)
-        except LLMConfigAccessError:
-            user_config = {}
+        # 指定配置时使用对应配置，否则回退到默认配置或旧版单配置
+        user_config = await load_user_config_dict(db, current_user.id, request.llm_config_id)
         # 创建使用用户配置的LLM服务实例
         llm_service = LLMService(user_config=user_config)
 
@@ -307,6 +303,8 @@ async def test_prompt_template(
             result=result,
             execution_time=round(execution_time, 2),
         )
+    except LLMConfigAccessError as e:
+        raise HTTPException(status_code=e.status_code, detail=e.detail) from e
     except Exception as e:
         execution_time = time.time() - start_time
         import traceback
