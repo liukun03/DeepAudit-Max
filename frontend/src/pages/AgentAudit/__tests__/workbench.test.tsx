@@ -14,6 +14,7 @@ import AgentAuditPage from "../index";
 import { useAgentAuditState } from "../hooks/useAgentAuditState";
 import { MAX_TRACE_ROWS } from "../trace";
 import { EvidenceChainViewer } from "../components/FindingsPanel";
+import { RecordFields } from "../components/WorkbenchUI";
 import { elapsedTime, findingGroup, isV2Task, locationLabel, orderedEvidence, percent, tierLabel, verdictLabel } from "../workbench";
 
 vi.mock("@/shared/context/AuthContext", () => ({ useAuth: () => ({ user: { id: "me", role: "member" } }) }));
@@ -32,6 +33,38 @@ vi.mock("@/shared/api/agentTasks", async importOriginal => ({
 afterEach(cleanup);
 
 describe("audit presentation", () => {
+  it("localizes structured audit field labels while preserving their values", () => {
+    render(<RecordFields record={{
+      location: "src/auth.ts:42", note: "已有参数校验", symbol_key: "GovernanceService.assign",
+      signature: "assign(userId)", taint_propagation: "reaches query", sanitizes: ["userId"],
+      sinks_reached: ["runQuery"], auth_checks: ["requiresUser"], author_agent_id: "hunter-10",
+      id: "defense-1", category: "validation", scope: "request", confidence: 0.9,
+      custom_field: "raw",
+    }} />);
+    expect(screen.getByText("位置")).toBeVisible();
+    expect(screen.getByText("备注")).toBeVisible();
+    expect(screen.getByText("符号标识")).toBeVisible();
+    expect(screen.getByText("函数签名")).toBeVisible();
+    expect(screen.getByText("污点传播")).toBeVisible();
+    expect(screen.getByText("净化项")).toBeVisible();
+    expect(screen.getByText("可达汇点")).toBeVisible();
+    expect(screen.getByText("鉴权检查")).toBeVisible();
+    expect(screen.getByText("提交智能体")).toBeVisible();
+    expect(screen.getByText("标识")).toBeVisible();
+    expect(screen.getByText("类别")).toBeVisible();
+    expect(screen.getByText("作用范围")).toBeVisible();
+    expect(screen.getByText("置信度")).toBeVisible();
+    expect(screen.getByText("src/auth.ts:42")).toBeVisible();
+    expect(screen.getByText("已有参数校验")).toBeVisible();
+    expect(screen.getByText("GovernanceService.assign")).toBeVisible();
+    expect(screen.getByText("hunter-10")).toBeVisible();
+    expect(screen.getByText("defense-1")).toBeVisible();
+    expect(screen.getByText("validation")).toBeVisible();
+    expect(screen.getByText("request")).toBeVisible();
+    expect(screen.getByText("0.9")).toBeVisible();
+    expect(screen.getByText("custom_field")).toBeVisible();
+  });
+
   it("treats unversioned records as historical, including previously verified findings", () => {
     expect(isV2Task({})).toBe(false);
     expect(isV2Task(task({ engine_version: "v1" }))).toBe(false);
@@ -435,6 +468,8 @@ describe("workbench route", () => {
     const tags = ["工具", "思考", "工具", "评审", "漏洞"];
     expect(entries).toHaveLength(tags.length);
     tags.forEach((tag, i) => expect(within(entries[i]).getByText(tag)).toBeVisible());
+    expect(within(entries[1]).queryByText("已记录")).not.toBeInTheDocument();
+    await userEvent.click(within(entries[1]).getByRole("button", { name: "展开 推理记录" }));
     expect(within(entries[1]).getByText("已记录")).toBeVisible();
     expect(within(entries[0]).getByText("已完成")).toBeVisible();
     expect(within(entries[0]).getByText("0 ms")).toBeVisible();

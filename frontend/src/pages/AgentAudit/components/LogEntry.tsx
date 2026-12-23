@@ -6,7 +6,15 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/shared/utils/utils";
 import { LOG_TYPE_CONFIG, SEVERITY_COLORS } from "../constants";
 import { traceLabels } from "../trace";
-import { severityLabels, statusLabels, tierLabel, verdictLabel } from "../workbench";
+import {
+  agentNameLabel,
+  auditResultSummaryLabel,
+  phaseLabel,
+  severityLabels,
+  statusLabels,
+  tierLabel,
+  verdictLabel,
+} from "../workbench";
 import { MarkdownContent } from "./MarkdownContent";
 import type { LogEntryProps } from "../types";
 import { formatReadableJson, formatTitle } from "../utils";
@@ -36,6 +44,10 @@ const eventTags: Record<string, keyof typeof LOG_TYPE_CONFIG> = {
   finding_false_positive: "CRITIC", finding_verified: "VERIFY", slice_update: "SLICE", slice_complete: "SLICE",
   architecture_plan: "BOARD", note_recorded: "BOARD", warning: "WARN", error: "ERROR", agent_error: "ERROR", task_error: "ERROR",
 };
+const phaseEvents = new Set(["phase_start", "phase_complete"]);
+const agentEvents = new Set([
+  "agent_start", "agent_complete", "dispatch", "dispatch_complete", "node_start", "node_end", "node_complete",
+]);
 
 const toolStates = {
   running: { labelKey: "common:running", icon: Loader2, color: "border-amber-500/35 bg-amber-500/10 text-amber-700 dark:text-amber-300" },
@@ -68,7 +80,7 @@ function LogContent({ text, className }: { text: string; className?: string }) {
 
 export const LogEntry = memo(function LogEntry({ row, call, agentId, agentName, finding, onAgent, onFinding }: LogEntryProps) {
   const { t: translate } = useTranslation();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(row.kind === "reasoning" && !!row.streaming);
   const detailId = useId();
   const event = row.kind === "event" ? row : undefined;
   const thought = row.kind === "reasoning" ? row : undefined;
@@ -91,6 +103,19 @@ export const LogEntry = memo(function LogEntry({ row, call, agentId, agentName, 
     if (!value) return "";
     const exact = localizedToken(value);
     if (exact) return exact;
+    if (phaseEvents.has(row.eventType)) {
+      const phase = phaseLabel(value.toLowerCase());
+      if (phase !== value) return phase;
+    }
+    if (agentEvents.has(row.eventType)) return agentNameLabel(value);
+    if (value === "Repeated identical tool calls") return translate("agent:repeatedToolCallsWarning");
+    const auditSummary = auditResultSummaryLabel(value);
+    if (auditSummary !== value) return auditSummary;
+    const sandboxFallback = value.match(/^Sandbox unavailable\. Continuing with the source index\.(?:\s*(.*))?$/);
+    if (sandboxFallback) {
+      const notice = translate("agent:sandboxUnavailableWarning");
+      return sandboxFallback[1] ? `${notice} ${sandboxFallback[1]}` : notice;
+    }
     const proof = value.match(/^([A-Za-z_]+)\s*\(([^)]+)\)\s*(?:[·/]\s*(.+))?$/);
     if (proof) {
       const status = localizedToken(proof[1].toLowerCase()) || proof[1];
@@ -119,7 +144,7 @@ export const LogEntry = memo(function LogEntry({ row, call, agentId, agentName, 
   ].filter(Boolean);
   const status = statusParts.join(" / ");
   const StatusIcon = event?.verdict === "rejected_fp" ? XCircle : event?.verdict === "downgraded" ? ArrowDownRight : ShieldCheck;
-  const expandable = !!(call || event?.detail || event?.findingId);
+  const expandable = !!(call || thought || event?.detail || event?.findingId);
   const severity = (event?.severity ?? (tag === "VULN" ? finding?.original_severity || finding?.severity : undefined))?.toLowerCase();
   const findingId = event?.findingId;
   return <li className={cn("select-text rounded-lg border border-l-[3px] transition-colors", card)}>
@@ -154,14 +179,14 @@ export const LogEntry = memo(function LogEntry({ row, call, agentId, agentName, 
         </button>}
       </div>
     </div>
-    {thought && <div className="relative mx-3 mb-3">
+    {thought && open && <div id={detailId} className="relative mx-3 mb-3">
       <span aria-hidden="true" className="absolute inset-y-0 left-0 w-0.5 rounded-full bg-violet-500/60" />
       <div className="pl-3.5 text-sm leading-relaxed text-foreground">
         <MarkdownContent content={thought.text} />
         {thought.streaming && <span aria-label={translate("agent:streaming")} className="audit-cursor ml-1 inline-block h-4 w-1.5 rounded-sm bg-violet-500 align-middle" />}
       </div>
     </div>}
-    {open && expandable && <div id={detailId} className="mx-3 mb-3 overflow-hidden rounded-md border border-border bg-card text-foreground motion-safe:animate-in motion-safe:fade-in-0">
+    {open && expandable && !thought && <div id={detailId} className="mx-3 mb-3 overflow-hidden rounded-md border border-border bg-card text-foreground motion-safe:animate-in motion-safe:fade-in-0">
       <div className="break-words border-b border-border bg-muted/50 px-3 py-1 font-mono text-[11px] tracking-wider text-muted-foreground">{call ? translate("agent:inputOutput") : title}</div>
       {call ? <dl className="space-y-2 p-3 font-mono text-xs">
         <dt className="text-muted-foreground">{translate("agent:inputLabel")}</dt><dd><LogContent text={call.input} /></dd>

@@ -37,6 +37,16 @@ export function agentNameLabel(name?: string | null) {
   return formatTitle(name);
 }
 
+export function auditResultSummaryLabel(summary?: string | null) {
+  if (!summary) return "";
+  const match = summary.match(
+    /^\s*(\d+)\/(\d+) slices completed, (\d+) findings accepted, (\d+) rejected\.\s*$/,
+  );
+  if (!match) return summary;
+  const [, completed, total, accepted, rejected] = match;
+  return i18n.t("agent:auditResultSummaryCompleted", { completed, total, accepted, rejected });
+}
+
 const vulnerabilityTypeKeys: Record<string, string> = {
   sql_injection: "agent:vulnTypeSqlInjection", nosql_injection: "agent:vulnTypeNosqlInjection",
   xss: "agent:vulnTypeXss", command_injection: "agent:vulnTypeCommandInjection",

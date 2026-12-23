@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Bot, Clock3, Layers3 } from "lucide-react";
 import type { AgentDetailPanelProps } from "../types";
-import { agentNameLabel, agentRoleLabel, statusLabels } from "../workbench";
+import { agentNameLabel, agentRoleLabel, auditResultSummaryLabel, statusLabels } from "../workbench";
 import { Tag } from "./WorkbenchUI";
 
 export function AgentDetailPanel({ agentId, node, slice, onSlice }: AgentDetailPanelProps) {
@@ -32,7 +32,7 @@ export function AgentDetailPanel({ agentId, node, slice, onSlice }: AgentDetailP
       </section>}
       {node.result_summary && <section className="select-text rounded-lg border border-border bg-card p-2.5">
         <h3 className="mb-1 font-mono text-[11px] text-muted-foreground">{translate("agent:executionSummary")}</h3>
-        <p className="whitespace-pre-wrap break-words">{node.result_summary}</p>
+        <p className="whitespace-pre-wrap break-words">{auditResultSummaryLabel(node.result_summary)}</p>
       </section>}
       <p className="text-[11px] text-muted-foreground">{translate("agent:findings")} {node.findings_count ?? 0}{!!node.children?.length && translate("agent:childAgents", { length: node.children.length })}</p>
     </> : <p className="text-muted-foreground">{translate("agent:noExecutionTreeRecordsForThisAgent")}</p>}

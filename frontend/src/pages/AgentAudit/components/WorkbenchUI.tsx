@@ -58,6 +58,13 @@ const fieldLabelKeys: Record<string, string> = {
   high_risk_files: "agent:fieldHighRiskFiles", baseline_sast: "agent:fieldBaselineSast",
   tools_executed: "agent:fieldToolsExecuted", tools_skipped: "agent:fieldToolsSkipped",
   errors: "agent:fieldErrors", duration_ms: "agent:fieldDurationMs",
+  location: "agent:fieldLocation", note: "agent:fieldNote",
+  symbol_key: "agent:fieldSymbolKey", signature: "agent:fieldSignature",
+  taint_propagation: "agent:fieldTaintPropagation", sanitizes: "agent:fieldSanitizes",
+  sinks_reached: "agent:fieldSinksReached", auth_checks: "agent:fieldAuthChecks",
+  author_agent_id: "agent:fieldAuthorAgentId",
+  id: "agent:fieldId", category: "agent:fieldCategory", scope: "agent:fieldScope",
+  confidence: "agent:fieldConfidence",
 };
 
 export function RecordFields({ record }: { record: Record<string, unknown> }) {
