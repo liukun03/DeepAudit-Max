@@ -21,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from app.api import deps
+from app.core.currency import usd_to_cny
 from app.core.permissions import (
     ProjectPermission,
     accessible_projects_filter,
@@ -168,6 +169,7 @@ class AgentTaskResponse(BaseModel):
     tokens_completion: int = 0
     tokens_cached: int = 0
     estimated_cost_usd: float | None = None
+    estimated_cost_cny: float | None = None
     total_files: int = 0
     indexed_files: int = 0
     analyzed_files: int = 0
@@ -707,6 +709,8 @@ async def _task_responses(db: AsyncSession, tasks: Sequence[AgentTask]) -> list[
     responses = [AgentTaskResponse.model_validate(task) for task in tasks]
     if not responses:
         return responses
+    for response in responses:
+        response.estimated_cost_cny = usd_to_cny(response.estimated_cost_usd)
 
     project_ids = {response.project_id for response in responses}
     project_rows = (

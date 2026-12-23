@@ -1,8 +1,9 @@
 import { useTranslation } from "react-i18next";
 import { useEffect, useState, type ReactNode } from "react";
 import { ArrowRight, Check, Clock3, Coins, Layers3, ListChecks, ShieldCheck } from "lucide-react";
+import { uiLocale } from "@/i18n";
 import type { AgentFinding, AgentTask } from "@/shared/api/agentTasks";
-import { cn } from "@/shared/utils/utils";
+import { cn, formatCny, formatNumber, formatTokenCount } from "@/shared/utils/utils";
 import { auditTokens, elapsedTime, findingGroup, isV2Task, percent, phaseLabel, phases, severityLabels } from "../workbench";
 import { isTaskRunning } from "../utils";
 import { SEVERITY_COLORS } from "../constants";
@@ -25,6 +26,7 @@ function Metric({ label, icon, children, foot, value }: {
 
 export function StatsPanel({ task, findings, onFindings }: { task: AgentTask; findings: AgentFinding[] | null; onFindings: () => void }) {
   const { t: translate } = useTranslation();
+  const locale = uiLocale();
   const [now, setNow] = useState(Date.now);
   const v2 = isV2Task(task);
   const running = v2 && isTaskRunning(task.status);
@@ -36,6 +38,17 @@ export function StatsPanel({ task, findings, onFindings }: { task: AgentTask; fi
   }, [running]);
   const index = phases.findIndex(([key]) => key === task.current_phase);
   const cache = percent(task.tokens_cached, task.tokens_prompt);
+  const tokenCount = auditTokens(task);
+  const tokenTitle = [
+    `${translate("agent:tokenUsage")} ${formatNumber(tokenCount, locale)}`,
+    v2
+      ? [
+        `${translate("agent:tokenPrompt")} ${formatNumber(task.tokens_prompt, locale)}`,
+        `${translate("agent:tokenCompletion")} ${formatNumber(task.tokens_completion, locale)}`,
+        `${translate("agent:tokenCached")} ${formatNumber(task.tokens_cached, locale)}`,
+      ].join(" / ")
+      : "",
+  ].filter(Boolean).join(" · ");
   const progress = Math.min(100, Math.max(0, Math.round(task.progress_percentage || 0)));
   const confirmed = findings?.filter(item => findingGroup(item, !v2) === "confirmed").length;
   const severities = [
@@ -82,9 +95,9 @@ export function StatsPanel({ task, findings, onFindings }: { task: AgentTask; fi
         <Metric icon={<ListChecks size={12} />} label={translate("agent:sastSignalTriageRate")} value={percent(task.signals_triaged, task.signals_total)}>{task.signals_triaged} / {task.signals_total}</Metric>
       </>}
       <Metric icon={<Coins size={12} />} label={translate("agent:tokenUsage")}>
-        <span title={v2 ? `${translate("agent:tokenPrompt")} ${task.tokens_prompt} / ${translate("agent:tokenCompletion")} ${task.tokens_completion} / ${translate("agent:tokenCached")} ${task.tokens_cached}` : undefined}>{auditTokens(task).toLocaleString()}</span>
+        <span title={tokenTitle}>{formatTokenCount(tokenCount, locale)}</span>
       </Metric>
-      <Metric icon={<Clock3 size={12} />} label={translate("agent:elapsedTime")} foot={v2 && task.estimated_cost_usd != null ? translate("agent:estimatedCost", { value1: task.estimated_cost_usd.toFixed(3) }) : undefined}>{elapsedTime(task, now)}</Metric>
+      <Metric icon={<Clock3 size={12} />} label={translate("agent:elapsedTime")} foot={v2 && task.estimated_cost_cny != null ? translate("agent:estimatedCost", { value1: formatCny(task.estimated_cost_cny, locale) }) : undefined}>{elapsedTime(task, now)}</Metric>
     </div>
     <button type="button" onClick={onFindings} aria-label={translate("agent:viewVulnerabilitiesAndEvidenceChainsBySeverity")} className="block w-full space-y-1.5 rounded-lg border border-rose-500/25 bg-rose-500/5 p-2 text-left font-mono hover:border-rose-500/50">
       <span className="flex items-center justify-between gap-1 text-[11px]">

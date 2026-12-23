@@ -28,8 +28,72 @@ export function formatFileSize(bytes: number): string {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
-export function formatNumber(num: number): string {
-  return new Intl.NumberFormat(uiLocale()).format(num);
+export function formatNumber(num: number, locale = uiLocale()): string {
+  return new Intl.NumberFormat(locale).format(num);
+}
+
+const tokenUnits = [
+  { divisor: 1_000_000_000_000, suffix: "T" },
+  { divisor: 1_000_000_000, suffix: "B" },
+  { divisor: 1_000_000, suffix: "M" },
+  { divisor: 1_000, suffix: "K" },
+] as const;
+
+function roundToTenth(value: number) {
+  return Math.round((value + Math.sign(value) * 1e-9) * 10) / 10;
+}
+
+export function formatTokenCount(
+  value: number | null | undefined,
+  locale = uiLocale(),
+): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  if (value === 0) return "0";
+
+  const absolute = Math.abs(value);
+  let unitIndex = tokenUnits.findIndex(unit => absolute >= unit.divisor);
+  if (unitIndex === -1) {
+    const roundedValue = roundToTenth(value);
+    if (Math.abs(roundedValue) < 1_000) {
+      return new Intl.NumberFormat(locale, {
+        maximumFractionDigits: 1,
+        useGrouping: false,
+      }).format(roundedValue);
+    }
+    unitIndex = tokenUnits.length - 1;
+  }
+
+  let scaledValue = value / tokenUnits[unitIndex].divisor;
+  let roundedValue = roundToTenth(scaledValue);
+  if (Math.abs(roundedValue) >= 1_000 && unitIndex > 0) {
+    unitIndex -= 1;
+    scaledValue = value / tokenUnits[unitIndex].divisor;
+    roundedValue = roundToTenth(scaledValue);
+  }
+
+  const formatted = new Intl.NumberFormat(locale, {
+    maximumFractionDigits: 1,
+    useGrouping: false,
+  }).format(roundedValue);
+  return `${formatted}${tokenUnits[unitIndex].suffix}`;
+}
+
+export function formatCny(
+  value: number | null | undefined,
+  locale = uiLocale(),
+): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  const maximumFractionDigits = value > 0 && value < 0.01
+    ? 6
+    : value > 0 && value < 1
+      ? 4
+      : 2;
+  return new Intl.NumberFormat(locale, {
+    style: "currency",
+    currency: "CNY",
+    currencyDisplay: "narrowSymbol",
+    maximumFractionDigits,
+  }).format(value);
 }
 
 export function generateId(): string {

@@ -100,6 +100,7 @@ export interface AgentTask {
   tokens_completion: number;
   tokens_cached: number;
   estimated_cost_usd: number | null;
+  estimated_cost_cny: number | null;
 
   // 统计
   total_files: number;

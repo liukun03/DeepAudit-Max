@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { Bot, Clock3, Layers3 } from "lucide-react";
+import { formatNumber, formatTokenCount } from "@/shared/utils/utils";
 import type { AgentDetailPanelProps } from "../types";
 import { agentNameLabel, agentRoleLabel, auditResultSummaryLabel, statusLabels } from "../workbench";
 import { Tag } from "./WorkbenchUI";
@@ -7,6 +8,13 @@ import { Tag } from "./WorkbenchUI";
 export function AgentDetailPanel({ agentId, node, slice, onSlice }: AgentDetailPanelProps) {
   const { t: translate } = useTranslation();
   const name = agentNameLabel(node?.agent_name || "") || agentNameLabel(agentId);
+  const metrics = node
+    ? [
+      { label: translate("agent:iterations"), value: node.iterations, token: false },
+      { label: translate("common:toolCalls"), value: node.tool_calls, token: false },
+      { label: "Token", value: node.tokens_used, token: true },
+    ] as const
+    : [];
   return <div className="select-text space-y-2.5 font-mono text-xs motion-safe:animate-in motion-safe:fade-in-0">
     <div className="space-y-1.5 rounded-lg border border-primary/35 bg-primary/10 p-3">
       <div className="flex items-center gap-2"><Bot className="size-4 shrink-0 text-primary" /><strong className="min-w-0 flex-1 break-words text-sm">{name}</strong>
@@ -19,8 +27,20 @@ export function AgentDetailPanel({ agentId, node, slice, onSlice }: AgentDetailP
     </div>
     {node ? <>
       <dl className="grid grid-cols-3 gap-1.5 text-center">
-        {([[translate("agent:iterations"), node.iterations], [translate("common:toolCalls"), node.tool_calls], ["Token", node.tokens_used]] as const).map(([label, value]) =>
-          <div key={label} className="rounded-md border border-border bg-card p-2"><dt className="text-[11px] text-muted-foreground">{label}</dt><dd className="font-bold tabular-nums">{(value ?? 0).toLocaleString()}</dd></div>)}
+        {metrics.map(metric =>
+          <div key={metric.label} className="rounded-md border border-border bg-card p-2">
+            <dt className="text-[11px] text-muted-foreground">{metric.label}</dt>
+            <dd
+              title={metric.token
+                ? `${formatNumber(metric.value ?? 0)} ${translate("common:tokenUnit")}`
+                : undefined}
+              className="font-bold tabular-nums"
+            >
+              {metric.token
+                ? formatTokenCount(metric.value)
+                : (metric.value ?? 0).toLocaleString()}
+            </dd>
+          </div>)}
       </dl>
       {node.slice_id && onSlice && <button type="button" className="flex w-full items-center gap-2 rounded-lg border border-border bg-card p-2.5 text-left hover:border-primary/50" onClick={() => onSlice(node.slice_id!)}>
         <Layers3 className="size-4 shrink-0 text-primary" /><span className="min-w-0"><span className="block text-[11px] text-muted-foreground">{translate("agent:assignedSlices")}</span>

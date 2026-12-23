@@ -10,6 +10,7 @@ export function task(overrides: Partial<AgentTask> = {}): AgentTask {
     signals_total: 10, signals_triaged: 6, findings_count: 2, verified_count: 1, false_positive_count: 0,
     findings_rejected_fp: 1, total_iterations: 2, tool_calls_count: 3, tokens_used: 120,
     tokens_prompt: 100, tokens_completion: 20, tokens_cached: 25, estimated_cost_usd: null,
+    estimated_cost_cny: null,
     critical_count: 0, high_count: 1, medium_count: 0, low_count: 0, quality_score: 0, security_score: null,
     created_at: "2026-01-01T00:00:00Z", started_at: "2026-01-01T00:01:00Z", completed_at: "2026-01-01T00:02:05Z",
     progress_percentage: 100, audit_scope: null, target_vulnerabilities: null, verification_level: null,

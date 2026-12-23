@@ -14,6 +14,7 @@ import AgentAuditPage from "../index";
 import { useAgentAuditState } from "../hooks/useAgentAuditState";
 import { MAX_TRACE_ROWS } from "../trace";
 import { EvidenceChainViewer } from "../components/FindingsPanel";
+import { StatsPanel } from "../components/StatsPanel";
 import { RecordFields } from "../components/WorkbenchUI";
 import { elapsedTime, findingGroup, isV2Task, locationLabel, orderedEvidence, percent, tierLabel, verdictLabel } from "../workbench";
 
@@ -63,6 +64,25 @@ describe("audit presentation", () => {
     expect(screen.getByText("request")).toBeVisible();
     expect(screen.getByText("0.9")).toBeVisible();
     expect(screen.getByText("custom_field")).toBeVisible();
+  });
+
+  it("shows large token totals compactly and preserves the exact breakdown on hover", () => {
+    render(<StatsPanel
+      task={task({
+        tokens_prompt: 1_200_000,
+        tokens_completion: 34_567,
+        tokens_cached: 900_000,
+      })}
+      findings={[]}
+      onFindings={vi.fn()}
+    />);
+
+    const tokenUsage = screen.getByText("1.2M");
+    expect(tokenUsage).toBeVisible();
+    expect(tokenUsage).toHaveAttribute(
+      "title",
+      "Token 用量 1,234,567 · 输入 1,200,000 / 输出 34,567 / 缓存 900,000",
+    );
   });
 
   it("treats unversioned records as historical, including previously verified findings", () => {
@@ -153,6 +173,16 @@ describe("workbench route", () => {
     vi.mocked(api.getAgentSlices).mockResolvedValue([]);
     vi.mocked(api.getAgentSignals).mockResolvedValue([]);
     vi.mocked(api.getAgentBlackboard).mockResolvedValue([]);
+  });
+
+  it("shows the estimated task cost in CNY", async () => {
+    vi.mocked(api.getAgentTask).mockResolvedValue(task({
+      estimated_cost_usd: 0.01,
+      estimated_cost_cny: 0.072,
+    }));
+    renderTask();
+
+    expect(await screen.findByText(/¥0\.072/)).toBeVisible();
   });
 
   it.each(["viewer", "unavailable"])("keeps a failed audit readable without mutation controls for %s", async access => {

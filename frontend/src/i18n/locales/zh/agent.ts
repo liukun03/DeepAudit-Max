@@ -80,7 +80,7 @@ export default {
   "elapsedTime": "耗时",
   "endpointList": "入口端点",
   "entryPoints": "入口",
-  "estimatedCost": "预估费用 ${{value1}}",
+  "estimatedCost": "预估费用 {{value1}}",
   "eventData": "事件数据",
   "eventStreamError": "无法连接到事件流：{{status}}",
   "exclusionPatternsOnePerLine": "排除模式（每行一项）",

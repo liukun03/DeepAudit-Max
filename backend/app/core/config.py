@@ -149,6 +149,7 @@ class Settings(BaseSettings):
 
     # Agent 配置
     AGENT_TIMEOUT_SECONDS: int = 1800  # Agent 超时时间（30分钟）
+    USD_TO_CNY_RATE: float = Field(default=7.2, gt=0)  # 美元成本折算人民币汇率
 
     # 沙箱配置（必须）
     SANDBOX_IMAGE: str = "qzaudit/sandbox-base:latest"  # 沙箱 Docker 镜像

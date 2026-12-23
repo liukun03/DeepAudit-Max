@@ -4,6 +4,7 @@
  */
 
 import { uiLocale } from "@/i18n";
+import { formatTokenCount } from "@/shared/utils/utils";
 import type { AgentTreeNode, LogItem } from "./types";
 
 /** Normalize display labels only. Evidence, arguments and tool output retain their original text. */
@@ -198,7 +199,7 @@ export function isTaskComplete(status: string | undefined): boolean {
  * Format token count
  */
 export function formatTokens(tokens: number): string {
-  return (tokens / 1000).toFixed(1) + 'k';
+  return formatTokenCount(tokens);
 }
 
 /**

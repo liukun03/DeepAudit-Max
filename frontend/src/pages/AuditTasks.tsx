@@ -41,7 +41,11 @@ import CreateTaskDialog from "@/components/audit/CreateTaskDialog";
 import { DeleteTaskDialog } from "@/components/audit/DeleteTaskDialog";
 import TerminalProgressDialog, { getTerminalTaskType } from "@/components/audit/TerminalProgressDialog";
 import ExportReportDialog from "@/components/reports/ExportReportDialog";
-import { calculateTaskProgress } from "@/shared/utils/utils";
+import {
+  calculateTaskProgress,
+  formatNumber,
+  formatTokenCount,
+} from "@/shared/utils/utils";
 import {
   getAgentTasks,
   cancelAgentTask,
@@ -796,7 +800,12 @@ export default function AuditTasks() {
                       )}
                       {task.tokens_used > 0 && (
                         <div className="flex items-center text-muted-foreground">
-                          <span>{task.tokens_used.toLocaleString()} tokens</span>
+                          <span
+                            title={`${formatNumber(task.tokens_used)} ${translate("common:tokenUnit")}`}
+                          >
+                            {formatTokenCount(task.tokens_used, uiLocale())}{" "}
+                            {translate("common:tokenUnit")}
+                          </span>
                         </div>
                       )}
                     </div>

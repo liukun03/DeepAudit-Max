@@ -196,6 +196,7 @@ export default {
   "uiLow": "低危：",
   "uiMaximumRetryAttemptsReachedPleaseRefreshThePageOrContactSupport": "已达到重试次数上限，请刷新页面或联系支持。",
   "uiMaxtokens": "最大 Token 数：",
+  "tokenUnit": "Token",
   "uiMedium": "中危：",
   "uiModel": "模型：",
   "uiMore": "更多",

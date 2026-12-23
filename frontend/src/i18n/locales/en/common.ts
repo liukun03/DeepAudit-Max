@@ -196,6 +196,7 @@ export default {
   "uiLow": "Low:",
   "uiMaximumRetryAttemptsReachedPleaseRefreshThePageOrContactSupport": "Maximum retry attempts reached. Please refresh the page or contact support.",
   "uiMaxtokens": "MaxTokens:",
+  "tokenUnit": "tokens",
   "uiMedium": "Medium:",
   "uiModel": "Model:",
   "uiMore": "More",

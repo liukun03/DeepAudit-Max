@@ -80,7 +80,7 @@ export default {
   "elapsedTime": "Elapsed time",
   "endpointList": "Entry points",
   "entryPoints": "entry points",
-  "estimatedCost": "Estimated cost: ${{value1}}",
+  "estimatedCost": "Estimated cost: {{value1}}",
   "eventData": "Event data",
   "eventStreamError": "Could not connect to the event stream: {{status}}",
   "exclusionPatternsOnePerLine": "Exclusion patterns (one per line)",

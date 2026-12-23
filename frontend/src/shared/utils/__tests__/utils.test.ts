@@ -1,8 +1,10 @@
 import { describe, it, expect, vi } from "vitest";
 import {
 	cn,
+	formatCny,
 	formatFileSize,
 	formatNumber,
+	formatTokenCount,
 	isValidEmail,
 	isValidPhone,
 	truncateText,
@@ -56,6 +58,34 @@ describe("formatNumber", () => {
 		const result = formatNumber(12345);
 		expect(result).toBeTruthy();
 		expect(typeof result).toBe("string");
+	});
+});
+
+describe("formatTokenCount", () => {
+	it("uses compact units for large token totals", () => {
+		expect(formatTokenCount(999, "en-US")).toBe("999");
+		expect(formatTokenCount(1_000, "en-US")).toBe("1K");
+		expect(formatTokenCount(1_500, "en-US")).toBe("1.5K");
+		expect(formatTokenCount(1_234_567, "en-US")).toBe("1.2M");
+		expect(formatTokenCount(1_250_000_000, "en-US")).toBe("1.3B");
+	});
+
+	it("promotes rounded values to the next unit and keeps small rates readable", () => {
+		expect(formatTokenCount(999_999, "en-US")).toBe("1M");
+		expect(formatTokenCount(234.5, "en-US")).toBe("234.5");
+	});
+
+	it("renders a dash for missing values", () => {
+		expect(formatTokenCount(undefined)).toBe("—");
+		expect(formatTokenCount(Number.NaN)).toBe("—");
+	});
+});
+
+describe("formatCny", () => {
+	it("uses the yuan symbol and preserves small-cost precision", () => {
+		expect(formatCny(90, "zh-CN")).toBe("¥90.00");
+		expect(formatCny(0.072, "en-US")).toBe("¥0.072");
+		expect(formatCny(null, "zh-CN")).toBe("—");
 	});
 });
 

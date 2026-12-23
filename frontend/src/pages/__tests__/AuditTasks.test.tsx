@@ -89,6 +89,7 @@ function makeAgentTask(overrides: Partial<AgentTask> = {}): AgentTask {
     tokens_completion: 50,
     tokens_cached: 10,
     estimated_cost_usd: 0.01,
+    estimated_cost_cny: 0.072,
     total_files: 10,
     indexed_files: 10,
     analyzed_files: 10,
@@ -159,6 +160,15 @@ it("shows the project name and creator on Agent audit task cards", async () => {
   expect(screen.getByText("Alice Chen")).toBeVisible();
   expect(screen.getByText("Project name:")).toBeVisible();
   expect(screen.getByText("Created by:")).toBeVisible();
+});
+
+it("shows large Agent token usage in a compact unit with the exact value on hover", async () => {
+  const task = makeAgentTask({ tokens_used: 1_234_567 });
+  await renderPage({ agentRows: [task] });
+
+  const tokenUsage = await screen.findByText("1.2M tokens");
+  expect(tokenUsage).toBeVisible();
+  expect(tokenUsage).toHaveAttribute("title", "1,234,567 tokens");
 });
 
 it("shows fallbacks when an Agent task has no project or creator details", async () => {

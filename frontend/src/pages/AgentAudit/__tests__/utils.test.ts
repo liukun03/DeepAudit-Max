@@ -394,24 +394,24 @@ describe("isTaskComplete", () => {
 // ============ formatTokens ============
 
 describe("formatTokens", () => {
-	it("formats 1000 tokens as 1.0k", () => {
-		expect(formatTokens(1000)).toBe("1.0k");
+	it("formats 1000 tokens as 1K", () => {
+		expect(formatTokens(1000)).toBe("1K");
 	});
 
-	it("formats 1500 tokens as 1.5k", () => {
-		expect(formatTokens(1500)).toBe("1.5k");
+	it("formats 1500 tokens as 1.5K", () => {
+		expect(formatTokens(1500)).toBe("1.5K");
 	});
 
-	it("formats 0 tokens as 0.0k", () => {
-		expect(formatTokens(0)).toBe("0.0k");
+	it("formats 0 tokens as 0", () => {
+		expect(formatTokens(0)).toBe("0");
 	});
 
-	it("formats 2550 tokens as 2.5k", () => {
-		expect(formatTokens(2550)).toBe("2.5k");
+	it("formats 2550 tokens as 2.6K", () => {
+		expect(formatTokens(2550)).toBe("2.6K");
 	});
 
-	it("formats 12345 tokens as 12.3k", () => {
-		expect(formatTokens(12345)).toBe("12.3k");
+	it("formats 12345 tokens as 12.3K", () => {
+		expect(formatTokens(12345)).toBe("12.3K");
 	});
 });
 
