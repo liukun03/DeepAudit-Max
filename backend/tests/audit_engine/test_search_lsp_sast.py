@@ -7,13 +7,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-import docker
 import pytest
-from docker.errors import DockerException, ImageNotFound
-
-from app.services.audit_engine.blackboard.models import SastSignal
 from app.services.audit_engine.blackboard import AuditBlackboard
-from app.services.audit_engine.tools.source import CodeSearchTool
+from app.services.audit_engine.blackboard.models import SastSignal
 from app.services.audit_engine.intelligence import (
     CodeIndex,
     CodeIntelligenceService,
@@ -34,6 +30,10 @@ from app.services.audit_engine.sast import (
     deduplicate_signals,
     normalize_report,
 )
+from app.services.audit_engine.tools.source import CodeSearchTool
+from docker.errors import DockerException, ImageNotFound
+
+import docker
 
 GOLDEN = Path(__file__).resolve().parents[2] / "eval/fixtures/golden_v1"
 PYTHON = "py_flask_sqli_chain"
@@ -265,7 +265,9 @@ async def test_rg_events_context_unicode_and_argv():
         )
     )
     query = "-e x; echo literal"
-    hits = await SandboxSearchEngine(sandbox, ["generated/*.py"]).rg_search(query, glob="*.py", max_results=3)
+    hits = await SandboxSearchEngine(sandbox, ["generated/*.py"]).rg_search(
+        query, glob="*.py", max_results=3
+    )
     cmd = sandbox.exec.call_args.args[0]
     assert isinstance(cmd, list) and cmd[-4:] == ["-e", query, "--", "."]
     assert "--fixed-strings" in cmd and "!vendor" in cmd and "!*.min.js" in cmd
@@ -279,17 +281,23 @@ async def test_rg_events_context_unicode_and_argv():
 async def test_excluded_search_paths_short_circuit_and_globs_apply_to_both_engines():
     sandbox = AsyncMock()
     search = SandboxSearchEngine(sandbox, exclude_patterns=["generated/**", "**/private", "*.snap"])
-    for path in ("frontend/node_modules/link", "/workspace/generated", "generated/sub/a.py",
-                 "a/private/link", "a/file.snap", "assets/bundle.min.js"):
+    for path in (
+        "frontend/node_modules/link",
+        "/workspace/generated",
+        "generated/sub/a.py",
+        "a/private/link",
+        "a/file.snap",
+        "assets/bundle.min.js",
+    ):
         assert await search.rg_search("name", path=path) == []
         assert await search.ast_search("name", "python", path=path) == []
     sandbox.exec.assert_not_awaited()
     sandbox.exec.return_value = execution(code=1)
     await search.rg_search("name")
     await search.ast_search("name", "python")
-    for call, flag in zip(sandbox.exec.await_args_list, ["--glob", "--globs"]):
+    for call, flag in zip(sandbox.exec.await_args_list, ["--glob", "--globs"], strict=True):
         cmd = call.args[0]
-        globs = {cmd[i+1] for i, arg in enumerate(cmd) if arg == flag}
+        globs = {cmd[i + 1] for i, arg in enumerate(cmd) if arg == flag}
         assert {"!generated/**", "!**/private", "!*.snap", "!node_modules", "!*.min.js"} <= globs
 
 
@@ -297,17 +305,22 @@ async def test_search_missing_path_symlink_and_regex_diagnostics(tmp_path):
     sandbox = AsyncMock()
     with CodeIndex(tmp_path) as index:
         service = CodeIntelligenceService(index, sandbox)
-        tool = CodeSearchTool(SimpleNamespace(intelligence=service, blackboard=AuditBlackboard("t", tmp_path)))
+        tool = CodeSearchTool(
+            SimpleNamespace(intelligence=service, blackboard=AuditBlackboard("t", tmp_path))
+        )
         sandbox.exec.return_value = execution(code=1)
         result = await tool.run({"query": "name", "path": "missing"})
         assert not result.is_error and json.loads(result.content) == {
-            "matches": [], "note": "Path 'missing' does not exist in workspace. Search '.' or check repo_map for valid directories."
+            "matches": [],
+            "note": "Path 'missing' does not exist in workspace. Search '.' or check repo_map for valid directories.",
         }
         sandbox.exec.assert_awaited_once_with(["test", "-e", "./missing"])
         for resolved in ("/private", "/workspace/other"):
             sandbox.exec.side_effect = [execution(), execution(f"/workspace\n{resolved}\n")]
             result = await tool.run({"query": "name", "path": "link"})
-            assert result.is_error and "Expected a non-symlink workspace path: link" in result.content
+            assert (
+                result.is_error and "Expected a non-symlink workspace path: link" in result.content
+            )
             sandbox.exec.assert_awaited_with(["realpath", ".", "./link"])
         sandbox.exec.reset_mock()
         unsupported = execution(code=2, stderr="regex parse error: look-around is not supported")

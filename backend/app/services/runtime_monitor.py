@@ -15,12 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
-import docker
 import psutil
-from docker.errors import DockerException, InvalidVersion, NotFound
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.currency import get_usd_to_cny_rate, usd_to_cny
 from app.models.agent_task import (
     AgentEvent,
@@ -35,6 +30,11 @@ from app.services.audit_engine.persistence import (
     _running_asyncio_tasks,
     worker_identity,
 )
+from docker.errors import DockerException, InvalidVersion, NotFound
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+import docker
 
 logger = logging.getLogger(__name__)
 
@@ -73,9 +73,7 @@ _CONTAINER_ACTION_LABELS = {
 }
 _SQL_IN_BATCH_SIZE = 500
 _STATS_SAMPLE_INTERVAL_SECONDS = 0.2
-_ISO_FRACTION = re.compile(
-    r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)([+-]\d{2}:\d{2})$"
-)
+_ISO_FRACTION = re.compile(r"^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(\.\d+)([+-]\d{2}:\d{2})$")
 
 
 class RuntimeControlError(Exception):
@@ -140,18 +138,14 @@ def _runtime_platform() -> tuple[str, bool]:
         "Linux": "Linux",
         "Windows": "Windows",
     }.get(system, system or "Unknown")
-    is_container = (
-        Path("/.dockerenv").exists()
-        or Path("/run/.containerenv").exists()
-    )
+    is_container = Path("/.dockerenv").exists() or Path("/run/.containerenv").exists()
     if not is_container:
         try:
             cgroup = Path("/proc/1/cgroup").read_text(encoding="utf-8").lower()
         except OSError:
             cgroup = ""
         is_container = any(
-            marker in cgroup
-            for marker in ("docker", "kubepods", "containerd", "podman", "libpod")
+            marker in cgroup for marker in ("docker", "kubepods", "containerd", "podman", "libpod")
         )
     return display, is_container
 
@@ -251,9 +245,7 @@ def _serialize_container(
         if metrics_error is None:
             try:
                 stats = (
-                    stats_payload
-                    if stats_payload is not None
-                    else container.stats(stream=False)
+                    stats_payload if stats_payload is not None else container.stats(stream=False)
                 )
                 cpu_percent = _parse_cpu_percent(stats)
                 memory_usage_bytes, memory_limit_bytes = _parse_memory_usage(stats)
@@ -272,11 +264,12 @@ def _serialize_container(
     kind = managed_kind if managed_kind in {"sandbox", "service"} else inferred_kind
     service = None
     if kind == "service":
-        service = str(
-            labels.get(_SERVICE_NAME_LABEL)
-            or labels.get("com.docker.compose.service")
-            or ""
-        ).strip() or None
+        service = (
+            str(
+                labels.get(_SERVICE_NAME_LABEL) or labels.get("com.docker.compose.service") or ""
+            ).strip()
+            or None
+        )
     health = _safe_mapping(state.get("Health"))
     health_status = str(health.get("Status") or "").strip().lower() or None
     if status not in {"running", "restarting"}:
@@ -613,10 +606,7 @@ def _collect_resources_sync(checked_at: datetime | None = None) -> dict[str, Any
 
     load_average = None
     try:
-        load_average = [
-            round(max(0.0, float(item)), 2)
-            for item in psutil.getloadavg()
-        ]
+        load_average = [round(max(0.0, float(item)), 2) for item in psutil.getloadavg()]
     except (AttributeError, OSError, RuntimeError):
         pass
     except Exception as exc:
@@ -646,10 +636,7 @@ def _collect_resources_sync(checked_at: datetime | None = None) -> dict[str, Any
         except Exception as exc:
             errors.append(f"process uptime: {_exception_detail(exc)}")
 
-    available = any(
-        value is not None
-        for value in (cpu_percent, memory_percent, disk_percent)
-    )
+    available = any(value is not None for value in (cpu_percent, memory_percent, disk_percent))
     return {
         "available": available,
         "error": "; ".join(errors) or None,
@@ -685,7 +672,9 @@ async def collect_runtime_resources(
 def _collect_engine_status() -> dict[str, Any]:
     identity = worker_identity()
     active_workers = sum(
-        not task.done() for task in _running_asyncio_tasks.values() if isinstance(task, asyncio.Task)
+        not task.done()
+        for task in _running_asyncio_tasks.values()
+        if isinstance(task, asyncio.Task)
     )
     return {
         "status": "active" if active_workers else "idle",
@@ -904,9 +893,7 @@ async def _collect_database_runtime(
     ).all()
 
     fallback_ids = {
-        task.id
-        for task in (*terminal_tasks, *active_tasks)
-        if _plan_active_duration(task) is None
+        task.id for task in (*terminal_tasks, *active_tasks) if _plan_active_duration(task) is None
     }
     fallback_durations = await _orchestrator_durations(db, fallback_ids)
     project_ids = {task.project_id for task in active_tasks}
@@ -958,12 +945,8 @@ async def _collect_database_runtime(
 
     return {
         "performance_windows": performance_windows,
-        "active_task_count": sum(
-            task.status != AgentTaskStatus.PENDING for task in active_tasks
-        ),
-        "queued_task_count": sum(
-            task.status == AgentTaskStatus.PENDING for task in active_tasks
-        ),
+        "active_task_count": sum(task.status != AgentTaskStatus.PENDING for task in active_tasks),
+        "queued_task_count": sum(task.status == AgentTaskStatus.PENDING for task in active_tasks),
         "active_tasks": active_snapshots,
     }
 
@@ -1044,15 +1027,11 @@ def _build_performance_window(
     for bucket in buckets:
         samples = bucket.pop("_duration_samples")
         duration_sum = bucket.pop("_duration_total")
-        bucket["avg_active_duration_ms"] = (
-            round(duration_sum / samples) if samples else None
-        )
+        bucket["avg_active_duration_ms"] = round(duration_sum / samples) if samples else None
     duration_minutes = duration_total / 60_000
     tokens_per_minute = round(tokens_total / duration_minutes, 2) if duration_minutes > 0 else 0.0
     output_tokens_per_minute = (
-        round(completion_tokens_total / duration_minutes, 2)
-        if duration_minutes > 0
-        else 0.0
+        round(completion_tokens_total / duration_minutes, 2) if duration_minutes > 0 else 0.0
     )
     terminal_count = len(terminal_tasks)
 
@@ -1103,8 +1082,7 @@ async def collect_runtime_snapshot(
             "running_services": service_status["running_services"],
             "stopped_services": service_status["stopped_services"],
             "unhealthy_services": sum(
-                item["status"] in {"running", "restarting"}
-                and item["health_status"] == "unhealthy"
+                item["status"] in {"running", "restarting"} and item["health_status"] == "unhealthy"
                 for item in services
             ),
         }

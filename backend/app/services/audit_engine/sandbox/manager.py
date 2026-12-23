@@ -448,10 +448,7 @@ async def cleanup_orphaned_containers(
                 all=True, filters={"label": "qzaudit.managed=true"}
             ):
                 labels = getattr(container, "labels", None) or {}
-                if (
-                    labels.get("qzaudit.managed") != "true"
-                    or labels.get("qzaudit.service")
-                ):
+                if labels.get("qzaudit.managed") != "true" or labels.get("qzaudit.service"):
                     continue
                 if labels.get("qzaudit.task_id") in active_task_ids:
                     continue

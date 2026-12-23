@@ -8,7 +8,6 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.core import security
 from app.models import (
     AgentEvent,
@@ -24,9 +23,7 @@ from app.services import runtime_monitor
 
 
 def _auth(user_id: str) -> dict[str, str]:
-    return {
-        "Authorization": f"Bearer {security.create_access_token(user_id)}"
-    }
+    return {"Authorization": f"Bearer {security.create_access_token(user_id)}"}
 
 
 class FakeContainer:
@@ -313,9 +310,7 @@ def test_service_collection_degrades_when_docker_is_unavailable(monkeypatch):
     monkeypatch.setattr(
         runtime_monitor.docker,
         "from_env",
-        lambda: (_ for _ in ()).throw(
-            runtime_monitor.DockerException("daemon unavailable")
-        ),
+        lambda: (_ for _ in ()).throw(runtime_monitor.DockerException("daemon unavailable")),
     )
 
     result = runtime_monitor._collect_service_containers_sync(datetime.now(UTC))
@@ -831,9 +826,7 @@ async def test_admin_can_start_and_stop_managed_sandbox(
     client = FakeDockerClient([container])
     monkeypatch.setattr(runtime_monitor.docker, "from_env", lambda: client)
 
-    response = await rbac_client.post(
-        f"/admin/runtime/containers/{container.id}/{action}"
-    )
+    response = await rbac_client.post(f"/admin/runtime/containers/{container.id}/{action}")
 
     assert response.status_code == 200, response.text
     assert container.calls == [action, "reload"]
@@ -864,9 +857,7 @@ async def test_admin_can_restart_managed_service_container(
     client = FakeDockerClient([container])
     monkeypatch.setattr(runtime_monitor.docker, "from_env", lambda: client)
 
-    response = await rbac_client.post(
-        f"/admin/runtime/containers/{container.id}/restart"
-    )
+    response = await rbac_client.post(f"/admin/runtime/containers/{container.id}/restart")
 
     assert response.status_code == 200, response.text
     assert container.calls == ["restart", "reload"]
@@ -889,9 +880,7 @@ async def test_container_control_rejects_unmanaged_container_without_touching_it
     client = FakeDockerClient([container])
     monkeypatch.setattr(runtime_monitor.docker, "from_env", lambda: client)
 
-    response = await rbac_client.post(
-        f"/admin/runtime/containers/{container.id}/stop"
-    )
+    response = await rbac_client.post(f"/admin/runtime/containers/{container.id}/stop")
 
     assert response.status_code == 403
     assert container.calls == []
@@ -912,9 +901,7 @@ async def test_container_control_rejects_unmanaged_service_without_touching_it(
     client = FakeDockerClient([container])
     monkeypatch.setattr(runtime_monitor.docker, "from_env", lambda: client)
 
-    response = await rbac_client.post(
-        f"/admin/runtime/containers/{container.id}/restart"
-    )
+    response = await rbac_client.post(f"/admin/runtime/containers/{container.id}/restart")
 
     assert response.status_code == 403
     assert container.calls == []
@@ -1126,9 +1113,7 @@ async def test_runtime_aggregates_recent_performance_and_active_tasks(rbac_sessi
     twenty_four_hour_trend = twenty_four_hour_window["performance_trend"]
     assert len(twenty_four_hour_trend) == 24
     assert sum(bucket["tokens_used"] for bucket in twenty_four_hour_trend) == 1600
-    assert sum(
-        bucket["completed_tasks"] for bucket in twenty_four_hour_trend
-    ) == 1
+    assert sum(bucket["completed_tasks"] for bucket in twenty_four_hour_trend) == 1
     assert runtime["active_task_count"] == 1
     assert runtime["queued_task_count"] == 1
     tasks = {task["id"]: task for task in runtime["active_tasks"]}
@@ -1149,12 +1134,6 @@ async def test_runtime_aggregates_recent_performance_and_active_tasks(rbac_sessi
     assert seven_day_performance["estimated_cost_cny"] == 67.032
     seven_day_trend = seven_day_window["performance_trend"]
     assert len(seven_day_trend) == 28
-    assert seven_day_trend[0]["bucket_start"] == (
-        now - timedelta(days=7)
-    )
-    assert seven_day_trend[-1]["bucket_start"] == (
-        now - timedelta(hours=6)
-    )
-    assert sum(
-        bucket["tokens_used"] for bucket in seven_day_trend
-    ) == 10_600
+    assert seven_day_trend[0]["bucket_start"] == (now - timedelta(days=7))
+    assert seven_day_trend[-1]["bucket_start"] == (now - timedelta(hours=6))
+    assert sum(bucket["tokens_used"] for bucket in seven_day_trend) == 10_600

@@ -196,9 +196,7 @@ async def test_cancel_during_upload_removes_partial_container(tmp_path):
     with pytest.raises(asyncio.CancelledError):
         await launch
     create = client.containers.create.call_args.kwargs
-    assert create["name"] == (
-        f"qzaudit-task-{hashlib.sha256(b'cancel-start').hexdigest()[:32]}"
-    )
+    assert create["name"] == (f"qzaudit-task-{hashlib.sha256(b'cancel-start').hexdigest()[:32]}")
     assert create["labels"]["qzaudit.managed"] == "true"
     assert create["labels"]["qzaudit.task_id"] == "cancel-start"
     assert "deepaudit.managed" not in create["labels"]

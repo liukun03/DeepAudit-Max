@@ -413,9 +413,7 @@ class AuditOrchestrator:
                         task_id=self.config.task_id,
                         profile=selection.profile,
                         image=selection.image,
-                        labels={"qzaudit.run_id": self.config.run_id}
-                        if self.config.run_id
-                        else {},
+                        labels={"qzaudit.run_id": self.config.run_id} if self.config.run_id else {},
                         exclude_patterns=self.config.exclude_patterns,
                     )
                 )

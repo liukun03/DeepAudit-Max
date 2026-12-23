@@ -189,9 +189,7 @@ async def _enrich_container_response(
 async def get_runtime_snapshot(
     db: AsyncSession = Depends(get_db),
 ) -> RuntimeSnapshotResponse:
-    return RuntimeSnapshotResponse.model_validate(
-        await collect_runtime_snapshot(db)
-    )
+    return RuntimeSnapshotResponse.model_validate(await collect_runtime_snapshot(db))
 
 
 @router.post(
