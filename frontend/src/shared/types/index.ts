@@ -144,20 +144,28 @@ export interface AuditIssue {
   resolver?: Profile;
 }
 
+export type InstantAnalysisStatus = "queued" | "analyzing" | "completed" | "failed" | "cancelled";
+
 export interface InstantAnalysis {
   id: string;
-  user_id: string;
+  user_id: string | null;
   username?: string | null;
   full_name?: string | null;
   email?: string | null;
   sequence?: number;
   language: string;
-  code_content: string;
+  code_content?: string;
   analysis_result: string;
   issues_count: number;
   quality_score: number;
   analysis_time: number;
   created_at: string;
+  status: InstantAnalysisStatus;
+  error_message?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  prompt_template_id?: string | null;
+  llm_config_id?: string | null;
   user?: Profile;
 }
 

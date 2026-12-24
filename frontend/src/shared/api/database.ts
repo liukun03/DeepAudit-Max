@@ -29,6 +29,13 @@ export interface SystemSettings {
   modelAllowedEndpoints: string[];
 }
 
+export interface InstantAnalysisHistoryPage {
+  items: InstantAnalysis[];
+  total: number;
+  analyzingCount: number;
+  queuedCount: number;
+}
+
 export const api = {
   // ==================== Project 相关方法 ====================
 
@@ -185,15 +192,42 @@ export const api = {
 
   // ==================== InstantAnalysis 相关方法 ====================
 
+  async getInstantAnalysisHistoryPage(params: {
+    scope?: "mine" | "all";
+    skip?: number;
+    limit?: number;
+  } = {}): Promise<InstantAnalysisHistoryPage> {
+    const { data, headers } = await apiClient.get<InstantAnalysis[]>('/scan/instant/history', {
+      params,
+    });
+    const readCount = (name: string, fallback: number) => {
+      const titleCaseName = name.replace(/(^|-)([a-z])/g, (_: string, prefix: string, letter: string) =>
+        `${prefix}${letter.toUpperCase()}`,
+      );
+      const rawValue = headers?.[name] ?? headers?.[titleCaseName];
+      const value = Number(rawValue ?? fallback);
+      return Number.isSafeInteger(value) && value >= 0 ? value : fallback;
+    };
+    return {
+      items: data,
+      total: readCount('x-total-count', data.length),
+      analyzingCount: readCount('x-analyzing-count', 0),
+      queuedCount: readCount('x-queued-count', 0),
+    };
+  },
+
   async getInstantAnalyses(scope?: "mine" | "all"): Promise<InstantAnalysis[]> {
-    try {
-      const res = await apiClient.get('/scan/instant/history', {
-        params: scope ? { scope } : undefined,
-      });
-      return res.data;
-    } catch (e) {
-      return [];
-    }
+    const page = await api.getInstantAnalysisHistoryPage({
+      ...(scope ? { scope } : {}),
+      skip: 0,
+      limit: 200,
+    });
+    return page.items;
+  },
+
+  async cancelInstantAnalysis(analysisId: string): Promise<InstantAnalysis> {
+    const res = await apiClient.post(`/scan/instant/history/${analysisId}/cancel`);
+    return res.data;
   },
 
   async deleteInstantAnalysis(analysisId: string): Promise<void> {

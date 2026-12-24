@@ -1,5 +1,5 @@
 import i18n from "@/i18n";
-import type { CodeAnalysisResult } from "@/shared/types";
+import type { InstantAnalysis } from "@/shared/types";
 import { apiClient } from "@/shared/api/serverClient";
 import { SUPPORTED_LANGUAGES } from '@/shared/constants';
 
@@ -8,14 +8,14 @@ export class CodeAnalysisEngine {
     return [...SUPPORTED_LANGUAGES];
   }
 
-  static async analyzeCode(
+  static async createAnalysis(
     code: string,
     language: string,
     promptTemplateId?: string,
     llmConfigId?: string,
-  ): Promise<CodeAnalysisResult> {
+  ): Promise<InstantAnalysis> {
     try {
-      const response = await apiClient.post('/scan/instant', {
+      const response = await apiClient.post<InstantAnalysis>('/scan/instant', {
         code,
         language,
         prompt_template_id: promptTemplateId || undefined,
