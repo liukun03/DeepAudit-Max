@@ -29,7 +29,6 @@ import {
   Users,
   Code,
   Shield,
-  Activity,
   Upload,
   FileText,
   AlertCircle,
@@ -56,6 +55,16 @@ import TerminalProgressDialog from "@/components/audit/TerminalProgressDialog";
 import { SUPPORTED_LANGUAGES, REPOSITORY_PLATFORMS } from "@/shared/constants";
 
 const PAGE_SIZE = 24;
+
+function parseProjectLanguages(value?: string): string[] {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 export default function Projects() {
   const { t: translate } = useTranslation();
@@ -448,10 +457,11 @@ export default function Projects() {
   };
 
   return (
-    <div className="space-y-6 p-6 cyber-bg-elevated min-h-screen font-mono relative">
+    <div className="relative min-h-screen p-4 font-mono cyber-bg-elevated sm:p-6">
       {/* Grid background */}
       <div className="absolute inset-0 cyber-grid-subtle pointer-events-none" />
 
+      <div className="relative z-10 mx-auto w-full max-w-[1600px] space-y-4">
       {/* 创建项目对话框 */}
       <Dialog open={showCreateDialog} onOpenChange={handleCreateDialogOpenChange}>
         <DialogTrigger asChild className="hidden">
@@ -766,88 +776,100 @@ export default function Projects() {
         </DialogContent>
       </Dialog>
 
+      <header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex min-w-0 items-center gap-2.5 max-md:pl-12">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-primary/30 bg-primary/10 text-primary">
+            <Folder className="h-4 w-4" />
+          </span>
+          <h1 className="break-words text-xl font-bold uppercase text-foreground sm:text-2xl">
+            {translate("common:projects")}
+          </h1>
+        </div>
+        <Button className="cyber-btn-primary h-9 w-full sm:w-auto" onClick={() => handleCreateDialogOpenChange(true)}>
+          <Plus className="h-4 w-4" />
+          {translate("projects:newProject")}
+        </Button>
+      </header>
+
       {/* Stats Section */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 relative z-10">
-        <div className="cyber-card p-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="stat-label">{translate(hasFilters ? "projects:matchingProjects" : "projects:totalProjects")}</p>
-              <p className="stat-value">{ready ? total : "—"}</p>
+      <div className="cyber-card grid grid-cols-1 gap-px overflow-hidden bg-border sm:grid-cols-3">
+        {[
+          {
+            label: translate(hasFilters ? "projects:matchingProjects" : "projects:totalProjects"),
+            value: ready ? total : "—",
+            icon: Code,
+            tone: "text-primary",
+          },
+          {
+            label: translate("projects:repositoriesOnPage"),
+            value: ready ? projects.filter(isRepositoryProject).length : "—",
+            icon: GitBranch,
+            tone: "text-sky-700 dark:text-sky-400",
+          },
+          {
+            label: translate("projects:zipUploadsOnPage"),
+            value: ready ? projects.filter(isZipProject).length : "—",
+            icon: Upload,
+            tone: "text-amber-700 dark:text-amber-400",
+          },
+        ].map(stat => {
+          const StatIcon = stat.icon;
+          return (
+            <div key={stat.label} className="flex min-w-0 items-center gap-3 bg-card px-3 py-3 sm:px-4">
+              <div className={`hidden h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-muted/40 sm:flex ${stat.tone}`}>
+                <StatIcon className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold uppercase leading-tight text-muted-foreground">
+                  {stat.label}
+                </p>
+                <p className={`mt-1 text-xl font-bold leading-none tabular-nums ${stat.tone}`}>{stat.value}</p>
+              </div>
             </div>
-            <div className="stat-icon text-primary">
-              <Code className="w-6 h-6" />
-            </div>
-          </div>
-        </div>
-
-        <div className="cyber-card p-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="stat-label">{translate("common:activeProjects")}</p>
-              <p className="stat-value">{ready ? total : "—"}</p>
-            </div>
-            <div className="stat-icon text-emerald-700 dark:text-emerald-400">
-              <Activity className="w-6 h-6" />
-            </div>
-          </div>
-        </div>
-
-        <div className="cyber-card p-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="stat-label">{translate("projects:repositoriesOnPage")}</p>
-              <p className="stat-value">{ready ? projects.filter(isRepositoryProject).length : "—"}</p>
-            </div>
-            <div className="stat-icon text-sky-700 dark:text-sky-400">
-              <GitBranch className="w-6 h-6" />
-            </div>
-          </div>
-        </div>
-
-        <div className="cyber-card p-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="stat-label">{translate("projects:zipUploadsOnPage")}</p>
-              <p className="stat-value">{ready ? projects.filter(isZipProject).length : "—"}</p>
-            </div>
-            <div className="stat-icon text-amber-700 dark:text-amber-400">
-              <Upload className="w-6 h-6" />
-            </div>
-          </div>
-        </div>
+          );
+        })}
       </div>
 
       {/* Search and Filter */}
-      <div className="cyber-card p-4 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center relative z-10">
+      <section className="cyber-card flex flex-col gap-3 p-3 lg:flex-row lg:items-center">
         {isAdmin && (
-          <div className="flex gap-1 rounded-lg border border-border bg-muted p-1">
+          <div role="group" aria-label={translate("projects:allProjects")} className="grid shrink-0 grid-cols-2 gap-1 rounded-md border border-border bg-muted/45 p-1">
             {(["all", "mine"] as const).map(value => (
-              <Button key={value} size="sm" variant="ghost" aria-pressed={scope === value}
-                className="h-8 flex-1 rounded px-3 text-xs motion-reduce:transition-none aria-pressed:bg-primary aria-pressed:text-primary-foreground"
-                onClick={() => { setScope(value); setPage(1); }}>
+              <Button
+                key={value}
+                size="sm"
+                variant="ghost"
+                aria-pressed={scope === value}
+                className={`h-8 rounded-sm px-3 text-xs font-bold motion-reduce:transition-none ${
+                  scope === value
+                    ? "border-primary/40 bg-background text-primary shadow-sm"
+                    : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground"
+                }`}
+                onClick={() => { setScope(value); setPage(1); }}
+              >
                 {translate(value === "all" ? "projects:allProjects" : "projects:myProjects")}
               </Button>
             ))}
           </div>
         )}
-        <div className="min-w-48 flex-1 relative">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground w-4 h-4 z-10" />
+        <div className="relative min-w-0 flex-1">
+          <Search className="absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            aria-label={translate("common:searchProjects")}
-            placeholder={translate("common:searchProjects")}
+            aria-label={translate("projects:searchProjectsByCreator")}
+            placeholder={translate("projects:searchProjectsByCreator")}
             value={searchTerm}
             onChange={(e) => {
               setSearchTerm(e.target.value);
               setPage(1);
             }}
-            className="cyber-input !pl-10"
+            className="cyber-input h-9 !pl-9"
           />
         </div>
         <Select value={sourceType} onValueChange={value => {
           setSourceType(value);
           setPage(1);
         }}>
-          <SelectTrigger aria-label={translate("projects:projectSource")} className="cyber-input sm:w-48">
+          <SelectTrigger aria-label={translate("projects:projectSource")} className="cyber-input h-9 lg:w-44">
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="cyber-dialog border-border">
@@ -856,140 +878,165 @@ export default function Projects() {
             <SelectItem value="zip">{translate("common:zipUpload")}</SelectItem>
           </SelectContent>
         </Select>
-        <Button className="cyber-btn-primary h-10" onClick={() => handleCreateDialogOpenChange(true)}>
-          <Plus className="w-4 h-4 mr-2" />
-          {translate("projects:newProject")}
-        </Button>
-      </div>
+      </section>
 
       {/* Project List */}
-      <div aria-busy={listStatus === "loading"} className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 relative z-10">
+      <div aria-busy={listStatus === "loading"} className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         {listStatus === "loading" ? (
-          <div role="status" className="col-span-full py-16 text-center space-y-4">
-            <div className="loading-spinner mx-auto" />
-            <p className="text-muted-foreground text-sm">{translate("projects:loadingProjectData")}</p>
-          </div>
+          <>
+            <span role="status" className="sr-only">{translate("projects:loadingProjectData")}</span>
+            {Array.from({ length: 6 }).map((_, index) => (
+              <div key={index} aria-hidden="true" className="cyber-card space-y-3 p-4 motion-reduce:animate-none animate-pulse">
+                <div className="flex items-center gap-3">
+                  <div className="h-9 w-9 rounded-md bg-muted" />
+                  <div className="flex-1 space-y-2">
+                    <div className="h-4 w-2/3 rounded bg-muted" />
+                    <div className="h-3 w-1/3 rounded bg-muted" />
+                  </div>
+                </div>
+                <div className="h-3 w-full rounded bg-muted" />
+                <div className="h-3 w-4/5 rounded bg-muted" />
+                <div className="h-7 w-full rounded bg-muted" />
+              </div>
+            ))}
+          </>
         ) : listStatus === "error" ? (
-          <div className="col-span-full cyber-card p-8 text-center space-y-4">
-            <p role="alert">{translate("common:couldNotLoadProjects")}</p>
+          <div className="col-span-full cyber-card p-8 text-center">
+            <AlertCircle className="mx-auto mb-3 h-8 w-8 text-rose-600 dark:text-rose-400" />
+            <p role="alert" className="mb-4 text-sm text-muted-foreground">{translate("common:couldNotLoadProjects")}</p>
             <Button variant="outline" className="cyber-btn-outline" onClick={refreshProjects}>{translate("common:retry")}</Button>
           </div>
         ) : projects.length > 0 ? (
           projects.map((project) => {
             const caps = getProjectCapabilities(project, user);
             const role = getProjectRole(project, user);
-            return <div key={project.id} className="cyber-card flex flex-col h-full group">
+            const languages = parseProjectLanguages(project.programming_languages);
+            const ownerName = project.owner?.full_name?.trim()
+              || project.owner?.username?.trim()
+              || project.owner?.email?.trim()
+              || project.owner_id;
+            const ownerUsername = project.owner?.username?.trim();
+            const showOwnerUsername = Boolean(ownerUsername && ownerUsername.toLowerCase() !== ownerName.toLowerCase());
+            return <article key={project.id} className="cyber-card flex min-w-0 flex-col group">
               {/* Card Header */}
-              <div className="p-4 border-b border-border bg-muted/50 flex justify-between items-start">
-                <div className="flex items-center space-x-3">
-                  <div className="w-10 h-10 border border-border bg-muted rounded flex items-center justify-center text-muted-foreground">
-                    {getRepositoryIcon(project.repository_type)}
-                  </div>
-                  <div>
-                    <h3 className="font-bold text-base text-foreground group-hover:text-primary transition-colors">
-                      <Link to={`/projects/${project.id}`}>
+              <div className="flex items-start gap-3 px-4 pt-3.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-muted/60 text-muted-foreground">
+                  {getRepositoryIcon(project.repository_type)}
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="min-w-0 break-words text-[15px] font-bold leading-snug text-foreground">
+                      <Link to={`/projects/${project.id}`} className="transition-colors hover:text-primary">
                         {project.name}
                       </Link>
                     </h3>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                      <Badge className={`cyber-badge ${project.is_active ? 'cyber-badge-success' : 'cyber-badge-muted'}`}>
-                        {project.is_active ? translate("common:activeStatus") : translate("common:pausedStatus")}
+                    {role && (
+                      <Badge className="cyber-badge-primary shrink-0 !px-2 !py-0.5 !text-[10px]">
+                        {translate(projectRoleLabels[role])}
                       </Badge>
-                      <Badge className={`cyber-badge ${isRepositoryProject(project) ? 'cyber-badge-info' : 'cyber-badge-warning'}`}>
-                        {getSourceTypeBadge(project.source_type)}
-                      </Badge>
-                      {role && <Badge className="cyber-badge-primary px-2 py-1 text-xs">{translate(projectRoleLabels[role])}</Badge>}
-                    </div>
+                    )}
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                    <Badge className={`cyber-badge !px-2 !py-0.5 !text-[10px] ${project.is_active ? 'cyber-badge-success' : 'cyber-badge-muted'}`}>
+                      {project.is_active ? translate("common:activeStatus") : translate("common:pausedStatus")}
+                    </Badge>
+                    <Badge className={`cyber-badge !px-2 !py-0.5 !text-[10px] ${isRepositoryProject(project) ? 'cyber-badge-info' : 'cyber-badge-warning'}`}>
+                      {getSourceTypeBadge(project.source_type)}
+                    </Badge>
+                    {languages.slice(0, 4).map(lang => (
+                      <span key={lang} className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary">
+                        {lang.toUpperCase()}
+                      </span>
+                    ))}
+                    {languages.length > 4 && (
+                      <span className="rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-bold text-muted-foreground">
+                        +{languages.length - 4}
+                      </span>
+                    )}
                   </div>
                 </div>
               </div>
 
               {/* Card Body */}
-              <div className="p-4 flex-1 space-y-3">
+              <div className="flex-1 space-y-2.5 px-4 py-3">
                 {project.description && (
-                  <p className="text-sm text-muted-foreground font-mono line-clamp-2 border-l-2 border-border pl-2">
+                  <p className="line-clamp-2 break-words text-xs leading-relaxed text-muted-foreground">
                     {project.description}
                   </p>
                 )}
 
                 <div className="space-y-2">
+                  <div className="flex min-w-0 items-center justify-between gap-3 text-[11px] text-muted-foreground">
+                    <span
+                      className="flex min-w-0 items-center gap-1.5"
+                      title={`${translate("projects:owner")}: ${ownerName}${showOwnerUsername ? ` (${ownerUsername})` : ""}`}
+                    >
+                      <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span className="truncate text-foreground/85">{ownerName}</span>
+                      {showOwnerUsername && (
+                        <span className="shrink-0 text-muted-foreground">({ownerUsername})</span>
+                      )}
+                    </span>
+                    <span className="flex shrink-0 items-center gap-1">
+                      <Calendar className="h-3 w-3" aria-hidden="true" />
+                      {formatDate(project.created_at)}
+                    </span>
+                  </div>
+
                   {project.repository_url && (
-                    <div className="flex items-center text-xs font-mono text-muted-foreground bg-muted p-2 border border-border rounded">
-                      <GitBranch className="w-3 h-3 mr-2 flex-shrink-0 text-muted-foreground" />
+                    <div className="flex min-w-0 items-center gap-2 rounded border border-border bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                      <GitBranch className="h-3 w-3 shrink-0" aria-hidden="true" />
                       <a
                         href={project.repository_url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="hover:text-primary transition-colors truncate"
+                        className="min-w-0 truncate transition-colors hover:text-primary"
+                        title={project.repository_url}
                       >
                         {project.repository_url.replace('https://', '')}
                       </a>
                     </div>
                   )}
-
-                  <div className="flex justify-between items-center text-xs font-mono text-muted-foreground">
-                    <span className="flex items-center"><Calendar className="w-3 h-3 mr-1" /> {formatDate(project.created_at)}</span>
-                    {project.owner_id !== user?.id && (
-                      <span className="ml-3 flex min-w-0 items-center gap-1" title={translate("projects:owner")}>
-                        <Users className="size-3 shrink-0" />
-                        <span className="truncate">{project.owner?.full_name || project.owner?.email || project.owner_id}</span>
-                      </span>
-                    )}
-                  </div>
                 </div>
 
-                {project.programming_languages && (
-                  <div className="flex flex-wrap gap-1">
-                    {JSON.parse(project.programming_languages).slice(0, 4).map((lang: string) => (
-                      <span key={lang} className="text-xs font-mono font-bold border border-primary/30 px-1.5 py-0.5 bg-primary/10 text-primary rounded">
-                        {lang.toUpperCase()}
-                      </span>
-                    ))}
-                    {JSON.parse(project.programming_languages).length > 4 && (
-                      <span className="text-xs font-mono font-bold border border-border px-1.5 py-0.5 bg-muted text-muted-foreground rounded">
-                        +{JSON.parse(project.programming_languages).length - 4}
-                      </span>
-                    )}
-                  </div>
-                )}
               </div>
 
               {/* Card Footer */}
-              <div className="flex flex-wrap gap-2 border-t border-border bg-muted/50 p-4">
-                <Button asChild variant="outline" className="w-full cyber-btn-outline h-8 text-xs">
+              <div className="flex items-center gap-1.5 border-t border-border bg-muted/30 px-3 py-2.5">
+                <Button asChild variant="outline" className="cyber-btn-outline h-8 min-w-0 flex-1 px-2.5 text-[11px]">
                   <Link to={`/projects/${project.id}`}>
-                    <Code className="w-3 h-3 mr-2" />
-                    {translate("common:viewDetails")}
-                    <ArrowUpRight className="w-3 h-3 ml-auto" />
+                    <Code className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{translate("common:viewDetails")}</span>
+                    <ArrowUpRight className="h-3 w-3 shrink-0" />
                   </Link>
                 </Button>
                 {caps.can_scan && (
-                  <Button size="sm" className="cyber-btn-primary h-8 flex-1 text-xs" onClick={() => handleCreateTask(project.id)}>
-                    <Shield className="w-3 h-3 mr-2" />
+                  <Button size="sm" className="cyber-btn-primary h-8 shrink-0 px-2.5 text-[11px]" onClick={() => handleCreateTask(project.id)}>
+                    <Shield className="h-3.5 w-3.5" />
                     {translate("projects:audit")}
                   </Button>
                 )}
                 {caps.can_edit && (
-                  <Button size="sm" variant="outline" aria-label={translate("projects:editProjectSettings")} className="cyber-btn-ghost h-8 w-12 px-0" onClick={() => handleEditClick(project)}>
-                    <Edit className="w-3 h-3" />
+                  <Button size="sm" variant="outline" aria-label={translate("projects:editProjectSettings")} title={translate("projects:editProjectSettings")} className="cyber-btn-ghost h-8 w-8 shrink-0 px-0" onClick={() => handleEditClick(project)}>
+                    <Edit className="h-3.5 w-3.5" />
                   </Button>
                 )}
                 {caps.can_delete && (
-                  <Button size="sm" variant="outline" aria-label={translate("projects:moveProjectToRecycleBin", { name: project.name })} className="cyber-btn-ghost h-8 w-12 px-0 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-500/30" onClick={() => handleDeleteClick(project)}>
-                    <Trash2 className="w-3 h-3" />
+                  <Button size="sm" variant="outline" aria-label={translate("projects:moveProjectToRecycleBin", { name: project.name })} title={translate("projects:moveProjectToRecycleBin", { name: project.name })} className="cyber-btn-ghost h-8 w-8 shrink-0 px-0 hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400" onClick={() => handleDeleteClick(project)}>
+                    <Trash2 className="h-3.5 w-3.5" />
                   </Button>
                 )}
               </div>
-            </div>;
+            </article>;
           })
         ) : (
           <div className="col-span-full">
-            <div className="cyber-card p-16 text-center border-dashed">
-              <Code className="w-16 h-16 text-muted-foreground mx-auto mb-4" />
-              <h3 className="text-xl font-bold text-foreground mb-2">
+            <div className="cyber-card border-dashed p-10 text-center">
+              <Code className="mx-auto mb-3 h-12 w-12 text-muted-foreground" />
+              <h3 className="mb-1.5 text-base font-bold text-foreground">
                 {hasFilters ? translate("projects:noMatches") : translate("projects:noProjectsYet")}
               </h3>
-              <p className="text-muted-foreground font-mono mb-6">
+              <p className="mb-5 text-sm text-muted-foreground">
                 {hasFilters ? translate("audit:tryChangingYourSearchOrFilters") : translate("projects:initializeYourFirstProjectToGetStarted")}
               </p>
               {!hasFilters && (
@@ -1004,7 +1051,7 @@ export default function Projects() {
       </div>
 
       {totalPages > 1 && (
-        <nav aria-label={translate("common:uiPagination")} className="relative z-10 flex flex-wrap items-center justify-center gap-3">
+        <nav aria-label={translate("common:uiPagination")} className="flex flex-wrap items-center justify-center gap-3">
           <Button variant="outline" size="sm" className="cyber-btn-outline" disabled={!ready || page === 1} onClick={() => setPage(page - 1)}>
             <ChevronLeft /> {translate("common:uiPrevious")}
           </Button>
@@ -1338,6 +1385,7 @@ export default function Projects() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+      </div>
     </div>
   );
 }

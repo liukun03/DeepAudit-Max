@@ -41,11 +41,31 @@ it.each([
   vi.spyOn(api, "getProjectsPage").mockResolvedValue({ items: [item], total: 1 });
   renderProjects();
   expect(await screen.findByText(badge)).toBeVisible();
-  expect(!!screen.queryByText("Project creator")).toBe(role !== "owner");
+  expect(screen.getByText("Project creator")).toBeVisible();
   expect(!!screen.queryByRole("button", { name: "Audit" })).toBe(scan);
   expect(!!screen.queryByRole("button", { name: "Edit project settings" })).toBe(edit);
   expect(!!screen.queryByRole("button", { name: /Move .*recycle bin/ })).toBe(remove);
   expect(screen.queryByRole("button", { name: "All projects" })).toBeNull();
+});
+
+it("shows the project creator name and username and searches by either", async () => {
+  const item = {
+    ...project("Searchable project"),
+    owner_id: "other",
+    owner: { id: "other", username: "creator-login", full_name: "Creator Name" },
+    current_user_role: "member" as const,
+  };
+  const getPage = vi.spyOn(api, "getProjectsPage").mockResolvedValue({ items: [item], total: 1 });
+  const user = renderProjects();
+  expect(await screen.findByText("Creator Name")).toBeVisible();
+  expect(screen.getByText("(creator-login)")).toBeVisible();
+  expect(screen.getByTitle("Owner: Creator Name (creator-login)")).toBeVisible();
+
+  const input = screen.getByRole("textbox", { name: "Search projects or creators…" });
+  await user.type(input, "creator-login");
+  await vi.waitFor(() => {
+    expect(getPage).toHaveBeenLastCalledWith(expect.objectContaining({ search: "creator-login" }));
+  });
 });
 
 it("resets pagination when switching the system administrator scope", async () => {
@@ -155,7 +175,7 @@ it("pages through server results, debounces searches and resets the page on each
   await user.click(next);
   await screen.findByText("Older project");
 
-  const input = screen.getByRole("textbox", { name: "Search projects…" });
+  const input = screen.getByRole("textbox", { name: "Search projects or creators…" });
   await user.click(input);
   fireEvent.change(input, { target: { value: "leg" } });
   fireEvent.change(input, { target: { value: "  legacy " } });

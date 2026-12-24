@@ -114,6 +114,7 @@ export default {
   "saveChanges": "Save changes",
   "searchBranches": "Search branches…",
   "searchByProjectName": "Search by project name…",
+  "searchProjectsByCreator": "Search projects or creators…",
   "selectANewZipFile": "Select a new ZIP file",
   "selectAZipFileFirst": "Select a ZIP file first",
   "selectReplacementFile": "Select replacement file",

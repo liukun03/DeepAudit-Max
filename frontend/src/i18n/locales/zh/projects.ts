@@ -114,6 +114,7 @@ export default {
   "saveChanges": "保存更改",
   "searchBranches": "搜索分支...",
   "searchByProjectName": "搜索项目名称...",
+  "searchProjectsByCreator": "搜索项目名称、创建人用户名或姓名...",
   "selectANewZipFile": "选择新的ZIP文件",
   "selectAZipFileFirst": "请先选择ZIP文件",
   "selectReplacementFile": "选择新文件替换",

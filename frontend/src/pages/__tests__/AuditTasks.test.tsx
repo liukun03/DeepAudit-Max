@@ -188,6 +188,70 @@ it("searches Agent audit tasks by project name, username, and full name", async 
   }
 });
 
+it("paginates Agent audit tasks with page navigation, page input, and 10/20/50 page sizes", async () => {
+  const agentRows = Array.from({ length: 55 }, (_, index) => makeAgentTask({
+    id: `agent-task-${index + 1}`,
+    name: `Agent task ${String(index + 1).padStart(2, "0")}`,
+  }));
+  const user = await renderPage({ agentRows });
+  const nav = within(await screen.findByRole("navigation", { name: "pagination" }));
+
+  expect(screen.getByText("Agent task 01")).toBeVisible();
+  expect(screen.queryByText("Agent task 21")).toBeNull();
+  expect(nav.getByText("55 items")).toBeVisible();
+  expect(nav.getByText("of 3")).toBeVisible();
+  expect(nav.getByRole("textbox", { name: "Page" })).toHaveValue("1");
+  expect(nav.getByRole("button", { name: "Previous" })).toBeDisabled();
+
+  await user.click(nav.getByRole("button", { name: "Next" }));
+  expect(await screen.findByText("Agent task 21")).toBeVisible();
+  expect(screen.queryByText("Agent task 01")).toBeNull();
+  expect(nav.getByRole("textbox", { name: "Page" })).toHaveValue("2");
+
+  await user.click(nav.getByRole("button", { name: "Next" }));
+  expect(await screen.findByText("Agent task 41")).toBeVisible();
+  expect(nav.getByRole("button", { name: "Next" })).toBeDisabled();
+
+  const pageSizeSelect = nav.getByRole("combobox", { name: "Per page" });
+  await user.selectOptions(pageSizeSelect, "10");
+  expect(await screen.findByText("Agent task 01")).toBeVisible();
+  expect(screen.queryByText("Agent task 11")).toBeNull();
+  expect(nav.getByText("of 6")).toBeVisible();
+
+  const pageInput = nav.getByRole("textbox", { name: "Page" });
+  await user.clear(pageInput);
+  await user.type(pageInput, "3");
+  await user.keyboard("{Enter}");
+  expect(await screen.findByText("Agent task 21")).toBeVisible();
+  expect(screen.queryByText("Agent task 11")).toBeNull();
+
+  await user.selectOptions(pageSizeSelect, "50");
+  expect(await screen.findByText("Agent task 50")).toBeVisible();
+  expect(screen.queryByText("Agent task 51")).toBeNull();
+  await waitFor(() => expect(pageInput).toHaveValue("1"));
+});
+
+it("paginates file-by-file scan tasks as well", async () => {
+  const regularRows = Array.from({ length: 25 }, (_, index) => ({
+    ...regularTask,
+    id: `regular-task-${index + 1}`,
+    project: { ...project, name: `Project ${String(index + 1).padStart(2, "0")}` },
+  }));
+  const user = await renderPage({ regularRows });
+
+  await user.click(
+    await screen.findByRole("button", { name: /File-by-File Scan Tasks/i }),
+  );
+  expect(await screen.findByText("Project 01")).toBeVisible();
+  expect(screen.queryByText("Project 21")).toBeNull();
+
+  const nav = within(screen.getByRole("navigation", { name: "pagination" }));
+  expect(nav.getByText("25 items")).toBeVisible();
+  await user.click(nav.getByRole("button", { name: "Next" }));
+  expect(await screen.findByText("Project 21")).toBeVisible();
+  expect(screen.queryByText("Project 01")).toBeNull();
+});
+
 it("shows large Agent token usage in a compact unit with the exact value on hover", async () => {
   const task = makeAgentTask({ tokens_used: 1_234_567 });
   await renderPage({ agentRows: [task] });
