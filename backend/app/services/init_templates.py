@@ -4,11 +4,13 @@
 
 import json
 import logging
+
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
+# isort: split
+from app.models.audit_rule import AuditRule, AuditRuleSet
 from app.models.prompt_template import PromptTemplate
-from app.models.audit_rule import AuditRuleSet, AuditRule
 
 logger = logging.getLogger(__name__)
 
@@ -40,7 +42,7 @@ SYSTEM_PROMPT_TEMPLATES = [
 - Maintainability and readability
 - Best practices and design patterns
 
-Find as many issues as possible! Do NOT miss any security vulnerabilities or potential risks!"""
+Find as many issues as possible! Do NOT miss any security vulnerabilities or potential risks!""",
     },
     {
         "name": "安全专项审计",
@@ -116,7 +118,7 @@ Find as many issues as possible! Do NOT miss any security vulnerabilities or pot
 - File upload vulnerabilities
 - CSRF (Cross-Site Request Forgery)
 
-Please provide detailed risk level, exploitation method, and remediation suggestions for each vulnerability."""
+Please provide detailed risk level, exploitation method, and remediation suggestions for each vulnerability.""",
     },
     {
         "name": "性能优化审计",
@@ -192,7 +194,7 @@ Please provide detailed risk level, exploitation method, and remediation suggest
 - Frequent small file operations
 - Unoptimized network requests
 
-Please provide specific optimization suggestions and expected performance improvements."""
+Please provide specific optimization suggestions and expected performance improvements.""",
     },
     {
         "name": "代码质量审计",
@@ -262,21 +264,136 @@ Please provide specific optimization suggestions and expected performance improv
 - Missing boundary condition handling
 - Dependency injection issues
 
-Please provide specific refactoring suggestions and code examples."""
+Please provide specific refactoring suggestions and code examples.""",
     },
 ]
 
 
 # ==================== 系统审计规则集 ====================
 
+OWASP_TOP_10_2025_NAME = "OWASP Top 10:2025"
+OWASP_TOP_10_2021_NAME = "OWASP Top 10:2021"
+LEGACY_OWASP_TOP_10_NAME = "OWASP Top 10"
+
 SYSTEM_RULE_SETS = [
     {
-        "name": "OWASP Top 10",
-        "description": "基于 OWASP Top 10 2021 的安全审计规则集",
+        "name": OWASP_TOP_10_2025_NAME,
+        "description": "基于 OWASP Top 10:2025 官方分类的安全审计规则集",
         "language": "all",
         "rule_type": "security",
         "is_default": True,
         "sort_order": 0,
+        "severity_weights": {"critical": 10, "high": 5, "medium": 2, "low": 1},
+        "rules": [
+            {
+                "rule_code": "A01",
+                "name": "访问控制失效",
+                "description": "检测权限绕过、越权访问、敏感数据暴露、路径遍历、CSRF 与 SSRF 等访问控制问题",
+                "category": "security",
+                "severity": "critical",
+                "custom_prompt": "检查是否存在访问控制失效：缺少服务端鉴权、水平或垂直越权、IDOR/BOLA、失效的权限校验、路径遍历、CSRF、SSRF、敏感信息向未授权对象暴露、CORS 配置过宽",
+                "fix_suggestion": "在服务端统一实施最小权限与默认拒绝策略，对每个对象和操作执行授权校验，限制文件路径与出站请求，同时启用 CSRF 防护和严格的 CORS 配置",
+                "reference_url": "https://owasp.org/Top10/2025/A01_2025-Broken_Access_Control/",
+            },
+            {
+                "rule_code": "A02",
+                "name": "安全配置错误",
+                "description": "检测默认配置、调试功能、敏感配置泄露、XXE、Cookie 安全属性及跨域策略错误",
+                "category": "security",
+                "severity": "high",
+                "custom_prompt": "检查是否存在安全配置错误：默认凭证、调试模式或详细报错、环境变量和硬编码敏感配置、危险功能未关闭、缺少安全响应头、Cookie 缺少 Secure/HttpOnly、宽松 CORS、不安全 XML 外部实体解析",
+                "fix_suggestion": "建立安全基线并固化配置，禁用调试和不必要功能，安全存储配置与密钥，关闭 XML 外部实体，启用安全 Cookie 和响应头并定期审计配置",
+                "reference_url": "https://owasp.org/Top10/2025/A02_2025-Security_Misconfiguration/",
+            },
+            {
+                "rule_code": "A03",
+                "name": "软件供应链失效",
+                "description": "检测存在漏洞或无人维护的第三方组件、不可控依赖来源、构建与发布供应链风险",
+                "category": "security",
+                "severity": "high",
+                "custom_prompt": "检查软件供应链风险：使用已知漏洞、停止维护或不可更新的第三方依赖、未锁定或来源不可信的依赖、缺少完整性校验的下载和构建步骤、CI/CD 发布权限与产物校验不足",
+                "fix_suggestion": "维护依赖清单与 SBOM，锁定可验证的依赖版本和可信来源，持续扫描漏洞并及时更新，对构建、制品和发布链路实施签名及完整性校验，限制 CI/CD 权限",
+                "reference_url": "https://owasp.org/Top10/2025/A03_2025-Software_Supply_Chain_Failures/",
+            },
+            {
+                "rule_code": "A04",
+                "name": "加密机制失效",
+                "description": "检测弱加密、密钥管理不当、弱随机数、明文传输与敏感数据保护不足",
+                "category": "security",
+                "severity": "critical",
+                "custom_prompt": "检查是否存在加密机制失效：使用弱哈希/弱加密算法、硬编码或泄露密钥、过短密钥、不安全随机数、固定 IV/Nonce、明文传输或存储密码和敏感数据、证书及签名校验缺失",
+                "fix_suggestion": "使用经审查的强加密算法和足够长度的密钥，通过密钥管理服务或安全配置注入密钥，采用 CSPRNG 与随机 IV/Nonce，敏感数据使用 TLS 传输并以 bcrypt/Argon2 等安全方式处理密码",
+                "reference_url": "https://owasp.org/Top10/2025/A04_2025-Cryptographic_Failures/",
+            },
+            {
+                "rule_code": "A05",
+                "name": "注入攻击",
+                "description": "检测 SQL、命令、代码、模板、XSS 等跨层注入问题",
+                "category": "security",
+                "severity": "critical",
+                "custom_prompt": "检查是否存在注入漏洞：SQL/NoSQL 注入、OS 命令注入、代码或表达式注入、LDAP/XPath/模板注入、XSS、日志注入以及未经验证的用户输入进入解释器、查询或响应输出",
+                "fix_suggestion": "使用参数化查询和安全 API，避免拼接命令或代码，对输入执行上下文相关校验，并对 HTML、URL、SQL、命令等输出进行正确编码或转义",
+                "reference_url": "https://owasp.org/Top10/2025/A05_2025-Injection/",
+            },
+            {
+                "rule_code": "A06",
+                "name": "不安全设计",
+                "description": "检测业务逻辑、权限模型、信任边界和防御控制设计缺失",
+                "category": "security",
+                "severity": "high",
+                "custom_prompt": "检查是否存在不安全设计：缺少威胁建模和关键安全控制、业务状态转换未约束、信任边界不清、缺少速率限制和防重放、危险上传未限制、并发与事务流程可被绕过、权限模型设计不完整",
+                "fix_suggestion": "在需求和设计阶段执行威胁建模，明确信任边界与业务状态机，对高风险流程实施默认拒绝、最小权限、速率限制、防重放、幂等和事务一致性控制",
+                "reference_url": "https://owasp.org/Top10/2025/A06_2025-Insecure_Design/",
+            },
+            {
+                "rule_code": "A07",
+                "name": "身份认证失效",
+                "description": "检测认证绕过、弱密码、会话固定、证书校验错误和硬编码凭证",
+                "category": "security",
+                "severity": "critical",
+                "custom_prompt": "检查认证与会话问题：弱密码策略、硬编码凭据、认证绕过、缺少多因素认证、暴力破解防护不足、会话固定或会话无效、令牌校验不足、证书主机名校验缺失、登出与过期机制不完整",
+                "fix_suggestion": "使用成熟认证框架和多因素认证，采用强密码策略与安全口令哈希，生成不可预测且正确轮换的会话令牌，实施失败次数限制，并严格校验证书、令牌和会话生命周期",
+                "reference_url": "https://owasp.org/Top10/2025/A07_2025-Authentication_Failures/",
+            },
+            {
+                "rule_code": "A08",
+                "name": "软件或数据完整性失效",
+                "description": "检测不安全的反序列化、更新与制品完整性校验缺失、不可信插件和动态属性修改",
+                "category": "security",
+                "severity": "critical",
+                "custom_prompt": "检查软件或数据完整性风险：反序列化不可信数据、下载或更新代码未校验签名/哈希、依赖不可信插件或脚本、动态对象属性可被批量覆盖、Cookie/缓存数据未校验完整性、信任来自不可信来源的制品",
+                "fix_suggestion": "避免反序列化不可信数据并使用安全的数据格式和白名单类型，对软件更新和制品实施数字签名或哈希校验，禁止不可信来源的脚本和插件，对可修改对象字段实施显式白名单及完整性验证",
+                "reference_url": "https://owasp.org/Top10/2025/A08_2025-Software_or_Data_Integrity_Failures/",
+            },
+            {
+                "rule_code": "A09",
+                "name": "安全日志和告警失效",
+                "description": "检测安全事件记录、日志完整性、敏感信息写日志和告警响应不足",
+                "category": "security",
+                "severity": "medium",
+                "custom_prompt": "检查安全日志与告警问题：登录、鉴权和关键业务失败未记录、日志可被篡改或注入、敏感数据和凭证写入日志、缺少集中监控与告警、告警未触发处置、异常事务未记录或未回滚",
+                "fix_suggestion": "为认证、授权、输入校验和高风险事务记录带用户上下文的不可抵赖审计日志，对日志输出做编码并禁止记录敏感信息，建立集中监控、实时告警和责任处置流程",
+                "reference_url": "https://owasp.org/Top10/2025/A09_2025-Security_Logging_and_Alerting_Failures/",
+            },
+            {
+                "rule_code": "A10",
+                "name": "异常条件处理不当",
+                "description": "检测未捕获异常、失败时放行、资源未清理、事务未回滚和内部错误信息泄露",
+                "category": "security",
+                "severity": "high",
+                "custom_prompt": "检查异常条件处理问题：未捕获异常或未检查返回值、空指针/除零/缺参、通用 catch 吞掉错误、缺少默认分支、权限不足时失败放行、失败后未回滚事务或释放资源、错误响应泄露内部堆栈与敏感信息",
+                "fix_suggestion": "对可预期和不可预期异常实施明确的失败关闭策略，校验输入和返回值，使用 finally/with/RAII 释放资源，事务失败时完整回滚，避免泄露内部错误细节并为异常路径补充测试",
+                "reference_url": "https://owasp.org/Top10/2025/A10_2025-Mishandling_of_Exceptional_Conditions/",
+            },
+        ],
+    },
+    {
+        "name": OWASP_TOP_10_2021_NAME,
+        "description": "基于 OWASP Top 10:2021 的安全审计规则集（兼容保留）",
+        "language": "all",
+        "rule_type": "security",
+        "is_default": False,
+        "sort_order": 1,
         "severity_weights": {"critical": 10, "high": 5, "medium": 2, "low": 1},
         "rules": [
             {
@@ -379,7 +496,7 @@ SYSTEM_RULE_SETS = [
                 "fix_suggestion": "验证和过滤URL，使用白名单，禁用不必要的协议",
                 "reference_url": "https://owasp.org/Top10/A10_2021-Server-Side_Request_Forgery_%28SSRF%29/",
             },
-        ]
+        ],
     },
     {
         "name": "代码质量规则",
@@ -387,7 +504,7 @@ SYSTEM_RULE_SETS = [
         "language": "all",
         "rule_type": "quality",
         "is_default": False,
-        "sort_order": 1,
+        "sort_order": 2,
         "severity_weights": {"critical": 10, "high": 5, "medium": 2, "low": 1},
         "rules": [
             {
@@ -462,7 +579,7 @@ SYSTEM_RULE_SETS = [
                 "custom_prompt": "检查复杂逻辑是否缺少必要的注释说明",
                 "fix_suggestion": "为复杂逻辑添加清晰的注释",
             },
-        ]
+        ],
     },
     {
         "name": "性能优化规则",
@@ -470,7 +587,7 @@ SYSTEM_RULE_SETS = [
         "language": "all",
         "rule_type": "performance",
         "is_default": False,
-        "sort_order": 2,
+        "sort_order": 3,
         "severity_weights": {"critical": 10, "high": 5, "medium": 2, "low": 1},
         "rules": [
             {
@@ -518,7 +635,7 @@ SYSTEM_RULE_SETS = [
                 "custom_prompt": "检查是否存在同步阻塞操作，应该使用异步方式",
                 "fix_suggestion": "使用异步I/O或多线程处理",
             },
-        ]
+        ],
     },
 ]
 
@@ -530,11 +647,11 @@ async def init_system_templates(db: AsyncSession) -> None:
         result = await db.execute(
             select(PromptTemplate).where(
                 PromptTemplate.name == template_data["name"],
-                PromptTemplate.is_system == True
+                PromptTemplate.is_system.is_(True),
             )
         )
         existing = result.scalar_one_or_none()
-        
+
         if not existing:
             template = PromptTemplate(
                 name=template_data["name"],
@@ -550,63 +667,115 @@ async def init_system_templates(db: AsyncSession) -> None:
             )
             db.add(template)
             logger.info(f"✓ 创建系统提示词模板: {template_data['name']}")
-    
+
     await db.flush()
+
+
+async def migrate_legacy_owasp_rule_set(db: AsyncSession) -> None:
+    """原地迁移旧版 OWASP 规则集，保留历史审计任务引用所需的规则集 ID。"""
+    result = await db.execute(
+        select(AuditRuleSet)
+        .where(
+            AuditRuleSet.is_system.is_(True),
+            AuditRuleSet.name.in_((LEGACY_OWASP_TOP_10_NAME, OWASP_TOP_10_2021_NAME)),
+        )
+        .order_by(AuditRuleSet.created_at.asc(), AuditRuleSet.id.asc())
+    )
+    rule_sets = result.scalars().all()
+    legacy = next(
+        (rule_set for rule_set in rule_sets if rule_set.name == LEGACY_OWASP_TOP_10_NAME),
+        None,
+    )
+    current_2021 = next(
+        (rule_set for rule_set in rule_sets if rule_set.name == OWASP_TOP_10_2021_NAME),
+        None,
+    )
+
+    if legacy is None:
+        return
+
+    if current_2021 is not None and current_2021.id != legacy.id:
+        # 极端情况下已同时存在新版 2021 规则集：归档旧记录而不删除，避免破坏历史引用。
+        legacy.name = f"{OWASP_TOP_10_2021_NAME} (历史兼容)"
+        legacy.is_system = False
+        legacy.is_active = False
+        legacy.is_default = False
+        logger.info("✓ 已归档重复的旧版 OWASP 规则集: %s", legacy.id)
+        return
+
+    legacy.name = OWASP_TOP_10_2021_NAME
+    legacy.description = "基于 OWASP Top 10:2021 的安全审计规则集（兼容保留）"
+    legacy.is_default = False
+    legacy.sort_order = 1
+    logger.info("✓ 已将旧版 OWASP 规则集原地迁移为 %s", OWASP_TOP_10_2021_NAME)
 
 
 async def init_system_rule_sets(db: AsyncSession) -> None:
     """初始化系统审计规则集"""
+    await migrate_legacy_owasp_rule_set(db)
+
     for rule_set_data in SYSTEM_RULE_SETS:
         # 检查是否已存在
         result = await db.execute(
             select(AuditRuleSet).where(
                 AuditRuleSet.name == rule_set_data["name"],
-                AuditRuleSet.is_system == True
+                AuditRuleSet.is_system.is_(True),
             )
         )
-        existing = result.scalar_one_or_none()
-        
-        if not existing:
-            rule_set = AuditRuleSet(
-                name=rule_set_data["name"],
-                description=rule_set_data["description"],
-                language=rule_set_data["language"],
-                rule_type=rule_set_data["rule_type"],
-                severity_weights=json.dumps(rule_set_data.get("severity_weights", {})),
-                is_default=rule_set_data.get("is_default", False),
-                is_system=True,
-                is_active=True,
-                sort_order=rule_set_data.get("sort_order", 0),
+        existing = result.scalars().first()
+
+        if existing:
+            # 同步系统规则集元数据，同时保留管理员设置的启用状态。
+            existing.description = rule_set_data["description"]
+            existing.language = rule_set_data["language"]
+            existing.rule_type = rule_set_data["rule_type"]
+            existing.severity_weights = json.dumps(rule_set_data.get("severity_weights", {}))
+            existing.is_default = rule_set_data.get("is_default", False)
+            existing.sort_order = rule_set_data.get("sort_order", 0)
+            continue
+
+        rule_set = AuditRuleSet(
+            name=rule_set_data["name"],
+            description=rule_set_data["description"],
+            language=rule_set_data["language"],
+            rule_type=rule_set_data["rule_type"],
+            severity_weights=json.dumps(rule_set_data.get("severity_weights", {})),
+            is_default=rule_set_data.get("is_default", False),
+            is_system=True,
+            is_active=True,
+            sort_order=rule_set_data.get("sort_order", 0),
+        )
+        db.add(rule_set)
+        await db.flush()
+
+        # 创建规则
+        for rule_data in rule_set_data.get("rules", []):
+            rule = AuditRule(
+                rule_set_id=rule_set.id,
+                rule_code=rule_data["rule_code"],
+                name=rule_data["name"],
+                description=rule_data.get("description"),
+                category=rule_data["category"],
+                severity=rule_data.get("severity", "medium"),
+                custom_prompt=rule_data.get("custom_prompt"),
+                fix_suggestion=rule_data.get("fix_suggestion"),
+                reference_url=rule_data.get("reference_url"),
+                enabled=True,
+                sort_order=rule_data.get("sort_order", 0),
             )
-            db.add(rule_set)
-            await db.flush()
-            
-            # 创建规则
-            for rule_data in rule_set_data.get("rules", []):
-                rule = AuditRule(
-                    rule_set_id=rule_set.id,
-                    rule_code=rule_data["rule_code"],
-                    name=rule_data["name"],
-                    description=rule_data.get("description"),
-                    category=rule_data["category"],
-                    severity=rule_data.get("severity", "medium"),
-                    custom_prompt=rule_data.get("custom_prompt"),
-                    fix_suggestion=rule_data.get("fix_suggestion"),
-                    reference_url=rule_data.get("reference_url"),
-                    enabled=True,
-                    sort_order=rule_data.get("sort_order", 0),
-                )
-                db.add(rule)
-            
-            logger.info(f"✓ 创建系统规则集: {rule_set_data['name']} ({len(rule_set_data.get('rules', []))} 条规则)")
-    
+            db.add(rule)
+
+        logger.info(
+            f"✓ 创建系统规则集: {rule_set_data['name']} ({len(rule_set_data.get('rules', []))} 条规则)"
+        )
+
     await db.flush()
 
 
 async def init_templates_and_rules(db: AsyncSession) -> None:
     """初始化所有系统模板和规则"""
     logger.info("开始初始化系统模板和规则...")
-    
+
     try:
         await init_system_templates(db)
         await init_system_rule_sets(db)
