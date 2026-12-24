@@ -47,10 +47,17 @@ it.each([true, false])("blocks viewer preselection and restricts ZIP replacement
   expect(screen.queryByText("Upload new file")).toBeNull();
   expect((screen.getByRole("button", { name: "Start Agent Audit" }) as HTMLButtonElement).disabled).toBe(!has_file);
   if (has_file) {
-    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: { task_id: "task" } });
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: { id: "task" } });
     await user.click(screen.getByText(i18n.t("agent:quickAudit")));
     await user.click(screen.getByRole("button", { name: i18n.t("audit:startQuickScan") }));
-    expect(post).toHaveBeenCalledWith("/scan/scan-stored-zip", expect.any(Object), { params: { project_id: "Shared" } });
+    expect(post).toHaveBeenCalledWith(
+      "/agent-tasks/",
+      expect.objectContaining({
+        project_id: "Shared",
+        analysis_mode: "file_scan",
+        engine_mode: "standard",
+      }),
+    );
   }
   expect(upload).not.toHaveBeenCalled();
 });
