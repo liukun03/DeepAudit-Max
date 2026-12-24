@@ -8,8 +8,18 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Response,
+    UploadFile,
+)
 from pydantic import BaseModel
+from sqlalchemy import func
 from sqlalchemy.exc import InvalidRequestError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -29,6 +39,11 @@ from app.models.audit import AuditTask
 from app.models.project import Project
 from app.models.user import User
 from app.services.archive import MAX_ARCHIVE_BYTES, ArchiveError, extract_zip
+from app.services.instant_analysis import (
+    ACTIVE_ANALYSIS_STATUSES,
+    InstantAnalysisPayload,
+    instant_analysis_queue,
+)
 from app.services.llm.config_profiles import LLMConfigAccessError, load_user_config_dict
 from app.services.llm.service import LLMService
 from app.services.scanner import (
@@ -365,7 +380,7 @@ class InstantAnalysisRequest(BaseModel):
 
 class InstantAnalysisResponse(BaseModel):
     id: str
-    user_id: str
+    user_id: str | None = None
     username: str | None = None
     full_name: str | None = None
     email: str | None = None
@@ -376,6 +391,12 @@ class InstantAnalysisResponse(BaseModel):
     analysis_time: float
     analysis_result: str  # JSON字符串，包含完整的分析结果
     created_at: datetime
+    status: str = "completed"
+    error_message: str | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    prompt_template_id: str | None = None
+    llm_config_id: str | None = None
 
     class Config:
         from_attributes = True
@@ -391,62 +412,55 @@ async def get_user_config_dict(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
-@router.post("/instant")
+@router.post("/instant", response_model=InstantAnalysisResponse, status_code=202)
 async def instant_analysis(
     req: InstantAnalysisRequest,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> Any:
-    """
-    Perform instant code analysis.
-    """
-    # 获取用户配置
+    """Create an analysis task immediately and execute it from the bounded queue."""
+    if not req.code.strip():
+        raise HTTPException(status_code=400, detail="请输入要分析的代码")
+    if not req.language.strip():
+        raise HTTPException(status_code=400, detail="请选择编程语言")
+
     user_config = await get_user_config_dict(db, current_user.id, req.llm_config_id)
 
-    # 创建使用用户配置的LLM服务实例
-    llm_service = LLMService(user_config=user_config)
-
-    start_time = datetime.now(UTC)
-
-    try:
-        # 如果指定了提示词模板，使用自定义分析
-        # 统一使用 analyze_code_with_rules，会自动使用默认模板
-        result = await llm_service.analyze_code_with_rules(
-            req.code,
-            req.language,
-            prompt_template_id=req.prompt_template_id,
-            db_session=db,
-            use_default_template=True,  # 没有指定模板时使用数据库中的默认模板
-        )
-    except Exception as e:
-        # 分析失败，返回错误信息
-        error_msg = str(e)
-        print(f"❌ 即时分析失败: {error_msg}")
-        raise HTTPException(status_code=500, detail=f"代码分析失败: {error_msg}") from e
-
-    end_time = datetime.now(UTC)
-    duration = (end_time - start_time).total_seconds()
-
-    # Save record
     analysis = InstantAnalysis(
         user_id=current_user.id,
         language=req.language,
-        code_content="",  # Do not persist code for privacy
-        analysis_result=json.dumps(result),
-        issues_count=len(result.get("issues", [])),
-        quality_score=result.get("quality_score", 0),
-        analysis_time=duration,
+        code_content="",
+        analysis_result="{}",
+        issues_count=0,
+        quality_score=0,
+        analysis_time=0,
+        status="queued",
+        prompt_template_id=req.prompt_template_id,
+        llm_config_id=req.llm_config_id,
     )
     db.add(analysis)
     await db.commit()
     await db.refresh(analysis)
 
-    # Return result with analysis ID for export functionality
-    return {**result, "analysis_id": analysis.id, "analysis_time": duration}
+    instant_analysis_queue.enqueue(
+        InstantAnalysisPayload(
+            task_id=analysis.id,
+            user_id=current_user.id,
+            code=req.code,
+            language=req.language,
+            prompt_template_id=req.prompt_template_id,
+            llm_config_id=req.llm_config_id,
+            user_config=user_config,
+        )
+    )
+
+    return _serialize_instant_analysis(analysis, 1, owner=current_user)
 
 
-def _serialize_instant_analysis(analysis: InstantAnalysis, sequence: int) -> dict[str, Any]:
-    owner = analysis.user
+def _serialize_instant_analysis(
+    analysis: InstantAnalysis, sequence: int, *, owner: User | None = None
+) -> dict[str, Any]:
+    owner = owner or analysis.user
     return {
         "id": analysis.id,
         "user_id": analysis.user_id,
@@ -460,14 +474,22 @@ def _serialize_instant_analysis(analysis: InstantAnalysis, sequence: int) -> dic
         "analysis_time": analysis.analysis_time,
         "analysis_result": analysis.analysis_result,
         "created_at": analysis.created_at,
+        "status": analysis.status or "completed",
+        "error_message": analysis.error_message,
+        "started_at": analysis.started_at,
+        "completed_at": analysis.completed_at,
+        "prompt_template_id": analysis.prompt_template_id,
+        "llm_config_id": analysis.llm_config_id,
     }
 
 
 @router.get("/instant/history", response_model=list[InstantAnalysisResponse])
 async def get_instant_analysis_history(
+    response: Response,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
     scope: Literal["mine", "all"] | None = None,
+    skip: int | None = None,
     limit: int = 100,
 ) -> Any:
     """
@@ -476,14 +498,87 @@ async def get_instant_analysis_history(
     """
     is_admin = is_system_admin(current_user)
     effective_scope = "all" if is_admin and scope != "mine" else "mine"
-    query = select(InstantAnalysis).options(selectinload(InstantAnalysis.user))
+    filters = []
     if effective_scope != "all":
-        query = query.where(InstantAnalysis.user_id == current_user.id)
-    result = await db.execute(
-        query.order_by(InstantAnalysis.created_at.desc(), InstantAnalysis.id.desc()).limit(limit)
+        filters.append(InstantAnalysis.user_id == current_user.id)
+
+    total = int(
+        (await db.scalar(select(func.count(InstantAnalysis.id)).where(*filters))) or 0
     )
-    rows = result.scalars().all()
+    active_result = await db.execute(
+        select(InstantAnalysis.status, func.count(InstantAnalysis.id))
+        .where(*filters, InstantAnalysis.status.in_(ACTIVE_ANALYSIS_STATUSES))
+        .group_by(InstantAnalysis.status)
+    )
+    active_counts = {status: int(count) for status, count in active_result.all()}
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["X-Analyzing-Count"] = str(active_counts.get("analyzing", 0))
+    response.headers["X-Queued-Count"] = str(active_counts.get("queued", 0))
+
+    query = select(InstantAnalysis).options(selectinload(InstantAnalysis.user)).where(*filters)
+    capped_limit = max(1, min(limit, 200))
+    ordered_query = query.order_by(
+        InstantAnalysis.created_at.desc(), InstantAnalysis.id.desc()
+    )
+
+    if skip is not None:
+        offset = max(0, skip)
+        result = await db.execute(ordered_query.offset(offset).limit(capped_limit))
+        rows = list(result.scalars().all())
+        return [
+            _serialize_instant_analysis(row, offset + index)
+            for index, row in enumerate(rows, start=1)
+        ]
+
+    result = await db.execute(ordered_query.limit(capped_limit))
+    rows = list(result.scalars().all())
+
+    # Active tasks stay visible even when the history page is already full.
+    active_query = select(InstantAnalysis).options(selectinload(InstantAnalysis.user)).where(
+        InstantAnalysis.status.in_(ACTIVE_ANALYSIS_STATUSES)
+    )
+    if effective_scope != "all":
+        active_query = active_query.where(InstantAnalysis.user_id == current_user.id)
+    active_rows = list((await db.execute(active_query)).scalars().all())
+    known_ids = {row.id for row in rows}
+    rows.extend(row for row in active_rows if row.id not in known_ids)
+
+    def sort_time(value: datetime | None) -> datetime:
+        if value is None:
+            return datetime.min.replace(tzinfo=UTC)
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+    rows.sort(
+        key=lambda row: (sort_time(row.created_at), row.id),
+        reverse=True,
+    )
     return [_serialize_instant_analysis(row, index) for index, row in enumerate(rows, start=1)]
+
+
+@router.post("/instant/history/{analysis_id}/cancel", response_model=InstantAnalysisResponse)
+async def cancel_instant_analysis(
+    analysis_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> Any:
+    """Stop a queued or running instant analysis owned by the current user."""
+    result = await db.execute(
+        select(InstantAnalysis)
+        .where(InstantAnalysis.id == analysis_id)
+        .where(InstantAnalysis.user_id == current_user.id)
+        .with_for_update()
+    )
+    analysis = result.scalar_one_or_none()
+    if not analysis:
+        raise HTTPException(status_code=404, detail="分析记录不存在")
+
+    if analysis.status in ACTIVE_ANALYSIS_STATUSES:
+        instant_analysis_queue.cancel(analysis.id)
+        analysis.status = "cancelled"
+        analysis.completed_at = datetime.now(UTC)
+        await db.commit()
+
+    return _serialize_instant_analysis(analysis, 0, owner=current_user)
 
 
 @router.delete("/instant/history/{analysis_id}")
@@ -499,11 +594,21 @@ async def delete_instant_analysis(
         select(InstantAnalysis)
         .where(InstantAnalysis.id == analysis_id)
         .where(InstantAnalysis.user_id == current_user.id)
+        .with_for_update()
     )
     analysis = result.scalar_one_or_none()
 
     if not analysis:
         raise HTTPException(status_code=404, detail="分析记录不存在")
+
+    if analysis.status == "analyzing":
+        raise HTTPException(
+            status_code=409,
+            detail="分析中的任务不能直接删除，请先停止分析或等待分析结束",
+        )
+
+    if analysis.status in ACTIVE_ANALYSIS_STATUSES:
+        instant_analysis_queue.cancel(analysis.id)
 
     await db.delete(analysis)
     await db.commit()
@@ -520,6 +625,22 @@ async def delete_all_instant_analyses(
     Delete all instant analysis records for current user.
     """
     from sqlalchemy import delete
+
+    active_result = await db.execute(
+        select(InstantAnalysis)
+        .where(InstantAnalysis.user_id == current_user.id)
+        .where(InstantAnalysis.status.in_(ACTIVE_ANALYSIS_STATUSES))
+        .with_for_update()
+    )
+    active_records = list(active_result.scalars().all())
+    if any(record.status == "analyzing" for record in active_records):
+        raise HTTPException(
+            status_code=409,
+            detail="存在分析中的任务，请先停止分析或等待分析结束后再清空历史记录",
+        )
+
+    for record in active_records:
+        instant_analysis_queue.cancel(record.id)
 
     await db.execute(delete(InstantAnalysis).where(InstantAnalysis.user_id == current_user.id))
     await db.commit()
@@ -545,7 +666,11 @@ async def export_instant_report_pdf(
     result = await db.execute(select(InstantAnalysis).where(InstantAnalysis.id == analysis_id))
     analysis = result.scalar_one_or_none()
 
-    if not analysis or (analysis.user_id != current_user.id and not is_system_admin(current_user)):
+    if (
+        not analysis
+        or analysis.status != "completed"
+        or (analysis.user_id != current_user.id and not is_system_admin(current_user))
+    ):
         raise HTTPException(status_code=404, detail="分析记录不存在")
 
     # 解析分析结果

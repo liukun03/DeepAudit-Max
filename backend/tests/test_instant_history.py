@@ -104,3 +104,122 @@ async def test_instant_history_scopes_sequence_and_attribution(
         "/scan/instant/history/owner-record/report/pdf", headers=_headers("member")
     )
     assert member_pdf.status_code == 404
+
+
+async def test_instant_history_paginates_with_global_sequence_and_queue_counts(
+    rbac_sessions, rbac_client
+):
+    async with rbac_sessions() as db:
+        db.add_all(
+            [
+                InstantAnalysis(
+                    id=f"member-{index:02d}",
+                    user_id="member",
+                    language="python",
+                    analysis_result="{}",
+                    status=(
+                        "analyzing"
+                        if index == 11
+                        else "queued"
+                        if index == 10
+                        else "completed"
+                    ),
+                    created_at=datetime(2026, 1, index + 1, tzinfo=UTC),
+                )
+                for index in range(12)
+            ]
+        )
+        await db.commit()
+
+    first_page = await rbac_client.get(
+        "/scan/instant/history",
+        params={"skip": 0, "limit": 10},
+        headers=_headers("member"),
+    )
+    assert first_page.status_code == 200
+    assert first_page.headers["x-total-count"] == "12"
+    assert first_page.headers["x-analyzing-count"] == "1"
+    assert first_page.headers["x-queued-count"] == "1"
+    assert [row["sequence"] for row in first_page.json()] == list(range(1, 11))
+
+    second_page = await rbac_client.get(
+        "/scan/instant/history",
+        params={"skip": 10, "limit": 10},
+        headers=_headers("member"),
+    )
+    assert second_page.status_code == 200
+    assert second_page.headers["x-total-count"] == "12"
+    assert [row["id"] for row in second_page.json()] == ["member-01", "member-00"]
+    assert [row["sequence"] for row in second_page.json()] == [11, 12]
+
+
+async def test_instant_history_blocks_deleting_analyzing_records(
+    rbac_sessions, rbac_client
+):
+    async with rbac_sessions() as db:
+        db.add_all(
+            [
+                InstantAnalysis(
+                    id="analyzing",
+                    user_id="member",
+                    language="python",
+                    analysis_result="{}",
+                    status="analyzing",
+                ),
+                InstantAnalysis(
+                    id="queued",
+                    user_id="member",
+                    language="go",
+                    analysis_result="{}",
+                    status="queued",
+                ),
+                InstantAnalysis(
+                    id="completed",
+                    user_id="member",
+                    language="java",
+                    analysis_result="{}",
+                    status="completed",
+                ),
+            ]
+        )
+        await db.commit()
+
+    blocked = await rbac_client.delete(
+        "/scan/instant/history/analyzing", headers=_headers("member")
+    )
+    assert blocked.status_code == 409
+    assert "停止分析或等待分析结束" in blocked.json()["detail"]
+
+    blocked_clear = await rbac_client.delete(
+        "/scan/instant/history", headers=_headers("member")
+    )
+    assert blocked_clear.status_code == 409
+    assert "停止分析或等待分析结束" in blocked_clear.json()["detail"]
+
+    history = await rbac_client.get("/scan/instant/history", headers=_headers("member"))
+    rows = history.json()
+    assert {row["id"] for row in rows} == {"analyzing", "queued", "completed"}
+    assert next(row for row in rows if row["id"] == "analyzing")["status"] == "analyzing"
+
+    stopped = await rbac_client.post(
+        "/scan/instant/history/analyzing/cancel", headers=_headers("member")
+    )
+    assert stopped.status_code == 200
+    assert stopped.json()["status"] == "cancelled"
+
+    deleted_analyzing = await rbac_client.delete(
+        "/scan/instant/history/analyzing", headers=_headers("member")
+    )
+    assert deleted_analyzing.status_code == 200
+
+    deleted_queued = await rbac_client.delete(
+        "/scan/instant/history/queued", headers=_headers("member")
+    )
+    assert deleted_queued.status_code == 200
+
+    cleared = await rbac_client.delete(
+        "/scan/instant/history", headers=_headers("member")
+    )
+    assert cleared.status_code == 200
+    history = await rbac_client.get("/scan/instant/history", headers=_headers("member"))
+    assert history.json() == []

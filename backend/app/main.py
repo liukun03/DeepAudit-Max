@@ -20,6 +20,10 @@ from app.services.audit_engine.persistence import (
     worker_identity,
     worker_presence,
 )
+from app.services.instant_analysis import (
+    instant_analysis_queue,
+    recover_interrupted_instant_analyses,
+)
 from app.services.scanner import record_scan_failure, task_control
 from app.services.system_settings import load_runtime_model_allowed_endpoints
 
@@ -171,8 +175,13 @@ async def lifespan(app: FastAPI):
         await init_db(db)
         await load_runtime_model_allowed_endpoints(db)
         await recover_interrupted_v2_tasks(db, first_worker=first_worker)
+        if first_worker:
+            await recover_interrupted_instant_analyses(db)
         await _log_startup_services()
-        yield
+        try:
+            yield
+        finally:
+            await instant_analysis_queue.shutdown()
 
     logger.info("QZAUDIT 后端服务已关闭")
 
@@ -210,7 +219,12 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["X-Total-Count", "Content-Disposition"],
+    expose_headers=[
+        "X-Total-Count",
+        "X-Analyzing-Count",
+        "X-Queued-Count",
+        "Content-Disposition",
+    ],
 )
 
 app.include_router(api_router, prefix=settings.API_V1_STR)
