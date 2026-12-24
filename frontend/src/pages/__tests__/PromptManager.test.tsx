@@ -1,5 +1,6 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { api } from "@/shared/config/database";
@@ -76,7 +77,7 @@ it("loads model configs, defaults to the default profile, and tests with the sel
   });
   const user = userEvent.setup();
 
-  render(<PromptManager />);
+  render(<MemoryRouter><PromptManager /></MemoryRouter>);
   await screen.findByText("Baseline");
   await user.click(screen.getByRole("button", { name: "Test" }));
 
@@ -107,7 +108,7 @@ it("keeps default model fallback when no enabled model configs are available", a
   });
   const user = userEvent.setup();
 
-  render(<PromptManager />);
+  render(<MemoryRouter><PromptManager /></MemoryRouter>);
   await screen.findByText("Baseline");
   await user.click(screen.getByRole("button", { name: "Test" }));
 
@@ -120,4 +121,23 @@ it("keeps default model fallback when no enabled model configs are available", a
     "/prompts/test",
     expect.not.objectContaining({ llm_config_id: expect.anything() }),
   ));
+});
+
+it("shows a return link only when opened from instant analysis", async () => {
+  const { unmount } = render(
+    <MemoryRouter initialEntries={["/prompts"]}>
+      <PromptManager />
+    </MemoryRouter>,
+  );
+  await screen.findByText("Baseline");
+  expect(screen.queryByRole("link", { name: "Back to instant analysis" })).toBeNull();
+
+  unmount();
+  render(
+    <MemoryRouter initialEntries={["/prompts?returnTo=instant-analysis"]}>
+      <PromptManager />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByRole("link", { name: "Back to instant analysis" }))
+    .toHaveAttribute("href", "/instant-analysis");
 });

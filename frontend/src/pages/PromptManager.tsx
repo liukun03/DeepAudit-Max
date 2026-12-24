@@ -4,6 +4,7 @@
  */
 
 import { useTranslation } from "react-i18next";
+import { Link, useSearchParams } from "react-router-dom";
 import i18n from "@/i18n";
 import { useAuth } from "@/shared/context/AuthContext";
 import { useState, useEffect } from 'react';
@@ -19,6 +20,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { toast } from 'sonner';
 import {
+  ArrowLeft,
   Plus,
   Trash2,
   Edit,
@@ -67,7 +69,9 @@ const getTemplateIcon = (type: string) => {
 
 export default function PromptManager() {
   const { t: translate } = useTranslation();
+  const [searchParams] = useSearchParams();
   const { isAdmin } = useAuth();
+  const shouldReturnToInstantAnalysis = searchParams.get('returnTo') === 'instant-analysis';
   const [updating, setUpdating] = useState(false);
   const [templates, setTemplates] = useState<PromptTemplate[]>([]);
   const [loading, setLoading] = useState(true);
@@ -281,6 +285,15 @@ export default function PromptManager() {
       <div className="relative z-10 mx-auto w-full max-w-[1600px] space-y-4">
         <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 max-md:pl-12">
+            {shouldReturnToInstantAnalysis && (
+              <Link
+                to="/instant-analysis"
+                className="mb-2 inline-flex items-center gap-1.5 rounded-sm px-1 py-0.5 text-xs font-semibold text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                {translate("common:backToInstantAnalysis")}
+              </Link>
+            )}
             <div className="flex items-center gap-2.5">
               <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-primary/30 bg-primary/10 text-primary">
                 <Terminal className="h-4 w-4" />
@@ -322,7 +335,7 @@ export default function PromptManager() {
         </div>
 
         {/* Templates Grid */}
-        <div className="grid gap-3 xl:grid-cols-2">
+        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {templates.length === 0 ? (
             <div className="cyber-card col-span-full px-6 py-14">
               <div className="empty-state">
@@ -341,29 +354,53 @@ export default function PromptManager() {
               const templateTypeLabel = TEMPLATE_TYPES.find(t => t.value === template.template_type)?.label;
               return (
                 <article key={template.id} className={`cyber-card flex min-w-0 flex-col p-0 ${!template.is_active ? 'opacity-60' : ''}`}>
-                  <div className="border-b border-border p-4 sm:p-5">
-                    <div className="flex items-start gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-border bg-muted">
-                        <TemplateIcon className="h-5 w-5 text-muted-foreground" />
+                  <div className="border-b border-border p-3 sm:p-3.5">
+                    <div className="flex items-start gap-2.5">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-border bg-muted">
+                        <TemplateIcon className="h-4 w-4 text-muted-foreground" />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <h3 className="break-words text-base font-bold leading-snug text-foreground">{template.name}</h3>
-                        <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                        <h3 className="break-words text-sm font-bold leading-snug text-foreground sm:text-[15px]">{template.name}</h3>
+                        <p className="mt-0.5 line-clamp-1 text-[11px] leading-relaxed text-muted-foreground">
                           {template.description || translate("rulesPrompts:noDescription")}
                         </p>
                       </div>
                     </div>
-                    <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                      {template.is_system && <Badge className="cyber-badge-info shrink-0">{translate("common:system")}</Badge>}
-                      {template.is_default && <Badge className="cyber-badge-success shrink-0">{translate("rulesPrompts:default")}</Badge>}
-                      {templateTypeLabel && <Badge className="cyber-badge-muted shrink-0">{templateTypeLabel}</Badge>}
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1">
+                      {template.is_system && <Badge className="cyber-badge-info shrink-0 px-2 py-0.5 text-[10px] tracking-normal">{translate("common:system")}</Badge>}
+                      {template.is_default && <Badge className="cyber-badge-success shrink-0 px-2 py-0.5 text-[10px] tracking-normal">{translate("rulesPrompts:default")}</Badge>}
+                      {templateTypeLabel && <Badge className="cyber-badge-muted shrink-0 px-2 py-0.5 text-[10px] tracking-normal">{templateTypeLabel}</Badge>}
+                      {!template.is_system && (
+                        <div className="ml-auto flex shrink-0 items-center gap-0.5">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={translate("rulesPrompts:editTemplate")}
+                            title={translate("rulesPrompts:editTemplate")}
+                            onClick={() => openEditDialog(template)}
+                            className="cyber-btn-ghost h-7 w-7"
+                          >
+                            <Edit className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={translate("rulesPrompts:deleteTemplate")}
+                            title={translate("rulesPrompts:deleteTemplate")}
+                            onClick={() => handleDelete(template.id)}
+                            className="h-7 w-7 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
+                      )}
                       {isAdmin && template.is_system && (
-                        <div className={`ml-auto flex shrink-0 items-center gap-2 rounded-full border px-2.5 py-1 ${
+                        <div className={`ml-auto flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 ${
                           template.is_active
                             ? "border-emerald-500/40 bg-emerald-500/10"
                             : "border-border bg-muted/50"
                         }`}>
-                          <span className={`font-mono text-[11px] font-bold uppercase tracking-wide ${
+                          <span className={`font-mono text-[10px] font-bold uppercase tracking-wide ${
                             template.is_active
                               ? "text-emerald-700 dark:text-emerald-400"
                               : "text-muted-foreground"
@@ -378,74 +415,48 @@ export default function PromptManager() {
                     </div>
                   </div>
 
-                  <div className="flex-1 px-4 py-3 sm:px-5">
+                  <div className="flex-1 px-3 py-2.5 sm:px-3.5">
                     <button
                       type="button"
-                      className="block min-h-[4.5rem] w-full rounded-sm border-l-2 border-primary/50 bg-muted/40 px-3 py-2.5 text-left transition-colors hover:border-primary hover:bg-muted/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+                      className="block min-h-12 w-full rounded-sm border-l-2 border-primary/50 bg-muted/40 px-2.5 py-2 text-left transition-colors hover:border-primary hover:bg-muted/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
                       onClick={() => openViewDialog(template)}
                       title={translate("rulesPrompts:clickToViewFullContent")}
                     >
-                      <span className="line-clamp-3 whitespace-pre-wrap break-words font-mono text-xs leading-6 text-slate-800 dark:text-emerald-400">
+                      <span className="line-clamp-2 whitespace-pre-wrap break-words font-mono text-[11px] leading-5 text-slate-800 dark:text-emerald-400">
                         {template.content_zh || template.content_en || translate("rulesPrompts:noContent")}
                       </span>
                     </button>
                   </div>
 
-                  <div className="flex flex-col gap-2 border-t border-border bg-muted/20 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-5">
-                    <div className="grid grid-cols-4 gap-1 sm:flex sm:flex-wrap sm:items-center sm:gap-2">
-                      <Button variant="ghost" size="sm" onClick={() => openViewDialog(template)} className="cyber-btn-ghost h-9 justify-center px-1.5 sm:h-8 sm:px-2">
-                        <FileText className="mr-1 h-4 w-4" />
-                        {translate("rulesPrompts:view")}
-                      </Button>
-                      <Button variant="ghost" size="sm" onClick={() => openTestDialog(template)} className="cyber-btn-ghost h-9 justify-center px-1.5 sm:h-8 sm:px-2">
-                        <Play className="mr-1 h-4 w-4" />
-                        {translate("common:test")}
-                      </Button>
+                  <div className="flex flex-wrap items-center gap-1 border-t border-border bg-muted/20 px-3 py-2.5 sm:px-3.5">
+                    <Button variant="ghost" size="sm" onClick={() => openViewDialog(template)} className="cyber-btn-ghost h-8 shrink-0 gap-1.5 px-1.5 text-[11px]">
+                      <FileText className="h-3.5 w-3.5" />
+                      {translate("rulesPrompts:view")}
+                    </Button>
+                    <Button variant="ghost" size="sm" onClick={() => openTestDialog(template)} className="cyber-btn-ghost h-8 shrink-0 gap-1.5 px-1.5 text-[11px]">
+                      <Play className="h-3.5 w-3.5" />
+                      {translate("common:test")}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      title={translate("rulesPrompts:copyPromptContent")}
+                      onClick={() => copyToClipboard(template.content_zh || template.content_en || '')}
+                      className="cyber-btn-ghost h-8 shrink-0 gap-1.5 px-1.5 text-[11px]"
+                    >
+                      <Copy className="h-3.5 w-3.5" />
+                      {translate("common:copy")}
+                    </Button>
+                    {isAdmin && !template.is_default && (
                       <Button
                         variant="ghost"
                         size="sm"
-                        title={translate("rulesPrompts:copyPromptContent")}
-                        onClick={() => copyToClipboard(template.content_zh || template.content_en || '')}
-                        className="cyber-btn-ghost h-9 justify-center px-1.5 sm:h-8 sm:px-2"
+                        disabled={updating || !template.is_active}
+                        className="cyber-btn-ghost h-8 shrink-0 px-1.5 text-[11px]"
+                        onClick={() => changeSystemSetting(template, "default")}
                       >
-                        <Copy className="mr-1 h-4 w-4" />
-                        {translate("common:copy")}
+                        {translate("rulesPrompts:setDefault")}
                       </Button>
-                      {isAdmin && !template.is_default && (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          disabled={updating || !template.is_active}
-                          className="cyber-btn-ghost h-9 justify-center px-1.5 sm:h-8 sm:px-2"
-                          onClick={() => changeSystemSetting(template, "default")}
-                        >
-                          {translate("rulesPrompts:setDefault")}
-                        </Button>
-                      )}
-                    </div>
-                    {!template.is_system && (
-                      <div className="flex flex-wrap items-center justify-end gap-1">
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={translate("rulesPrompts:editTemplate")}
-                          title={translate("rulesPrompts:editTemplate")}
-                          onClick={() => openEditDialog(template)}
-                          className="cyber-btn-ghost h-9 w-9 sm:h-8 sm:w-8"
-                        >
-                          <Edit className="h-4 w-4" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="icon"
-                          aria-label={translate("rulesPrompts:deleteTemplate")}
-                          title={translate("rulesPrompts:deleteTemplate")}
-                          onClick={() => handleDelete(template.id)}
-                          className="h-9 w-9 text-muted-foreground hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 sm:h-8 sm:w-8"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </Button>
-                      </div>
                     )}
                   </div>
                 </article>

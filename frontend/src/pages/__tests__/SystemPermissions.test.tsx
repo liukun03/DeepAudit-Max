@@ -1,5 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { apiClient } from "@/shared/api/serverClient";
@@ -34,7 +35,7 @@ it.each([true, false])("restricts changing system template status and defaults (
   vi.spyOn(apiClient, "get").mockResolvedValue({ data: { items: [template], total: 1 } });
   const put = vi.spyOn(apiClient, "put").mockResolvedValue({ data: template });
   const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: {} });
-  render(<PromptManager />);
+  render(<MemoryRouter><PromptManager /></MemoryRouter>);
   await screen.findByText("Baseline");
   if (isAdmin) {
     await userEvent.click(screen.getByRole("switch", { name: /Enable template/ }));

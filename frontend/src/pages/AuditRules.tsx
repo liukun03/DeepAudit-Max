@@ -365,14 +365,19 @@ export default function AuditRules() {
                         <span className="block break-words text-base font-bold leading-snug text-foreground sm:text-lg">
                           {ruleSet.name}
                         </span>
-                        {(ruleSet.is_system || ruleSet.is_default) && (
-                          <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                            {ruleSet.is_system && <Badge className="cyber-badge-info shrink-0">{translate("common:system")}</Badge>}
-                            {ruleSet.is_default && <Badge className="cyber-badge-success shrink-0">{translate("rulesPrompts:default")}</Badge>}
+                        <span className="mt-1 flex min-w-0 max-w-3xl items-center gap-2">
+                          {(ruleSet.is_system || ruleSet.is_default) && (
+                            <span className="flex shrink-0 items-center gap-1.5">
+                              {ruleSet.is_system && <Badge className="cyber-badge-info shrink-0">{translate("common:system")}</Badge>}
+                              {ruleSet.is_default && <Badge className="cyber-badge-success shrink-0">{translate("rulesPrompts:default")}</Badge>}
+                            </span>
+                          )}
+                          <span
+                            className="block min-w-0 flex-1 truncate text-sm text-muted-foreground"
+                            title={ruleSet.description || translate("rulesPrompts:noDescription")}
+                          >
+                            {ruleSet.description || translate("rulesPrompts:noDescription")}
                           </span>
-                        )}
-                        <span className="mt-1.5 block max-w-3xl text-sm leading-relaxed text-muted-foreground">
-                          {ruleSet.description || translate("rulesPrompts:noDescription")}
                         </span>
                       </span>
                     </button>
