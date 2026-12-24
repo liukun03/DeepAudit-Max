@@ -33,7 +33,7 @@ curl -fsSL https://raw.githubusercontent.com/lintsinghua/DeepAudit/master/docker
 docker compose -f docker-compose.prod.cn.yml up -d
 ```
 
-`db-migrate` 成功退出后后端启动。浏览器访问 `http://localhost:3000`，API 健康检查为 `http://localhost:8000/health`。生产清单在容器网络内提供 Redis。如启用密码，请向 Redis 和后端传入同一 `REDIS_PASSWORD`。
+当前生产基线为 **1 个 API（`backend`）+ 1 个 Worker（`worker`）** 容器；需要提高任务并发时优先调整 `WORKER_CONCURRENCY`（默认 2），在补齐登录限流/模型白名单共享状态前不要横向扩展 API 副本。`db-migrate` 成功退出后 `backend`（API）和 `worker` 启动；启动时 API 容器设置 `RUN_MIGRATIONS=false`，避免与迁移作业重复执行。浏览器访问 `http://localhost:3000`，API 存活检查为 `http://localhost:8000/health`，就绪检查为 `http://localhost:8000/health/ready`。生产清单通过 `TASK_EXECUTION_MODE=queue` 让 API 只入队、由 `worker` 消费任务；Redis 用于实时事件广播和取消信号，任务队列与租约保存在 PostgreSQL。如启用密码，请向 Redis、后端和 Worker 传入同一 `REDIS_PASSWORD`。
 
 ## 从源码部署
 

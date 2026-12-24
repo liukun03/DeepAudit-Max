@@ -18,7 +18,7 @@
 | 3. Parallel Hunt | `RiskWeightedSlicer` 结合 Architect 建议、入口、风险函数和 SAST 信号，按模块、风险和容量合并切片。默认不按审计档位截断。显式选中的索引文件即使没有信号也会排入计划。Hunter 并行分诊，可用自定义规则查找同类变体。 |
 | 4. Critic | 用新的上下文检查通过 HardGate 的候选，判断误报、重复项及严重性。同文件候选串行，各文件组可并行。后续评审能看到先前裁决，避免两个评审互相判重。 |
 | 5. Verifier | 独立检查 Critic 接受或降级的发现。Tier B 运行针对真实模块的现有防御性回归测试，Tier C 回到源码逐步核对，必要时沿调用关系跨文件取证。确认时提交修复说明与最小修复 diff，证据不足时记录未能确认。 |
-| 6. Report | 汇总安全评分、切片完成度、信号分诊、用量与费用。工作台及 API 提供 Markdown、JSON、HTML 和 PDF。 |
+| 6. Report | 汇总安全评分、切片完成度、信号分诊、用量与费用。工作台及 API 提供 Markdown、JSON、HTML 和 PDF。`audit_profile=quick` 是 Agent 内部的受限档位（切片上限 6、降低各角色迭代预算并跳过 Verifier）；文件级快速扫描使用 `analysis_mode=file_scan` 的轻量逐文件执行器，不走多 Agent 编排。 |
 
 切片计划覆盖范围内所有已识别的安全相关文件与扫描信号。预算、超时和工具可用性会影响实际完成情况，报告分别列出计划与完成数。[编排器](../backend/app/services/audit_engine/agents/orchestrator.py)、[切片规划](../backend/app/services/audit_engine/agents/slicer.py)
 

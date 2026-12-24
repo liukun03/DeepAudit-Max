@@ -172,7 +172,12 @@ pnpm type-check
 
 # 代码格式化
 pnpm format
+
+# 后端接口类型变更后，从 FastAPI OpenAPI 同步生成前端类型
+pnpm generate:api-types
 ```
+
+生成文件为 `frontend/src/shared/api/generated.ts`；测试会校验它与当前后端 OpenAPI schema 一致。
 
 ### 通用规范
 
