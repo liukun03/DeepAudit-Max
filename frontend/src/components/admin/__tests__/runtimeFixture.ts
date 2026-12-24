@@ -247,6 +247,35 @@ export const runtimeSnapshot: AdminRuntimeSnapshot = {
       ],
     },
   },
+  queue: {
+    checked_at: "2026-05-10T12:00:00Z",
+    counts: {
+      queued: 2,
+      running: 1,
+      succeeded: 7,
+      failed: 1,
+      cancelled: 0,
+    },
+    by_kind: {
+      agent_audit: { queued: 1, running: 1, succeeded: 5, failed: 1, cancelled: 0 },
+      fast_scan: { queued: 0, running: 0, succeeded: 2, failed: 0, cancelled: 0 },
+      instant_analysis: { queued: 1, running: 0, succeeded: 0, failed: 0, cancelled: 0 },
+    },
+    oldest_queued_at: "2026-05-10T11:59:30Z",
+    oldest_queued_age_seconds: 30,
+    lease_owners: [{ worker_id: "worker-a", running_jobs: 1 }],
+    running_jobs: [
+      {
+        id: "job-1",
+        kind: "agent_audit",
+        task_id: "task-1",
+        lease_owner: "worker-a",
+        lease_expires_at: "2026-05-10T12:02:00Z",
+        attempts: 1,
+        priority: 0,
+      },
+    ],
+  },
   active_task_count: 1,
   queued_task_count: 1,
   active_tasks: [

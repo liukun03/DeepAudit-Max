@@ -90,6 +90,18 @@ it("groups runtime data into operational tabs and exposes status counts", async 
   expect(screen.getByText("Running sandboxes").nextElementSibling).toHaveTextContent("1");
   expect(screen.getByText("Stopped sandboxes").nextElementSibling).toHaveTextContent("1");
 
+  const queue = within(await screen.findByRole("region", { name: "Task Queue" }));
+  expect(queue.getByText("Queued jobs").nextElementSibling).toHaveTextContent("2");
+  expect(queue.getByText("Running jobs").nextElementSibling).toHaveTextContent("1");
+  expect(queue.getByText("Failed jobs").nextElementSibling).toHaveTextContent("1");
+  expect(queue.getByText("Oldest wait").nextElementSibling).toHaveTextContent("30s");
+  expect(queue.getByText("worker-a · 1")).toBeVisible();
+  const queueRow = within(queue.getByText("task-1").closest("tr")!);
+  expect(queueRow.getByText("Agent audit")).toBeVisible();
+  expect(queueRow.getByText("task-1")).toBeVisible();
+  expect(queueRow.getByText("worker-a")).toBeVisible();
+  expect(queueRow.getByText("1")).toBeVisible();
+
   const database = within(
     await screen.findByRole("region", { name: "Database health" }),
   );

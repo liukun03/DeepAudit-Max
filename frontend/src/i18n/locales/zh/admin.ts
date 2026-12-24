@@ -55,6 +55,28 @@ export default {
       "managedScope": "仅统计由 QzAudit 管理的容器",
       "error": "Docker 连接错误"
     },
+    "queue": {
+      "title": "任务队列",
+      "workers": "活跃 Worker",
+      "queued": "排队任务",
+      "running": "运行任务",
+      "failed": "失败任务",
+      "oldestWait": "最长等待",
+      "leases": "租约持有者",
+      "runningTable": "运行中任务",
+      "jobKind": "类型",
+      "taskId": "任务",
+      "worker": "Worker",
+      "leaseExpires": "租约过期",
+      "attempts": "尝试次数",
+      "empty": "暂无运行中任务",
+      "noLeases": "暂无活跃租约",
+      "kinds": {
+        "agent_audit": "Agent 审计",
+        "fast_scan": "快速扫描",
+        "instant_analysis": "即时分析"
+      }
+    },
     "health": {
       "healthy": "健康",
       "unhealthy": "异常",

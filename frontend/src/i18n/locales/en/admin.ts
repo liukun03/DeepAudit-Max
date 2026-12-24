@@ -55,6 +55,28 @@ export default {
       "managedScope": "Only containers managed by QzAudit are counted",
       "error": "Docker connection error"
     },
+    "queue": {
+      "title": "Task Queue",
+      "workers": "Active workers",
+      "queued": "Queued jobs",
+      "running": "Running jobs",
+      "failed": "Failed jobs",
+      "oldestWait": "Oldest wait",
+      "leases": "Lease owners",
+      "runningTable": "Running Jobs",
+      "jobKind": "Kind",
+      "taskId": "Task",
+      "worker": "Worker",
+      "leaseExpires": "Lease expires",
+      "attempts": "Attempts",
+      "empty": "No running jobs",
+      "noLeases": "No active leases",
+      "kinds": {
+        "agent_audit": "Agent audit",
+        "fast_scan": "Fast scan",
+        "instant_analysis": "Instant analysis"
+      }
+    },
     "health": {
       "healthy": "Healthy",
       "unhealthy": "Unhealthy",

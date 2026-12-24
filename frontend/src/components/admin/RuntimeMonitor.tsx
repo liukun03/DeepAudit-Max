@@ -44,6 +44,7 @@ import {
   containerActionButtonClassName,
 } from "./runtime/RuntimeContainerControls";
 import { RuntimePerformanceSummary } from "./runtime/RuntimePerformanceSummary";
+import { RuntimeQueueSummary } from "./runtime/RuntimeQueueSummary";
 import { RuntimeResourceSummary } from "./runtime/RuntimeResourceSummary";
 import { RuntimeSandboxTable } from "./runtime/RuntimeSandboxTable";
 import { RuntimeServiceTable } from "./runtime/RuntimeServiceTable";
@@ -381,6 +382,7 @@ export function RuntimeMonitor() {
 
         <TabsContent value="overview" className="mt-2 space-y-5">
           <RuntimeStatusSummary engine={snapshot.engine} docker={snapshot.docker} />
+          <RuntimeQueueSummary queue={snapshot.queue} locale={locale} />
           <DatabaseHealthCheck refreshToken={databaseRefreshToken} />
         </TabsContent>
         <TabsContent value="containers" className="mt-2 space-y-5">
