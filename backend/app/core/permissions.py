@@ -170,6 +170,18 @@ async def require_task_mutation_permission(
     raise HTTPException(status_code=403, detail=detail)
 
 
+async def require_task_view_permission(
+    db: AsyncSession,
+    project_id: str,
+    user: User,
+    *,
+    detail: str = "无权查看此任务",
+) -> tuple[Project, str]:
+    return await require_project_permission(
+        db, project_id, user, ProjectPermission.VIEW, detail=detail
+    )
+
+
 def accessible_projects_filter(user: User, *, scope: str = "all"):
     if is_system_admin(user) and scope == "all":
         return true()
@@ -183,3 +195,7 @@ def accessible_projects_filter(user: User, *, scope: str = "all"):
             )
         ),
     )
+
+
+def task_visibility_filter(user: User, *, scope: str = "all"):
+    return accessible_projects_filter(user, scope=scope)

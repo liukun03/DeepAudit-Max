@@ -13,9 +13,10 @@ from sqlalchemy.orm import contains_eager, selectinload
 from app.api import deps
 from app.core.permissions import (
     ProjectPermission,
-    accessible_projects_filter,
     require_project_permission,
     require_task_mutation_permission,
+    require_task_view_permission,
+    task_visibility_filter,
 )
 from app.db.session import get_db
 from app.models.audit import AuditIssue, AuditTask
@@ -110,12 +111,12 @@ async def list_tasks(
     current_user: User = Depends(deps.get_current_user),
     scope: Annotated[Literal["mine", "all"], Query()] = "all",
 ) -> Any:
-    """List tasks in accessible projects."""
-    projects = select(Project.id).where(accessible_projects_filter(current_user, scope=scope))
+    """List tasks visible to the current user."""
     query = (
         select(AuditTask)
+        .join(Project, AuditTask.project_id == Project.id)
         .options(selectinload(AuditTask.project), selectinload(AuditTask.creator))
-        .where(AuditTask.project_id.in_(projects))
+        .where(task_visibility_filter(current_user, scope=scope))
     )
     if project_id:
         query = query.where(AuditTask.project_id == project_id)
@@ -134,7 +135,7 @@ async def get_task_stats(
         select(AuditIssue.issue_type, func.count())
         .join(AuditTask, AuditIssue.task_id == AuditTask.id)
         .join(Project, AuditTask.project_id == Project.id)
-        .where(accessible_projects_filter(current_user))
+        .where(task_visibility_filter(current_user))
         .group_by(AuditIssue.issue_type)
     )
     # Result exposes keys(), so pass its row iterator to dict().
@@ -159,8 +160,8 @@ async def read_task(
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
 
-    await require_project_permission(
-        db, task.project_id, current_user, ProjectPermission.VIEW, detail="无权查看此任务"
+    await require_task_view_permission(
+        db, task.project_id, current_user, detail="无权查看此任务"
     )
 
     return task
@@ -241,8 +242,11 @@ async def read_task_issues(
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
 
-    await require_project_permission(
-        db, task.project_id, current_user, ProjectPermission.VIEW, detail="无权查看此任务的问题"
+    await require_task_view_permission(
+        db,
+        task.project_id,
+        current_user,
+        detail="无权查看此任务的问题",
     )
 
     query = select(AuditIssue).where(AuditIssue.task_id == id)
@@ -318,8 +322,11 @@ async def _load_task_report(
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
 
-    await require_project_permission(
-        db, task.project_id, current_user, ProjectPermission.VIEW, detail="无权导出此任务报告"
+    await require_task_view_permission(
+        db,
+        task.project_id,
+        current_user,
+        detail="无权导出此任务报告",
     )
 
     # 获取问题列表

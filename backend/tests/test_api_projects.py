@@ -79,6 +79,7 @@ def _make_project(
     proj.updated_at = None
     proj.owner = MagicMock()
     proj.owner.id = owner_id
+    proj.owner.username = "test-user"
     proj.owner.email = f"{owner_id}@example.com"
     proj.owner.full_name = "Test User"
     proj.owner.avatar_url = None
@@ -182,8 +183,20 @@ async def projects_client(monkeypatch):
                 ],
             )
         async with async_sessionmaker(engine, expire_on_commit=False)() as db:
-            owner = User(id=USER_ID, email="owner@example.org", hashed_password="unused")
-            other = User(id=OTHER_USER_ID, email="other@example.org", hashed_password="unused")
+            owner = User(
+                id=USER_ID,
+                username="owner-login",
+                email="owner@example.org",
+                full_name="Owner Person",
+                hashed_password="unused",
+            )
+            other = User(
+                id=OTHER_USER_ID,
+                username="hidden-other",
+                email="other@example.org",
+                full_name="Hidden Creator",
+                hashed_password="unused",
+            )
             newest = datetime(2026, 1, 1, tzinfo=UTC)
             projects = [
                 Project(
@@ -294,6 +307,25 @@ class TestReadProjects:
         assert deleted.headers["X-Total-Count"] == "2"
         assert {p["is_active"] for p in deleted.json()} == {False, True}
         assert all(p["owner_id"] == USER_ID for p in deleted.json())
+
+    async def test_http_search_by_project_creator_username_and_name(self, projects_client):
+        for search in ("  OWNER-LOGIN ", "owner person"):
+            result = await projects_client.get(
+                PROJECTS_URL, params={"search": search, "source_type": "zip"}
+            )
+            assert result.headers["X-Total-Count"] == "53", search
+            assert all(project["source_type"] == "zip" for project in result.json())
+            assert all(
+                project["owner"]["username"] == "owner-login"
+                and project["owner"]["full_name"] == "Owner Person"
+                for project in result.json()
+            )
+
+        hidden = await projects_client.get(
+            PROJECTS_URL, params={"search": "hidden-other"}
+        )
+        assert hidden.headers["X-Total-Count"] == "0"
+        assert hidden.json() == []
 
     async def test_http_source_filters_share_the_search_and_count(self, projects_client):
         for source in ("repository", "zip"):

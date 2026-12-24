@@ -390,34 +390,47 @@ async def work(team, rbac_sessions):
         await db.commit()
 
 
-async def test_task_list_and_statistics_follow_projects(actor, work, rbac_client):
-    visible = {"owner", "member", "viewer"} if actor in VIEW else set()
+async def test_task_list_and_statistics_follow_project_access(actor, work, rbac_client):
+    visible_projects = {"owner", "member", "viewer"} if actor in VIEW else set()
+    created_tasks = {"owner", "member", "viewer", "system_admin"}
     for scope in ("all", "mine"):
-        expected = visible
+        project_expected = visible_projects
         if actor == "system_admin":
-            expected = {"system_admin"} if scope == "mine" else visible | {"system_admin"}
-        for path in ("/tasks/", "/agent-tasks/"):
-            ids = set(expected)
-            if path == "/agent-tasks/" and "owner" in ids:
-                ids.update(("paused", "done"))
+            project_expected = (
+                {"system_admin"} if scope == "mine" else visible_projects | {"system_admin"}
+            )
+        if actor == "system_admin":
+            task_expected = {"system_admin"} if scope == "mine" else created_tasks
+            agent_expected = set(task_expected)
+            if scope == "all":
+                agent_expected.update(("paused", "done"))
+        elif actor in VIEW:
+            task_expected = {"owner", "member", "viewer"}
+            agent_expected = {"owner", "member", "viewer", "paused", "done"}
+        else:
+            task_expected = set()
+            agent_expected = set()
+        for path, expected in (("/tasks/", task_expected), ("/agent-tasks/", agent_expected)):
             response = await rbac_client.get(path, params={"scope": scope})
-            assert len(response.json()) == len(ids)
-            assert {task["id"] for task in response.json()} == ids
+            assert len(response.json()) == len(expected)
+            assert {task["id"] for task in response.json()} == expected
             filtered = await rbac_client.get(path, params={"scope": scope, "project_id": "private"})
             assert [task["id"] for task in filtered.json()] == (
                 ["system_admin"] if actor == "system_admin" else []
             )
         stats = (await rbac_client.get("/projects/stats", params={"scope": scope})).json()
-        assert stats["total_tasks"] == (8 if "owner" in expected else 0) + (
-            2 if "system_admin" in expected else 0
+        assert stats["total_tasks"] == (8 if "owner" in project_expected else 0) + (
+            2 if "system_admin" in project_expected else 0
         )
-        assert stats["total_issues"] == (3 if "owner" in expected else 0) + (
-            1 if "system_admin" in expected else 0
+        assert stats["total_issues"] == (3 if "owner" in project_expected else 0) + (
+            1 if "system_admin" in project_expected else 0
         )
-    issues = {"bug": 2} if actor in VIEW else {}
+    expected_issues = {}
     if actor == "system_admin":
-        issues["private"] = 1
-    assert (await rbac_client.get("/tasks/stats")).json()["issues_by_type"] == issues
+        expected_issues = {"bug": 2, "private": 1}
+    elif actor in VIEW:
+        expected_issues = {"bug": 2}
+    assert (await rbac_client.get("/tasks/stats")).json()["issues_by_type"] == expected_issues
 
 
 async def test_combined_statistics_count_scores_and_resolutions_only_in_scope(
@@ -459,13 +472,17 @@ async def test_task_read_triage_report_and_cancel(
 ):
     render = Mock(return_value=b"pdf")
     monkeypatch.setattr(tasks.ReportGenerator, "generate_task_report", render)
-    for who in ("owner", "member"):
+    readable = actor in VIEW
+    for who in ("owner", "member", "viewer"):
         for suffix in ("", "/issues", "/report/markdown", "/report/pdf"):
             response = await rbac_client.get(f"/tasks/{who}{suffix}")
-            _assert_access(response, actor in VIEW)
-            if actor in VIEW and suffix == "/issues":
-                assert [entry["id"] for entry in response.json()] == [who]
-    assert render.call_count == (2 if actor in VIEW else 0)
+            _assert_access(response, readable)
+            if readable and suffix == "/issues":
+                assert [entry["id"] for entry in response.json()] == (
+                    [] if who == "viewer" else [who]
+                )
+    expected_renders = 3 if readable else 0
+    assert render.call_count == expected_renders
     response = await rbac_client.patch("/tasks/owner/issues/owner", json={"status": "resolved"})
     _assert_access(response, actor in SCAN)
     if actor in SCAN:
@@ -490,6 +507,7 @@ async def test_task_read_triage_report_and_cancel(
 
 
 async def test_agent_read_endpoints_and_triage(actor, work, rbac_client):
+    readable = actor in VIEW
     for suffix in (
         "",
         "/findings",
@@ -510,10 +528,10 @@ async def test_agent_read_endpoints_and_triage(actor, work, rbac_client):
         "/export?format=json",
     ):
         response = await rbac_client.get("/agent-tasks/done" + suffix)
-        _assert_access(response, actor in VIEW)
-        if actor in VIEW and suffix in ("/events", "/stream"):
+        _assert_access(response, readable)
+        if readable and suffix in ("/events", "/stream"):
             assert "event: task_end" in response.text
-        if actor in VIEW and suffix == "/findings":
+        if readable and suffix == "/findings":
             assert response.json()[0]["title"] == "Example"
     response = await rbac_client.patch(
         "/agent-tasks/done/findings/finding", json={"status": "confirmed"}

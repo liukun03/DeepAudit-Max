@@ -24,9 +24,10 @@ from app.api import deps
 from app.core.currency import usd_to_cny
 from app.core.permissions import (
     ProjectPermission,
-    accessible_projects_filter,
     require_project_permission,
     require_task_mutation_permission,
+    require_task_view_permission,
+    task_visibility_filter,
 )
 from app.db.session import async_session_factory, get_db
 from app.models.agent_task import (
@@ -508,6 +509,20 @@ async def _get_authorized_task(
     return task, project
 
 
+async def _get_readable_task(
+    db: AsyncSession,
+    task_id: str,
+    current_user: User,
+) -> tuple[AgentTask, Project]:
+    task = await db.get(AgentTask, task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail="任务不存在")
+    project, _ = await require_task_view_permission(
+        db, task.project_id, current_user, detail="无权访问此任务"
+    )
+    return task, project
+
+
 def _serialize_finding(finding: AgentFinding) -> AgentFindingResponse:
     raw_steps = finding.poc_steps
     if isinstance(raw_steps, str):
@@ -767,7 +782,7 @@ async def list_agent_tasks(
     stmt = (
         select(AgentTask)
         .join(Project, AgentTask.project_id == Project.id)
-        .where(accessible_projects_filter(current_user, scope=scope))
+        .where(task_visibility_filter(current_user, scope=scope))
     )
     if project_id:
         stmt = stmt.where(AgentTask.project_id == project_id)
@@ -783,7 +798,7 @@ async def get_agent_task(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> Any:
-    task, _ = await _get_authorized_task(db, task_id, current_user)
+    task, _ = await _get_readable_task(db, task_id, current_user)
     (response,) = await _task_responses(db, [task])
     return response
 
@@ -973,7 +988,7 @@ async def list_agent_findings(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> list[AgentFindingResponse]:
-    await _get_authorized_task(db, task_id, current_user)
+    await _get_readable_task(db, task_id, current_user)
     stmt = select(AgentFinding).where(AgentFinding.task_id == task_id)
     if not include_rejected and critic_verdict != CriticVerdict.REJECTED_FP:
         stmt = stmt.where(
@@ -1010,7 +1025,7 @@ async def get_agent_finding(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> AgentFindingResponse:
-    await _get_authorized_task(db, task_id, current_user)
+    await _get_readable_task(db, task_id, current_user)
     finding = await db.get(AgentFinding, finding_id)
     if finding is None or finding.task_id != task_id:
         raise HTTPException(status_code=404, detail="发现不存在")
@@ -1068,7 +1083,7 @@ async def list_agent_slices(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> Any:
-    await _get_authorized_task(db, task_id, current_user)
+    await _get_readable_task(db, task_id, current_user)
     status_rank = case(
         (AuditSlice.status == "running", 1),
         (AuditSlice.status == "completed", 2),
@@ -1108,7 +1123,7 @@ async def list_agent_signals(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> Any:
-    await _get_authorized_task(db, task_id, current_user)
+    await _get_readable_task(db, task_id, current_user)
     stmt = select(AuditSastSignal).where(AuditSastSignal.task_id == task_id)
     if tool_name:
         stmt = stmt.where(AuditSastSignal.tool_name == tool_name)
@@ -1127,7 +1142,7 @@ async def list_agent_blackboard(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> Any:
-    await _get_authorized_task(db, task_id, current_user)
+    await _get_readable_task(db, task_id, current_user)
     stmt = select(AuditBlackboardNote).where(AuditBlackboardNote.task_id == task_id)
     if note_type:
         stmt = stmt.where(AuditBlackboardNote.note_type == note_type)
@@ -1142,7 +1157,7 @@ async def get_agent_tree(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> AgentTreeResponse:
-    await _get_authorized_task(db, task_id, current_user)
+    await _get_readable_task(db, task_id, current_user)
     rows = (
         (
             await db.execute(
@@ -1167,7 +1182,7 @@ async def list_agent_events(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> list[AgentEventResponse]:
-    await _get_authorized_task(db, task_id, current_user)
+    await _get_readable_task(db, task_id, current_user)
     task_events = AgentEvent.task_id == task_id
     total = await db.scalar(select(func.count()).select_from(AgentEvent).where(task_events))
     response.headers["X-Total-Count"] = str(total)
@@ -1191,7 +1206,7 @@ async def export_agent_events(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> StreamingResponse:
-    task, _ = await _get_authorized_task(db, task_id, current_user)
+    task, _ = await _get_readable_task(db, task_id, current_user)
     extension, media_type = (
         ("json", "application/json") if format == "json" else ("md", "text/markdown")
     )
@@ -1240,7 +1255,7 @@ async def stream_agent_events(
 ) -> StreamingResponse:
     # Authentication also uses get_db. Release that same connection before streaming.
     async with db:
-        await _get_authorized_task(db, task_id, current_user)
+        await _get_readable_task(db, task_id, current_user)
 
     async def event_generator():
         # Subscribe first so events emitted during the journal read are queued for delivery.
@@ -1338,7 +1353,7 @@ async def get_agent_task_summary(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> TaskSummaryResponse:
-    task, _ = await _get_authorized_task(db, task_id, current_user)
+    task, _ = await _get_readable_task(db, task_id, current_user)
     findings = (
         (await db.execute(select(AgentFinding).where(AgentFinding.task_id == task_id)))
         .scalars()
@@ -1393,7 +1408,7 @@ async def list_agent_checkpoints(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> list[CheckpointResponse]:
-    await _get_authorized_task(db, task_id, current_user)
+    await _get_readable_task(db, task_id, current_user)
     stmt = (
         select(AgentCheckpoint)
         .options(defer(AgentCheckpoint.state_data), defer(AgentCheckpoint.checkpoint_metadata))
@@ -1429,7 +1444,7 @@ async def get_agent_checkpoint(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
 ) -> CheckpointDetailResponse:
-    await _get_authorized_task(db, task_id, current_user)
+    await _get_readable_task(db, task_id, current_user)
     row = await db.get(AgentCheckpoint, checkpoint_id)
     if row is None or row.task_id != task_id:
         raise HTTPException(status_code=404, detail="检查点不存在")
@@ -1466,7 +1481,7 @@ async def generate_audit_report(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
 ):
-    task, project = await _get_authorized_task(db, task_id, current_user)
+    task, project = await _get_readable_task(db, task_id, current_user)
     sev_rank = case(
         (func.lower(AgentFinding.severity) == "critical", 1),
         (func.lower(AgentFinding.severity) == "high", 2),

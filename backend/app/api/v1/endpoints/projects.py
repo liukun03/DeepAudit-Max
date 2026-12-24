@@ -104,6 +104,7 @@ class ProjectUpdate(BaseModel):
 
 class OwnerSchema(BaseModel):
     id: str
+    username: str | None = None
     email: str | None = None
     full_name: str | None = None
     avatar_url: str | None = None
@@ -215,11 +216,18 @@ async def read_projects(
     if term:
         escaped = term.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
         pattern = f"%{escaped}%"
+        owner_matches = Project.owner.has(
+            or_(
+                User.username.ilike(pattern, escape="\\"),
+                User.full_name.ilike(pattern, escape="\\"),
+            )
+        )
         filters.append(
             or_(
                 Project.name.ilike(pattern, escape="\\"),
                 Project.description.ilike(pattern, escape="\\"),
                 Project.repository_url.ilike(pattern, escape="\\"),
+                owner_matches,
             )
         )
 
