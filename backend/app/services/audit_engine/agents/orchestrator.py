@@ -15,10 +15,11 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import Literal
 
+from docker.errors import DockerException
+
 from app.services.llm import LLMService
 from app.services.llm.types import FatalLLMError
 from app.utils.async_utils import prepare_in_thread
-from docker.errors import DockerException
 
 from ..blackboard import AuditBlackboard, AuditSlice, CustomTaintSpec, HardGateValidator, SastSignal
 from ..blackboard.artifacts import MAX_INLINE_CHARS, MAX_INLINE_LINES
@@ -144,7 +145,10 @@ class AuditOrchestrator:
         self.budget = AuditTokenBudget(config.token_budget or None)
         self.gateway = AuditGateway(llm_service, self.budget)
         self.slots = asyncio.Semaphore(config.max_concurrency)
-        self.slicer = RiskWeightedSlicer(config.audit_profile)
+        self.slicer = RiskWeightedSlicer(
+            config.audit_profile,
+            max_slices=6 if config.audit_profile == "quick" else None,
+        )
         self.hard_gate = HardGateValidator(self.root)
         self.root_node = AgentTreeNodeRecord(
             agent_id="orchestrator", role="orchestrator", name="Audit orchestrator"
@@ -166,6 +170,15 @@ class AuditOrchestrator:
         self.started = False
         self._run_started: float | None = None
         self._prior_duration_ms = 0
+
+    @property
+    def _quick_profile(self) -> bool:
+        return self.config.audit_profile == "quick"
+
+    def _iterations(self, default: int) -> int:
+        if not self._quick_profile:
+            return default
+        return max(4, min(default, {30: 12, 40: 15, 50: 20}.get(default, default // 2)))
 
     async def _event(self, kind, message, **payload):
         await self.bus.publish(
@@ -891,7 +904,7 @@ class AuditOrchestrator:
                 "Architect",
                 ARCHITECT_SYSTEM_PROMPT,
                 task,
-                iterations=30,
+                iterations=self._iterations(30),
                 resume_checkpoint=architect,
             )
         snapshot = await self.board.to_snapshot()
@@ -987,7 +1000,7 @@ class AuditOrchestrator:
                 task,
                 parent=parent,
                 slice_=slice_,
-                iterations=50,
+                iterations=self._iterations(50),
                 resume_checkpoint=self.slice_checkpoints.get(slice_.slice_id),
             )
 
@@ -1080,7 +1093,7 @@ class AuditOrchestrator:
                     VERIFIER_SYSTEM_PROMPT,
                     task,
                     finding_ids=ids,
-                    iterations=40,
+                    iterations=self._iterations(40),
                     resume_checkpoint=checkpoint,
                 )
             else:
@@ -1115,7 +1128,7 @@ class AuditOrchestrator:
                     CRITIC_SYSTEM_PROMPT,
                     task,
                     finding_ids=ids,
-                    iterations=max(30, 15 * len(ids)),
+                    iterations=self._iterations(max(30, 15 * len(ids))),
                     resume_checkpoint=checkpoint,
                 )
 
@@ -1150,7 +1163,12 @@ class AuditOrchestrator:
             )
 
     async def _phases(self, stack, scratch):
-        for phase in ("baseline", "architect", "hunting", "critic", "verification"):
+        phases = (
+            ("baseline", "architect", "hunting", "critic")
+            if self._quick_profile
+            else ("baseline", "architect", "hunting", "critic", "verification")
+        )
+        for phase in phases:
             if self.cancel.is_set():
                 self.status = "cancelled"
                 return

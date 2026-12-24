@@ -1,4 +1,4 @@
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BeforeValidator, EmailStr, Field, SecretStr, field_validator, validator
 from pydantic_settings import BaseSettings
@@ -47,6 +47,43 @@ class Settings(BaseSettings):
     POSTGRES_PASSWORD: str = "postgres"
     POSTGRES_DB: str = "deepaudit"
     DATABASE_URL: str | None = None
+
+    # Database pool (per container process)
+    DB_POOL_SIZE: int = Field(default=5, ge=1)
+    DB_MAX_OVERFLOW: int = Field(default=10, ge=0)
+    DB_POOL_RECYCLE_SECONDS: int = Field(default=1800, ge=0)
+
+    # Deployment / task execution
+    TASK_EXECUTION_MODE: Literal["embedded", "queue"] = "embedded"
+    WORKER_CONCURRENCY: int = Field(default=2, ge=1, le=64)
+    # 预留交互式槽位（仅消费即时分析），避免长审计任务占满槽位
+    WORKER_INTERACTIVE_CONCURRENCY: int = Field(default=1, ge=0, le=64)
+    WORKER_POLL_INTERVAL_SECONDS: float = Field(default=1.0, gt=0, le=60)
+    # 租约过期后允许的最大尝试次数与重试退避
+    WORKER_MAX_ATTEMPTS: int = Field(default=2, ge=1, le=10)
+    WORKER_RETRY_BACKOFF_SECONDS: float = Field(default=5.0, ge=0, le=600)
+    # Worker 崩溃后是否自动续跑 Agent 审计任务（否则保留人工断点续跑）
+    WORKER_AUTO_RETRY_AGENT: bool = True
+    WORKER_LEASE_SECONDS: int = Field(default=120, ge=10, le=3600)
+    WORKER_HEARTBEAT_SECONDS: int = Field(default=15, ge=1, le=300)
+    WORKER_SHUTDOWN_TIMEOUT_SECONDS: int = Field(default=45, ge=0, le=600)
+    WORKER_HEARTBEAT_PATH: str = "/tmp/deepaudit-worker-heartbeat"
+
+    # Browser access policy. Same-origin deployments (Vite proxy / nginx proxy) need no entries.
+    CORS_ALLOWED_ORIGINS: str = ""
+
+    # Sandbox resource cleanup
+    SANDBOX_ORPHAN_CLEANUP_INTERVAL_SECONDS: int = Field(default=3600, ge=0)
+    SANDBOX_ORPHAN_MAX_AGE_SECONDS: int = Field(default=86400, ge=60)
+
+    # Optional history retention for terminal tasks (0 disables automatic deletion)
+    TASK_EVENT_RETENTION_DAYS: int = Field(default=0, ge=0)
+    TASK_CHECKPOINT_RETENTION_DAYS: int = Field(default=0, ge=0)
+    TASK_RETENTION_INTERVAL_SECONDS: int = Field(default=3600, ge=0)
+
+    # Shared Redis (pub/sub for events/control in queue mode; optional in embedded mode)
+    REDIS_URL: str | None = None
+    REDIS_PASSWORD: str | None = None
 
     @validator("DATABASE_URL", pre=True)
     def assemble_db_connection(cls, v: str | None, values: dict[str, any]) -> str:
@@ -168,3 +205,12 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+def is_queue_execution_mode() -> bool:
+    """Read the runtime execution mode through the config module for easy test patching."""
+    return settings.TASK_EXECUTION_MODE == "queue"
+
+
+def cors_allowed_origins() -> list[str]:
+    return [value.strip() for value in settings.CORS_ALLOWED_ORIGINS.split(",") if value.strip()]

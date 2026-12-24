@@ -15,7 +15,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
+import docker
 import psutil
+from docker.errors import DockerException, InvalidVersion, NotFound
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.currency import get_usd_to_cny_rate, usd_to_cny
 from app.models.agent_task import (
     AgentEvent,
@@ -30,11 +35,7 @@ from app.services.audit_engine.persistence import (
     _running_asyncio_tasks,
     worker_identity,
 )
-from docker.errors import DockerException, InvalidVersion, NotFound
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-import docker
+from app.services.task_queue import collect_queue_overview
 
 logger = logging.getLogger(__name__)
 
@@ -1087,6 +1088,7 @@ async def collect_runtime_snapshot(
             ),
         }
     )
+    queue_overview = await collect_queue_overview(db, now=now)
     return {
         "checked_at": now,
         "engine": _collect_engine_status(),
@@ -1094,5 +1096,6 @@ async def collect_runtime_snapshot(
         "resources": resources,
         "containers": containers,
         "services": services,
+        "queue": queue_overview,
         **database_runtime,
     }

@@ -16,11 +16,12 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
 from pydantic import AliasChoices, AliasPath, BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import Select, case, delete, func, null, select, true, tuple_, update
+from sqlalchemy import Select, case, func, null, select, true, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import defer
 
 from app.api import deps
+from app.core.config import is_queue_execution_mode
 from app.core.currency import usd_to_cny
 from app.core.permissions import (
     ProjectPermission,
@@ -38,6 +39,7 @@ from app.models.agent_task import (
     AgentTaskPhase,
     AgentTaskStatus,
     AgentTreeNode,
+    AnalysisMode,
     AuditBlackboardNote,
     AuditProfile,
     AuditSastSignal,
@@ -64,8 +66,8 @@ from app.services.audit_engine.persistence import (
     runtime_event_to_sse_dict,
     stream_activity_log,
     task_timeout_seconds,
-    worker_identity,
 )
+from app.services.audit_engine.report_html import build_html_report
 from app.services.audit_engine.workspace_loader import (
     load_project_workspace,
     validate_branch_name,
@@ -77,6 +79,13 @@ from app.services.llm.config_profiles import (
     find_default_profile,
     resolve_llm_config,
 )
+from app.services.realtime import get_broker
+from app.services.report_options import (
+    ReportOptions,
+    apply_json_report_options,
+    filter_report_payload,
+)
+from app.services.task_lifecycle import TaskLifecycleError, TaskLifecycleService
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -112,6 +121,7 @@ class AgentTaskCreate(BaseModel):
     project_id: str = Field(..., description="项目 ID")
     name: str | None = Field(None, description="任务名称")
     description: str | None = Field(None, description="任务描述")
+    analysis_mode: Literal["agent_audit", "file_scan"] = AnalysisMode.AGENT_AUDIT
     engine_mode: Literal["standard", "deep_joern", "deep_codeql"] = EngineMode.STANDARD
     audit_profile: Literal["quick", "standard", "deep"] | None = AuditProfile.DEEP
     max_concurrency: int = Field(6, ge=1, le=16)
@@ -125,6 +135,8 @@ class AgentTaskCreate(BaseModel):
     token_budget: int | None = Field(None, ge=0)
     timeout_seconds: int | None = Field(None, ge=0, le=86400)
     llm_config_id: str | None = None
+    rule_set_id: str | None = None
+    prompt_template_id: str | None = None
 
     @field_validator("audit_profile")
     @classmethod
@@ -150,6 +162,9 @@ class AgentTaskResponse(BaseModel):
     name: str | None = None
     description: str | None = None
     task_type: str = "agent_audit"
+    analysis_mode: str = AnalysisMode.AGENT_AUDIT
+    rule_set_id: str | None = None
+    prompt_template_id: str | None = None
     status: str
     current_phase: str | None = None
     current_step: str | None = None
@@ -685,20 +700,27 @@ async def create_agent_task(
         default_profile = await find_default_profile(db, current_user.id)
         resolved_llm_config_id = default_profile.id if default_profile else None
 
+    is_file_scan = request.analysis_mode == AnalysisMode.FILE_SCAN
     task = AgentTask(
         id=str(uuid4()),
         project_id=project.id,
-        name=request.name or f"{project.name} 白盒审计",
+        name=request.name or f"{project.name} {'快速扫描' if is_file_scan else '白盒审计'}",
         description=request.description,
+        task_type="file_scan" if is_file_scan else "agent_audit",
+        analysis_mode=request.analysis_mode,
+        rule_set_id=request.rule_set_id,
+        prompt_template_id=request.prompt_template_id,
         status=AgentTaskStatus.PENDING,
-        current_phase=AgentTaskPhase.BASELINE,
+        current_phase=AgentTaskPhase.ANALYSIS if is_file_scan else AgentTaskPhase.BASELINE,
         engine_version="v2",
-        engine_mode=request.engine_mode,
-        audit_profile=request.audit_profile,
+        engine_mode="standard" if is_file_scan else request.engine_mode,
+        audit_profile=AuditProfile.QUICK if is_file_scan else request.audit_profile,
         max_concurrency=request.max_concurrency,
         audit_scope=request.audit_scope,
         target_vulnerabilities=request.target_vulnerabilities,
-        verification_level=request.verification_level or "sandbox",
+        verification_level="analysis_only"
+        if is_file_scan
+        else (request.verification_level or "sandbox"),
         branch_name=request.branch_name,
         exclude_patterns=request.exclude_patterns,
         target_files=request.target_files,
@@ -711,10 +733,14 @@ async def create_agent_task(
         created_by=current_user.id,
     )
     db.add(task)
+    queue_mode = TaskLifecycleService.enqueue_execution(
+        db, task.id, analysis_mode=request.analysis_mode
+    )
     await db.commit()
     await db.refresh(task)
 
-    background_tasks.add_task(_execute_agent_task, task.id)
+    if not queue_mode:
+        TaskLifecycleService.schedule_embedded(background_tasks, _execute_agent_task, task.id)
     logger.info("Created v2 agent task %s for project %s", task.id, project.name)
     (response,) = await _task_responses(db, [task])
     return response
@@ -813,15 +839,23 @@ async def start_agent_task(
     task, _ = await _get_authorized_task(
         db, task_id, current_user, permission=ProjectPermission.SCAN
     )
-    if (task.engine_version or "v1") != "v2":
-        raise HTTPException(
-            status_code=400, detail="历史 v1 审计任务为只读记录，请新建 v2 审计任务"
+    try:
+        TaskLifecycleService.require_v2(
+            task, detail="历史 v1 审计任务为只读记录，请新建 v2 审计任务"
         )
-    if task_id in _running_asyncio_tasks and not _running_asyncio_tasks[task_id].done():
+    except TaskLifecycleError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    if await TaskLifecycleService.task_has_live_run(db, task_id, _running_asyncio_tasks):
         return {"message": "任务已在运行中", "task_id": task_id}
     if task.status != AgentTaskStatus.PENDING:
         raise HTTPException(status_code=400, detail=f"当前状态无法启动: {task.status}")
-    background_tasks.add_task(_execute_agent_task, task_id)
+    queue_mode = TaskLifecycleService.enqueue_execution(
+        db, task_id, analysis_mode=task.analysis_mode or AnalysisMode.AGENT_AUDIT
+    )
+    if queue_mode:
+        await db.commit()
+    else:
+        TaskLifecycleService.schedule_embedded(background_tasks, _execute_agent_task, task_id)
     return {"message": "任务已启动", "task_id": task_id}
 
 
@@ -836,92 +870,39 @@ async def resume_agent_task(
     task, _ = await _get_authorized_task(
         db, task_id, current_user, permission=ProjectPermission.SCAN, for_update=True
     )
-    if task.engine_version != "v2":
-        raise HTTPException(status_code=400, detail="历史 v1 审计任务为只读记录")
+    try:
+        TaskLifecycleService.require_v2(task, detail="历史 v1 审计任务为只读记录")
+    except TaskLifecycleError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     if task.status == AgentTaskStatus.RUNNING:
         return {"message": "任务已在运行中", "task_id": task_id}
-    plan = task.audit_plan or {}
-    if task.status == AgentTaskStatus.COMPLETED:
-        incomplete = await db.scalar(
-            select(AuditSlice.id)
-            .where(
-                AuditSlice.task_id == task_id,
-                AuditSlice.status.in_(["pending", "running", "failed"]),
-            )
-            .limit(1)
-        )
-        if not (
-            incomplete
-            or task.error_message
-            or plan.get("resumable")
-            or (task.slices_completed or 0) < (task.slices_total or 0)
-        ):
-            raise HTTPException(status_code=400, detail="任务已完整完成，无需断点续跑")
-    elif task.status not in {
-        AgentTaskStatus.FAILED,
-        AgentTaskStatus.CANCELLED,
-        AgentTaskStatus.PAUSED,
-    }:
-        raise HTTPException(status_code=400, detail=f"当前状态无法断点续跑: {task.status}")
-
     body = body or AgentTaskResumeRequest()
-    if body.checkpoint_id is not None:
-        exists = await db.scalar(
-            select(AgentCheckpoint.id).where(
-                AgentCheckpoint.task_id == task_id,
-                AgentCheckpoint.id == body.checkpoint_id,
-            )
-        )
-        if not exists:
-            raise HTTPException(status_code=404, detail="检查点不存在")
-    spent = task.tokens_used or 0
-    budget = task.token_budget
-    if "token_budget" in body.model_fields_set:
-        budget = body.token_budget or None
-    elif body.additional_token_budget is not None:
-        budget = spent + body.additional_token_budget
-    elif task.token_budget and task.status == AgentTaskStatus.COMPLETED:
-        # The public status also represents partial and budget-exhausted runs.
-        outcome = await db.scalar(
-            select(AgentTreeNode.status).where(
-                AgentTreeNode.task_id == task_id,
-                AgentTreeNode.agent_id == "orchestrator",
-            )
-        )
-        if outcome == "budget_exhausted" or (
-            outcome is None and (task.error_message or "").startswith("Token 预算已耗尽")
-        ):
-            budget = spent + 20_000_000
-    queued = {
-        **plan,
-        **worker_identity(),
-        "auto_retry_count": 0,
-        "run_id": None,
-        "run_started_at": datetime.now(UTC).isoformat(),
-        "resume_requested": True,
-        "requested_checkpoint_id": body.checkpoint_id,
-    }
-    result = await db.execute(
-        update(AgentTask)
-        .where(AgentTask.id == task_id, AgentTask.status == task.status)
-        .values(
-            status=AgentTaskStatus.RUNNING,
-            error_message=None,
-            completed_at=None,
-            audit_plan=queued,
-            token_budget=budget,
-            timeout_seconds=(body.timeout_seconds or None)
-            if "timeout_seconds" in body.model_fields_set
-            else task.timeout_seconds,
-        )
-    )
-    if result.rowcount != 1:
+    try:
+        prepared = await TaskLifecycleService.prepare_resume(db, task, body)
+    except TaskLifecycleError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    if not await TaskLifecycleService.apply_resume(db, task, prepared):
         return {"message": "任务状态已更新", "task_id": task_id}
-    await db.commit()
-    background_tasks.add_task(
-        _execute_agent_task, task_id, resume=True, checkpoint_id=body.checkpoint_id
+    queue_mode = await TaskLifecycleService.enqueue_resume(
+        db,
+        task_id,
+        body.checkpoint_id,
+        analysis_mode=task.analysis_mode or AnalysisMode.AGENT_AUDIT,
     )
-    return {"message": "已从最近检查点恢复任务", "task_id": task_id, "token_budget": budget}
+    await db.commit()
+    if not queue_mode:
+        TaskLifecycleService.schedule_embedded(
+            background_tasks,
+            _execute_agent_task,
+            task_id,
+            resume=True,
+            checkpoint_id=body.checkpoint_id,
+        )
+    return {
+        "message": "已从最近检查点恢复任务",
+        "task_id": task_id,
+        "token_budget": prepared["budget"],
+    }
 
 
 @router.post("/{task_id}/cancel")
@@ -934,17 +915,12 @@ async def cancel_agent_task(
         db, task_id, current_user, allow_creator_member=True, for_update=True
     )
     local_cancel = _cancel_events.get(task_id)
-    result = await db.execute(
-        update(AgentTask)
-        .where(
-            AgentTask.id == task.id,
-            AgentTask.status.not_in(_TERMINAL_TASK_STATUSES),
-        )
-        .values(status=AgentTaskStatus.CANCELLED, completed_at=datetime.now(UTC))
+    await TaskLifecycleService.cancel_task(
+        db,
+        task_id,
+        local_cancel_event=local_cancel,
+        request_cancel=request_task_cancel,
     )
-    await db.commit()
-    if result.rowcount and local_cancel is not None and _cancel_events.get(task_id) is local_cancel:
-        request_task_cancel(task_id)
     return {"message": "任务已取消", "task_id": task_id}
 
 
@@ -957,20 +933,7 @@ async def delete_agent_task(
     task, _ = await _get_authorized_task(
         db, task_id, current_user, allow_creator_member=True, for_update=True
     )
-    request_task_cancel(task_id)
-    # Remove referencing rows before slices/signals and avoid relying on FK cascades.
-    for model in (
-        AgentTreeNode,
-        AgentCheckpoint,
-        AgentEvent,
-        AgentFinding,
-        AuditSastSignal,
-        AuditBlackboardNote,
-        AuditSlice,
-    ):
-        await db.execute(delete(model).where(model.task_id == task_id))
-    await db.delete(task)
-    await db.commit()
+    await TaskLifecycleService.delete_task(db, task, request_cancel=request_task_cancel)
     return {"message": "任务已删除", "task_id": task_id}
 
 
@@ -1245,6 +1208,115 @@ async def _replay_event_history(
         query = page_query.where(event_key > (last.sequence, last.id))
 
 
+def _task_end_frame(task_id: str, status: str, last_seq: int) -> str:
+    end_frame = {
+        "id": f"{task_id}-end",
+        "task_id": task_id,
+        "event_type": "task_end",
+        "type": "task_end",
+        "status": status,
+        "sequence": last_seq,
+        "timestamp": datetime.now(UTC).isoformat(),
+    }
+    return f"event: task_end\ndata: {json.dumps(end_frame, ensure_ascii=False)}\n\n"
+
+
+async def _stream_remote_agent_events(task_id: str, after_sequence: int) -> AsyncIterator[str]:
+    """Stateless SSE stream backed by DB replay + the shared realtime broker."""
+    async with get_broker().subscribe_events(task_id) as queue:
+        history = select(AgentEvent).where(
+            AgentEvent.task_id == task_id, AgentEvent.sequence > after_sequence
+        )
+        latest = (
+            history.with_only_columns(AgentEvent.sequence, AgentEvent.id)
+            .order_by(AgentEvent.sequence.desc(), AgentEvent.id.desc())
+            .limit(1)
+            .subquery()
+        )
+        async with async_session_factory() as replay:
+            snapshot = (
+                await replay.execute(
+                    select(AgentTask.status, latest.c.sequence, latest.c.id)
+                    .outerjoin_from(AgentTask, latest, true())
+                    .where(AgentTask.id == task_id)
+                )
+            ).one_or_none()
+        if snapshot is None:
+            return
+        initial_status, end_seq, end_id = snapshot
+        last_seq = after_sequence
+        if end_seq is not None:
+            async for event in _replay_event_history(history, end_seq, end_id):
+                last_seq = event.sequence
+                terminal = event.event_type in _TERMINAL_EVENTS
+                if terminal and (
+                    initial_status not in _TERMINAL_TASK_STATUSES or event.id != end_id
+                ):
+                    continue
+                data = _serialize_event(event).model_dump_json()
+                yield f"id: {last_seq}\nevent: {event.event_type}\ndata: {data}\n\n"
+                if terminal:
+                    return
+        if initial_status in _TERMINAL_TASK_STATUSES:
+            yield _task_end_frame(task_id, initial_status, last_seq)
+            return
+        while True:
+            try:
+                frame = await asyncio.wait_for(queue.get(), timeout=15.0)
+            except TimeoutError:
+                async with async_session_factory() as db:
+                    task_status = await db.scalar(
+                        select(AgentTask.status).where(AgentTask.id == task_id)
+                    )
+                    catchup = (
+                        await db.scalars(
+                            select(AgentEvent)
+                            .where(
+                                AgentEvent.task_id == task_id,
+                                AgentEvent.sequence > last_seq,
+                            )
+                            .order_by(AgentEvent.sequence, AgentEvent.id)
+                            .limit(500)
+                        )
+                    ).all()
+                for event in catchup:
+                    if event.sequence <= last_seq:
+                        continue
+                    last_seq = event.sequence
+                    terminal = event.event_type in _TERMINAL_EVENTS
+                    if terminal and task_status not in _TERMINAL_TASK_STATUSES:
+                        continue
+                    data = _serialize_event(event).model_dump_json()
+                    yield f"id: {last_seq}\nevent: {event.event_type}\ndata: {data}\n\n"
+                    if terminal:
+                        return
+                if task_status in _TERMINAL_TASK_STATUSES:
+                    yield _task_end_frame(task_id, task_status, last_seq)
+                    return
+                hb = {
+                    "event_type": "heartbeat",
+                    "type": "heartbeat",
+                    "task_id": task_id,
+                    "timestamp": datetime.now(UTC).isoformat(),
+                }
+                yield f"event: heartbeat\ndata: {json.dumps(hb, ensure_ascii=False)}\n\n"
+                continue
+            if not isinstance(frame, dict):
+                continue
+            sequence = int(frame.get("sequence") or 0)
+            if sequence and sequence <= last_seq:
+                continue
+            last_seq = max(last_seq, sequence)
+            event_type = frame.get("event_type") or frame.get("type") or "message"
+            yield (
+                f"id: {last_seq}\n"
+                f"event: {event_type}\n"
+                f"data: {json.dumps(frame, ensure_ascii=False, default=str)}\n\n"
+            )
+            if event_type in _TERMINAL_EVENTS:
+                return
+
+
 @router.get("/{task_id}/events")
 @router.get("/{task_id}/stream")
 async def stream_agent_events(
@@ -1256,6 +1328,13 @@ async def stream_agent_events(
     # Authentication also uses get_db. Release that same connection before streaming.
     async with db:
         await _get_readable_task(db, task_id, current_user)
+
+    if is_queue_execution_mode():
+        return StreamingResponse(
+            _stream_remote_agent_events(task_id, after_sequence),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     async def event_generator():
         # Subscribe first so events emitted during the journal read are queued for delivery.
@@ -1452,6 +1531,10 @@ async def get_agent_checkpoint(
         state_data = json.loads(row.state_data) if row.state_data else {}
     except Exception:
         state_data = {"raw": row.state_data}
+    if isinstance(state_data, dict):
+        from app.services.audit_engine.context_artifacts import rehydrate_context_artifacts
+
+        state_data = await rehydrate_context_artifacts(db, task_id, state_data)
     return CheckpointDetailResponse(
         id=row.id,
         task_id=row.task_id,
@@ -1476,11 +1559,21 @@ async def get_agent_checkpoint(
 @router.get("/{task_id}/export")
 async def generate_audit_report(
     task_id: str,
-    format: Literal["markdown", "json", "pdf"] = Query("markdown"),
+    format: Literal["markdown", "json", "html", "pdf"] = Query("markdown"),
     locale: str = "zh",
+    include_code_snippets: bool = Query(True),
+    include_remediation: bool = Query(True),
+    include_metadata: bool = Query(True),
+    compact: bool = Query(False),
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
 ):
+    options = ReportOptions(
+        include_code_snippets=include_code_snippets,
+        include_remediation=include_remediation,
+        include_metadata=include_metadata,
+        compact=compact,
+    )
     task, project = await _get_readable_task(db, task_id, current_user)
     sev_rank = case(
         (func.lower(AgentFinding.severity) == "critical", 1),
@@ -1501,14 +1594,36 @@ async def generate_audit_report(
         .all()
     )
 
+    if format == "html":
+        html_report = build_html_report(
+            task, project.name, findings, locale=locale, options=options
+        )
+        return Response(
+            content=html_report.encode("utf-8"),
+            media_type="text/html; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="audit-report-{task.id[:8]}.html"'
+            },
+        )
+
     if format == "json":
-        return build_json_report(task, project.name, findings)
+        document = apply_json_report_options(
+            build_json_report(task, project.name, findings), options
+        )
+        if compact:
+            return Response(
+                content=json.dumps(
+                    document, ensure_ascii=False, separators=(",", ":"), default=str
+                ),
+                media_type="application/json",
+            )
+        return document
 
     if format == "pdf":
         from app.services.report_generator import ReportGenerator
 
         active_dicts = [
-            _serialize_finding(f).model_dump()
+            filter_report_payload(_serialize_finding(f).model_dump(), options)
             for f in findings
             if f.critic_verdict != CriticVerdict.REJECTED_FP
         ]
@@ -1533,7 +1648,7 @@ async def generate_audit_report(
             },
         )
 
-    markdown = build_markdown_report(task, project.name, findings, locale=locale)
+    markdown = build_markdown_report(task, project.name, findings, locale=locale, options=options)
     return Response(
         content=markdown.encode("utf-8"),
         media_type="text/markdown; charset=utf-8",

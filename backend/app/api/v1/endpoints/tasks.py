@@ -11,6 +11,7 @@ from sqlalchemy.future import select
 from sqlalchemy.orm import contains_eager, selectinload
 
 from app.api import deps
+from app.core.config import is_queue_execution_mode
 from app.core.permissions import (
     ProjectPermission,
     require_project_permission,
@@ -23,8 +24,10 @@ from app.models.audit import AuditIssue, AuditTask
 from app.models.project import Project
 from app.models.user import User
 from app.schemas.user import UserSummary
+from app.services.realtime import publish_control
 from app.services.report_generator import ReportGenerator
 from app.services.scanner import task_control
+from app.services.task_queue import cancel_queued_jobs
 
 router = APIRouter()
 
@@ -189,10 +192,15 @@ async def cancel_task(
     # 更新数据库状态
     task.status = "cancelled"
     task.completed_at = datetime.now(UTC)
+    queue_mode = is_queue_execution_mode()
+    if queue_mode:
+        await cancel_queued_jobs(db, id)
     await db.commit()
 
     if task_control.is_active(id):
         task_control.cancel_task(id)
+    if queue_mode:
+        await publish_control(id, "cancel")
     return {"message": "任务已取消", "task_id": id}
 
 
@@ -212,13 +220,19 @@ async def delete_task(
         db, task.project_id, task.created_by, current_user, detail="无权删除此任务"
     )
 
-    if task.status in ("pending", "running"):
+    queue_mode = is_queue_execution_mode()
+    was_active = task.status in ("pending", "running")
+    if was_active:
         task_control.cancel_task(id)
+        if queue_mode:
+            await cancel_queued_jobs(db, id)
 
     # Delete children explicitly so every database backend behaves consistently.
     await db.execute(delete(AuditIssue).where(AuditIssue.task_id == id))
     await db.delete(task)
     await db.commit()
+    if queue_mode and was_active:
+        await publish_control(id, "cancel")
     return {"message": "任务已删除", "task_id": id}
 
 

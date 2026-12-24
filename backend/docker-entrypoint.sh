@@ -42,11 +42,14 @@ if [ $retry_count -eq $max_retries ]; then
     exit 1
 fi
 
-# 运行数据库迁移
-echo "📦 执行数据库迁移..."
-.venv/bin/alembic upgrade head
-
-echo "✅ 数据库迁移完成"
+# 运行数据库迁移（compose 生产清单由一次性 db-migrate 服务迁移时设置 RUN_MIGRATIONS=false）
+if [ "${RUN_MIGRATIONS:-true}" != "false" ] && [ "${RUN_MIGRATIONS:-true}" != "0" ]; then
+    echo "📦 执行数据库迁移..."
+    .venv/bin/alembic upgrade head
+    echo "✅ 数据库迁移完成"
+else
+    echo "⏭️  已由编排任务执行数据库迁移，跳过启动时迁移"
+fi
 
 # 启动 uvicorn
 echo "🌐 启动 API 服务..."

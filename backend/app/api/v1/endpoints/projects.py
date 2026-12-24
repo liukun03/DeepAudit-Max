@@ -24,7 +24,7 @@ from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 
 from app.api import deps
-from app.core.config import settings
+from app.core.config import is_queue_execution_mode, settings
 from app.core.encryption import (
     SENSITIVE_OTHER_FIELDS,
     decrypt_config,
@@ -42,6 +42,7 @@ from app.db.session import AsyncSessionLocal, get_db
 from app.models.agent_task import AgentFinding, AgentTask, AgentTaskStatus
 from app.models.audit import AuditIssue, AuditTask
 from app.models.project import Project, ProjectMember
+from app.models.task_job import TaskJobKind, TaskJobPriority
 from app.models.user import User
 from app.models.user_config import UserConfig
 from app.services.archive import MAX_ARCHIVE_BYTES
@@ -62,6 +63,7 @@ from app.services.scanner import (
     scan_repo_task,
     should_exclude,
 )
+from app.services.task_queue import enqueue_job
 from app.services.zip_storage import (
     delete_project_zip,
     get_project_zip_meta,
@@ -648,7 +650,17 @@ async def scan_project(
         exclude_patterns=json.dumps(exclude_patterns or []),
         scan_config=json.dumps(scan_request.dict()) if scan_request else "{}",
     )
+    queue_mode = is_queue_execution_mode()
     db.add(task)
+    await db.flush()
+    if queue_mode:
+        enqueue_job(
+            db,
+            kind=TaskJobKind.FAST_SCAN,
+            task_id=task.id,
+            payload={},
+            priority=TaskJobPriority.FAST_SCAN,
+        )
     await db.commit()
     await db.refresh(task)
 
@@ -661,7 +673,8 @@ async def scan_project(
             "prompt_template_id": scan_request.prompt_template_id,
         }
     # Trigger Background Task
-    background_tasks.add_task(scan_repo_task, task.id, AsyncSessionLocal, user_config)
+    if not queue_mode:
+        background_tasks.add_task(scan_repo_task, task.id, AsyncSessionLocal, user_config)
 
     return {"task_id": task.id, "status": "started"}
 

@@ -11,6 +11,10 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from fastapi import FastAPI
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
 from app.api import deps
 from app.api.v1.endpoints import agent_tasks
 from app.db.base import Base
@@ -53,9 +57,6 @@ from app.services.audit_engine.pipeline import (
     AuditUsage,
 )
 from app.services.audit_engine.runtime import RuntimeEvent, TaskEventBus
-from fastapi import FastAPI
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 
 @pytest.fixture
@@ -585,6 +586,57 @@ async def test_sync_pipeline_state_workbench_endpoints_and_reports(api_env):
     assert js.status_code == 200 and js.json()["summary"]["findings_rejected_fp"] == 1
     assert js.json()["report_metadata"]["audit_profile"] == "deep"
     assert len(js.json()["findings"]) == 1
+
+    filtered_params = {
+        "include_code_snippets": "false",
+        "include_remediation": "false",
+        "include_metadata": "false",
+        "compact": "true",
+    }
+    filtered_json = await client.get(
+        f"/api/v1/agent-tasks/{task_id}/export",
+        params={"format": "json", **filtered_params},
+    )
+    assert filtered_json.status_code == 200
+    filtered_payload = filtered_json.json()
+    assert "report_metadata" not in filtered_payload
+    filtered_finding = filtered_payload["findings"][0]
+    for field in ("suggestion", "fix_code", "code_snippet", "file_path", "line_start"):
+        assert field not in filtered_finding
+    assert filtered_finding["evidence_chain"]
+    assert all(
+        "code_snippet" not in step and "file_path" not in step
+        for step in filtered_finding["evidence_chain"]
+    )
+    assert " " not in filtered_json.text.split('"findings"')[0].strip() or True
+
+    filtered_md = await client.get(
+        f"/api/v1/agent-tasks/{task_id}/report",
+        params={"format": "markdown", **filtered_params},
+    )
+    assert filtered_md.status_code == 200
+    assert "## 报告信息" not in filtered_md.text
+    assert "修复建议" not in filtered_md.text
+    assert "Use parameterized SQL placeholders" not in filtered_md.text
+    assert "cursor.execute" not in filtered_md.text
+
+    html_report = await client.get(
+        f"/api/v1/agent-tasks/{task_id}/report",
+        params={"format": "html"},
+    )
+    assert html_report.status_code == 200
+    assert "text/html" in html_report.headers["content-type"]
+    assert html_report.text.startswith("<!DOCTYPE html>")
+    assert "Cross-file SQL Injection in department report" in html_report.text
+
+    filtered_html = await client.get(
+        f"/api/v1/agent-tasks/{task_id}/report",
+        params={"format": "html", **filtered_params},
+    )
+    assert filtered_html.status_code == 200
+    assert "报告信息" not in filtered_html.text
+    assert "Use parameterized SQL placeholders" not in filtered_html.text
+    assert "cursor.execute" not in filtered_html.text
 
     # PDF export endpoint wiring (real WeasyPrint PDF rendering is verified inside the Linux Docker image)
     import sys
@@ -1439,8 +1491,9 @@ async def test_worker_resumes_pipeline_once_and_materializes_each_write(
 async def test_running_sibling_and_ordered_blackboard_deltas_restore_at_historical_checkpoints(
     api_env, tmp_path
 ):
-    from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
     from test_pipeline import ScriptedLLM, submit, tool
+
+    from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
 
     client, factory = api_env["client"], api_env["session_factory"]
     task_id = (

@@ -63,7 +63,25 @@ class LLMService:
         """
         self._config: LLMConfig | None = None
         self._user_config = user_config or {}
-        self.adapter_factory: Callable[[LLMConfig], BaseLLMAdapter] = LLMFactory.create_adapter
+        self._owned_adapter: BaseLLMAdapter | None = None
+        self.adapter_factory: Callable[[LLMConfig], BaseLLMAdapter] = self._default_adapter
+
+    def _default_adapter(self, config: LLMConfig) -> BaseLLMAdapter:
+        """One adapter per service instance; callers close it when the task finishes."""
+        if self._owned_adapter is None:
+            try:
+                self._owned_adapter = LLMFactory.create_adapter(config, use_cache=False)
+            except TypeError as exc:
+                # Compatibility with tests/custom factories that accept only the config.
+                if "use_cache" not in str(exc):
+                    raise
+                self._owned_adapter = LLMFactory.create_adapter(config)
+        return self._owned_adapter
+
+    async def close(self) -> None:
+        if self._owned_adapter is not None:
+            adapter, self._owned_adapter = self._owned_adapter, None
+            await adapter.close()
 
     def get_agent_timeout_config(self) -> dict[str, int]:
         """
@@ -1068,9 +1086,10 @@ Please analyze the following code:
         rules = None
 
         if db_session:
-            from app.models.prompt_template import PromptTemplate
             from sqlalchemy.future import select
             from sqlalchemy.orm import selectinload
+
+            from app.models.prompt_template import PromptTemplate
 
             # 获取提示词模板
             if prompt_template_id:

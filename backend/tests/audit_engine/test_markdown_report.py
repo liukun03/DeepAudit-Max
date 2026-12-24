@@ -7,6 +7,8 @@ from app.models.agent_task import (
     VerificationTier,
 )
 from app.services.audit_engine.persistence import build_json_report, build_markdown_report
+from app.services.audit_engine.report_html import build_html_report
+from app.services.report_options import ReportOptions, apply_json_report_options
 
 
 def _task(**overrides) -> AgentTask:
@@ -244,3 +246,107 @@ def test_json_report_preserves_task_note_metadata():
 
     report_without_note = build_json_report(_task(error_message=None), "Example", [])
     assert report_without_note["report_metadata"]["task_note"] is None
+
+
+def test_markdown_and_json_report_options_apply_consistently():
+    finding = _finding(
+        title="SQL injection",
+        file_path="src/api.py",
+        line_start=12,
+        description="Detailed explanation.",
+        suggestion="Use parameterized queries.",
+        fix_code="- query(raw)\n+ query('?')",
+        code_snippet="query(raw)",
+        evidence_chain=[
+            {
+                "step": 1,
+                "role": "source",
+                "file_path": "src/api.py",
+                "line_start": 8,
+                "symbol": "req.query",
+                "explanation": "Input enters handler.",
+                "code_snippet": "raw = request.args['q']",
+            }
+        ],
+    )
+    task = _task(error_message="Task note")
+    options = ReportOptions(
+        include_code_snippets=False,
+        include_remediation=False,
+        include_metadata=False,
+        compact=True,
+    )
+    markdown = build_markdown_report(task, "Project", [finding], options=options)
+    assert "## 报告信息" not in markdown
+    assert "任务 ID" not in markdown
+    assert "- **主位置**" not in markdown
+    assert "修复建议" not in markdown
+    assert "修复补丁" not in markdown
+    assert "query(raw)" not in markdown.split("漏洞说明")[1]
+    assert "raw = request.args" not in markdown
+    assert "\n\n\n" not in markdown
+
+    document = apply_json_report_options(build_json_report(task, "Project", [finding]), options)
+    assert "report_metadata" not in document
+    assert set(document["summary"]) <= {
+        "security_score",
+        "total_findings",
+        "verified_findings",
+        "findings_rejected_fp",
+        "slices_total",
+        "slices_completed",
+        "signals_total",
+        "signals_triaged",
+        "severity_distribution",
+    }
+    payload = document["findings"][0]
+    for field in ("id", "file_path", "line_start", "suggestion", "fix_code", "code_snippet"):
+        assert field not in payload
+    assert "code_snippet" not in payload["evidence_chain"][0]
+    assert "file_path" not in payload["evidence_chain"][0]
+    assert payload["evidence_chain"][0]["explanation"] == "Input enters handler."
+
+
+def test_html_report_escapes_untrusted_values_and_applies_options():
+    finding = _finding(
+        title="<script>alert(1)</script> & injection",
+        description="Body <b>bold</b> & <img src=x onerror=alert(1)>",
+        file_path="src/<unsafe>.py",
+        line_start=7,
+        suggestion="<script>fix()</script>",
+        fix_code="<script>patch()</script>",
+        code_snippet="<script>snippet()</script>",
+        evidence_chain=[
+            {
+                "step": 1,
+                "role": "source",
+                "file_path": "src/<unsafe>.py",
+                "line_start": 3,
+                "symbol": "req<query>",
+                "explanation": "explain <b>it</b>",
+                "code_snippet": "<script>chain()</script>",
+            }
+        ],
+    )
+    html = build_html_report(_task(error_message="<script>note</script>"), "Proj <x>", [finding])
+    assert html.startswith("<!DOCTYPE html>")
+    assert "<script" not in html and "<img" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "&lt;b&gt;bold&lt;/b&gt;" in html
+    assert "Proj &lt;x&gt;" in html
+
+    filtered = build_html_report(
+        _task(),
+        "Proj",
+        [finding],
+        options=ReportOptions(
+            include_code_snippets=False,
+            include_remediation=False,
+            include_metadata=False,
+        ),
+    )
+    assert "报告信息" not in filtered
+    assert "修复建议" not in filtered
+    assert "snippet()" not in filtered
+    assert "chain()" not in filtered
+    assert "fix()" not in filtered

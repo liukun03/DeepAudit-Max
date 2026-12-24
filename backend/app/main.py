@@ -4,12 +4,12 @@ import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy import event, func, inspect, or_, select, update
+from sqlalchemy import event, func, inspect, or_, select, text, update
 
 from app.api.v1.api import api_router
-from app.core.config import settings
+from app.core.config import cors_allowed_origins, is_queue_execution_mode, settings
 from app.db.init_db import init_db
 from app.db.session import AsyncSessionLocal
 from app.models.agent_task import AgentTask
@@ -59,8 +59,10 @@ async def check_agent_services():
 
         import redis
 
-        redis_url = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
-        r = redis.from_url(redis_url, password=os.environ.get("REDIS_PASSWORD") or None)
+        redis_url = settings.REDIS_URL or os.environ.get("REDIS_URL", "redis://localhost:6379/0")
+        r = redis.from_url(
+            redis_url, password=settings.REDIS_PASSWORD or os.environ.get("REDIS_PASSWORD") or None
+        )
         r.ping()
         logger.info("  - Redis 服务可用")
     except ImportError:
@@ -174,9 +176,12 @@ async def lifespan(app: FastAPI):
     async with AsyncSessionLocal() as db, worker_presence(db) as first_worker:
         await init_db(db)
         await load_runtime_model_allowed_endpoints(db)
-        await recover_interrupted_v2_tasks(db, first_worker=first_worker)
-        if first_worker:
-            await recover_interrupted_instant_analyses(db)
+        if is_queue_execution_mode():
+            logger.info("任务执行模式: queue（由 Worker 进程负责恢复与执行）")
+        else:
+            await recover_interrupted_v2_tasks(db, first_worker=first_worker)
+            if first_worker:
+                await recover_interrupted_instant_analyses(db)
         await _log_startup_services()
         try:
             yield
@@ -212,11 +217,13 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Configure CORS - Allow all origins in development
+# CORS is disabled by default: Vite (dev) and nginx (prod) proxy /api on the same origin.
+# Configure CORS_ALLOWED_ORIGINS explicitly for separate-origin deployments. Bearer tokens
+# do not require credentialed CORS.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # In production, replace with specific frontend URL
-    allow_credentials=True,
+    allow_origins=cors_allowed_origins(),
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
     expose_headers=[
@@ -233,6 +240,16 @@ app.include_router(api_router, prefix=settings.API_V1_STR)
 @app.get("/health")
 async def health_check():
     return {"status": "ok"}
+
+
+@app.get("/health/ready")
+async def readiness_check():
+    try:
+        async with AsyncSessionLocal() as db:
+            await db.execute(text("SELECT 1"))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="数据库不可用") from exc
+    return {"status": "ready"}
 
 
 @app.get("/")

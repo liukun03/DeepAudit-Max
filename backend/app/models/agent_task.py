@@ -72,6 +72,11 @@ class AuditProfile:
     DEEP = "deep"
 
 
+class AnalysisMode:
+    AGENT_AUDIT = "agent_audit"
+    FILE_SCAN = "file_scan"
+
+
 class VerificationTier:
     TIER_A_POC = "tier_a_poc"
     TIER_B_SCRIPT = "tier_b_script"
@@ -98,6 +103,13 @@ class AgentTask(Base):
     name = Column(String(255), nullable=True)
     description = Column(Text, nullable=True)
     task_type = Column(String(50), default="agent_audit")
+    analysis_mode = Column(
+        String(20),
+        nullable=False,
+        default=AnalysisMode.AGENT_AUDIT,
+        server_default=AnalysisMode.AGENT_AUDIT,
+        index=True,
+    )
 
     # 任务配置
     audit_scope = Column(JSON, nullable=True)  # 审计范围配置
@@ -111,6 +123,10 @@ class AgentTask(Base):
 
     # 排除模式
     exclude_patterns = Column(JSON, nullable=True)
+
+    # 文件级快速扫描可选规则集/提示词模板
+    rule_set_id = Column(String(36), nullable=True)
+    prompt_template_id = Column(String(36), nullable=True)
 
     # 文件范围
     target_files = Column(JSON, nullable=True)  # 指定扫描的文件列表
@@ -237,6 +253,9 @@ class AgentTask(Base):
             return 100.0
         if self.status in [AgentTaskStatus.FAILED, AgentTaskStatus.CANCELLED]:
             return 0.0
+        if self.analysis_mode == AnalysisMode.FILE_SCAN and (self.total_files or 0) > 0:
+            completed = max(0, self.analyzed_files or 0)
+            return min(99.0, completed * 100.0 / self.total_files)
 
         phase_ranges = {
             AgentTaskPhase.PLANNING: (0, 5),
@@ -267,6 +286,56 @@ class AgentTask(Base):
 
         start, end = phase_ranges[phase]
         return min(99.0, start + (end - start) * fraction)
+
+
+class AgentContextArtifact(Base):
+    """Content-addressed context artifact extracted from checkpoint snapshots."""
+
+    __tablename__ = "agent_context_artifacts"
+
+    id = Column(String(128), primary_key=True)
+    task_id = Column(
+        String(36), ForeignKey("agent_tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    content_hash = Column(String(64), nullable=False)
+    content = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+
+class TaskRunOutcome:
+    RUNNING = "running"
+    COMPLETED = "completed"
+    PARTIAL = "partial"
+    BUDGET_EXHAUSTED = "budget_exhausted"
+    TIMED_OUT = "timed_out"
+    FAILED = "failed"
+    CANCELLED = "cancelled"
+
+
+class AgentTaskRun(Base):
+    """Explicit execution run record for a task (one row per claimed run_id)."""
+
+    __tablename__ = "agent_task_runs"
+
+    id = Column(String(36), primary_key=True)
+    task_id = Column(
+        String(36), ForeignKey("agent_tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    worker_instance = Column(Integer, nullable=True)
+    worker_pid = Column(Integer, nullable=True)
+    status = Column(String(32), nullable=False, default="running", index=True)
+    outcome = Column(String(32), nullable=True)
+    source_fingerprint = Column(String(128), nullable=True)
+    source_revision = Column(String(64), nullable=True)
+    resume_requested = Column(Boolean, nullable=False, default=False, server_default="0")
+    auto_retry_count = Column(Integer, nullable=False, default=0, server_default="0")
+    active_duration_ms = Column(Integer, nullable=False, default=0, server_default="0")
+    started_at = Column(DateTime(timezone=True), server_default=func.now())
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
+
+    task = relationship("AgentTask", backref="runs")
 
 
 class AgentEventType:

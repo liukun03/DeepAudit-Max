@@ -63,6 +63,25 @@ def database(tmp_path, monkeypatch):
         engine.dispose()
 
 
+def add_current_agent_columns(engine):
+    # The historical V2 snapshot predates columns added for later features; the ORM in these
+    # migration tests reflects the current model, so supply those columns on the test database.
+    with engine.begin() as conn:
+        conn.exec_driver_sql(
+            "ALTER TABLE agent_tasks ADD COLUMN analysis_mode VARCHAR(20) "
+            "NOT NULL DEFAULT 'agent_audit'"
+        )
+        conn.exec_driver_sql("ALTER TABLE agent_tasks ADD COLUMN rule_set_id VARCHAR(36)")
+        conn.exec_driver_sql("ALTER TABLE agent_tasks ADD COLUMN prompt_template_id VARCHAR(36)")
+
+
+def drop_current_agent_columns(engine):
+    with engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE agent_tasks DROP COLUMN prompt_template_id")
+        conn.exec_driver_sql("ALTER TABLE agent_tasks DROP COLUMN rule_set_id")
+        conn.exec_driver_sql("ALTER TABLE agent_tasks DROP COLUMN analysis_mode")
+
+
 def seed_v1(engine):
     metadata = sa.MetaData()
     with engine.begin() as conn:
@@ -175,6 +194,7 @@ def test_all_legacy_rows_survive_upgrade_and_downgrade(database):
         old_tables = sa.inspect(conn).get_table_names()
 
     command.upgrade(config, V2)
+    add_current_agent_columns(engine)
     with engine.connect() as conn:
         assert MigrationContext.configure(conn).get_current_revision() == V2
         assert legacy_rows(conn, tables) == before
@@ -193,6 +213,7 @@ def test_all_legacy_rows_survive_upgrade_and_downgrade(database):
         assert event["sequence"] == 7 and event["type"] == "finding_verified"
         assert event["agent_id"] is None and event["payload"] is None
 
+    drop_current_agent_columns(engine)
     command.downgrade(config, V1)
     with engine.connect() as conn:
         inspector = sa.inspect(conn)
@@ -212,6 +233,7 @@ def test_v2_records_and_task_scoped_agent_ids(database):
     engine, config = database
     seed_v1(engine)
     command.upgrade(config, V2)
+    add_current_agent_columns(engine)
     evidence = [
         {
             "step": 1,
@@ -432,6 +454,7 @@ def test_failed_upgrade_preserves_008_for_retry(database):
         )
 
     command.upgrade(config, V2)
+    add_current_agent_columns(engine)
     with Session(engine) as session:
         assert {node.agent_id for node in session.get(AgentTask, "v1-task").tree_nodes} == {
             "root",

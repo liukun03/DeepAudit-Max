@@ -26,7 +26,8 @@ from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 
 from app.api import deps
-from app.core.config import settings
+from app.core.config import is_queue_execution_mode, settings
+from app.core.encryption import encrypt_sensitive_data
 from app.core.permissions import (
     ProjectPermission,
     is_system_admin,
@@ -37,6 +38,7 @@ from app.db.session import AsyncSessionLocal, get_db
 from app.models.analysis import InstantAnalysis
 from app.models.audit import AuditTask
 from app.models.project import Project
+from app.models.task_job import TaskJobKind, TaskJobPriority
 from app.models.user import User
 from app.services.archive import MAX_ARCHIVE_BYTES, ArchiveError, extract_zip
 from app.services.instant_analysis import (
@@ -46,6 +48,7 @@ from app.services.instant_analysis import (
 )
 from app.services.llm.config_profiles import LLMConfigAccessError, load_user_config_dict
 from app.services.llm.service import LLMService
+from app.services.realtime import publish_control
 from app.services.scanner import (
     ScanInputError,
     analyze_scan_file,
@@ -56,6 +59,7 @@ from app.services.scanner import (
     should_exclude,
     task_control,
 )
+from app.services.task_queue import cancel_queued_jobs, enqueue_job
 from app.services.zip_storage import is_valid_project_id, load_project_zip, save_project_zip
 from app.utils.async_utils import prepare_in_thread
 
@@ -97,6 +101,7 @@ async def process_zip_task(
 
         task_control.start_task(task_id)
         extract_dir = None
+        llm_service = None
         try:
             task.status = "running"
             task.started_at = datetime.now(UTC)
@@ -216,6 +221,11 @@ async def process_zip_task(
             task.completed_at = datetime.now(UTC)
             await db.commit()
         finally:
+            if llm_service is not None:
+                try:
+                    await llm_service.close()
+                except Exception:
+                    pass
             task_control.cleanup_task(task_id)
             # Cleanup - 只清理解压目录，不删除源ZIP文件（已持久化存储）
             if extract_dir is not None and extract_dir.exists():
@@ -287,7 +297,17 @@ async def scan_zip(
         status="pending",
         scan_config=scan_config if scan_config else "{}",
     )
+    queue_mode = is_queue_execution_mode()
     db.add(task)
+    await db.flush()
+    if queue_mode:
+        enqueue_job(
+            db,
+            kind=TaskJobKind.FAST_SCAN,
+            task_id=task.id,
+            payload={},
+            priority=TaskJobPriority.FAST_SCAN,
+        )
     await db.commit()
     await db.refresh(task)
 
@@ -301,9 +321,10 @@ async def scan_zip(
         }
 
     # Trigger Background Task - 使用持久化存储的文件路径
-    background_tasks.add_task(
-        process_zip_task, task.id, stored_zip_path, AsyncSessionLocal, user_config
-    )
+    if not queue_mode:
+        background_tasks.add_task(
+            process_zip_task, task.id, stored_zip_path, AsyncSessionLocal, user_config
+        )
 
     return {"task_id": task.id, "status": "queued"}
 
@@ -350,7 +371,17 @@ async def scan_stored_zip(
         status="pending",
         scan_config=json.dumps(scan_request.dict()) if scan_request else "{}",
     )
+    queue_mode = is_queue_execution_mode()
     db.add(task)
+    await db.flush()
+    if queue_mode:
+        enqueue_job(
+            db,
+            kind=TaskJobKind.FAST_SCAN,
+            task_id=task.id,
+            payload={},
+            priority=TaskJobPriority.FAST_SCAN,
+        )
     await db.commit()
     await db.refresh(task)
 
@@ -364,9 +395,10 @@ async def scan_stored_zip(
         }
 
     # Trigger Background Task
-    background_tasks.add_task(
-        process_zip_task, task.id, stored_zip_path, AsyncSessionLocal, user_config
-    )
+    if not queue_mode:
+        background_tasks.add_task(
+            process_zip_task, task.id, stored_zip_path, AsyncSessionLocal, user_config
+        )
 
     return {"task_id": task.id, "status": "queued"}
 
@@ -438,21 +470,38 @@ async def instant_analysis(
         prompt_template_id=req.prompt_template_id,
         llm_config_id=req.llm_config_id,
     )
+    queue_mode = is_queue_execution_mode()
     db.add(analysis)
+    await db.flush()
+    if queue_mode:
+        enqueue_job(
+            db,
+            kind=TaskJobKind.INSTANT_ANALYSIS,
+            task_id=analysis.id,
+            priority=TaskJobPriority.INSTANT_ANALYSIS,
+            payload={
+                "user_id": current_user.id,
+                "language": req.language,
+                "prompt_template_id": req.prompt_template_id,
+                "llm_config_id": req.llm_config_id,
+                "code_encrypted": encrypt_sensitive_data(req.code),
+            },
+        )
     await db.commit()
     await db.refresh(analysis)
 
-    instant_analysis_queue.enqueue(
-        InstantAnalysisPayload(
-            task_id=analysis.id,
-            user_id=current_user.id,
-            code=req.code,
-            language=req.language,
-            prompt_template_id=req.prompt_template_id,
-            llm_config_id=req.llm_config_id,
-            user_config=user_config,
+    if not queue_mode:
+        instant_analysis_queue.enqueue(
+            InstantAnalysisPayload(
+                task_id=analysis.id,
+                user_id=current_user.id,
+                code=req.code,
+                language=req.language,
+                prompt_template_id=req.prompt_template_id,
+                llm_config_id=req.llm_config_id,
+                user_config=user_config,
+            )
         )
-    )
 
     return _serialize_instant_analysis(analysis, 1, owner=current_user)
 
@@ -571,10 +620,16 @@ async def cancel_instant_analysis(
         raise HTTPException(status_code=404, detail="分析记录不存在")
 
     if analysis.status in ACTIVE_ANALYSIS_STATUSES:
-        instant_analysis_queue.cancel(analysis.id)
+        queue_mode = is_queue_execution_mode()
+        if queue_mode:
+            await cancel_queued_jobs(db, analysis.id)
+        else:
+            instant_analysis_queue.cancel(analysis.id)
         analysis.status = "cancelled"
         analysis.completed_at = datetime.now(UTC)
         await db.commit()
+        if queue_mode:
+            await publish_control(analysis.id, "cancel")
 
     return _serialize_instant_analysis(analysis, 0, owner=current_user)
 
@@ -606,7 +661,10 @@ async def delete_instant_analysis(
         )
 
     if analysis.status in ACTIVE_ANALYSIS_STATUSES:
-        instant_analysis_queue.cancel(analysis.id)
+        if is_queue_execution_mode():
+            await cancel_queued_jobs(db, analysis.id)
+        else:
+            instant_analysis_queue.cancel(analysis.id)
 
     await db.delete(analysis)
     await db.commit()
@@ -637,8 +695,12 @@ async def delete_all_instant_analyses(
             detail="存在分析中的任务，请先停止分析或等待分析结束后再清空历史记录",
         )
 
+    queue_mode = is_queue_execution_mode()
     for record in active_records:
-        instant_analysis_queue.cancel(record.id)
+        if queue_mode:
+            await cancel_queued_jobs(db, record.id)
+        else:
+            instant_analysis_queue.cancel(record.id)
 
     await db.execute(delete(InstantAnalysis).where(InstantAnalysis.user_id == current_user.id))
     await db.commit()

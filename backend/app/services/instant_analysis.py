@@ -10,11 +10,12 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.db.session import AsyncSessionLocal
 from app.models.analysis import InstantAnalysis
 from app.services.llm.service import LLMService
-from sqlalchemy import update
-from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,109 @@ class InstantAnalysisPayload:
     llm_config_id: str | None
     user_config: dict[str, Any]
     cancel_event: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+async def mark_analyzing(session_factory, payload: InstantAnalysisPayload) -> bool:
+    async with session_factory() as db:
+        record = await db.get(InstantAnalysis, payload.task_id)
+        if record is None or record.status != "queued":
+            return False
+
+        if payload.cancel_event.is_set():
+            record.status = "cancelled"
+            record.completed_at = datetime.now(UTC)
+            await db.commit()
+            return False
+
+        record.status = "analyzing"
+        record.started_at = datetime.now(UTC)
+        record.error_message = None
+        await db.commit()
+        return True
+
+
+async def mark_completed(session_factory, task_id: str, result: dict[str, Any]) -> None:
+    now = datetime.now(UTC)
+    async with session_factory() as db:
+        record = await db.get(InstantAnalysis, task_id)
+        if record is None or record.status != "analyzing":
+            return
+
+        started_at = record.started_at
+        if started_at is not None and started_at.tzinfo is None:
+            started_at = started_at.replace(tzinfo=UTC)
+        duration = (now - started_at).total_seconds() if started_at else 0.0
+
+        record.status = "completed"
+        record.analysis_result = json.dumps(result, ensure_ascii=False)
+        record.issues_count = len(result.get("issues", []))
+        record.quality_score = float(result.get("quality_score") or 0)
+        record.analysis_time = duration
+        record.completed_at = now
+        record.error_message = None
+        await db.commit()
+
+
+async def mark_failed(session_factory, task_id: str, error_message: str) -> None:
+    async with session_factory() as db:
+        record = await db.get(InstantAnalysis, task_id)
+        if record is None or record.status not in ACTIVE_ANALYSIS_STATUSES:
+            return
+
+        record.status = "failed"
+        record.error_message = error_message[:1000]
+        record.completed_at = datetime.now(UTC)
+        await db.commit()
+
+
+async def mark_cancelled(session_factory, task_id: str) -> None:
+    async with session_factory() as db:
+        record = await db.get(InstantAnalysis, task_id)
+        if record is None or record.status not in ACTIVE_ANALYSIS_STATUSES:
+            return
+
+        record.status = "cancelled"
+        record.completed_at = datetime.now(UTC)
+        await db.commit()
+
+
+async def execute_instant_payload(session_factory, payload: InstantAnalysisPayload) -> None:
+    """Execute one instant analysis payload from memory or from the durable worker queue."""
+    llm_service: LLMService | None = None
+    try:
+        if not await mark_analyzing(session_factory, payload):
+            return
+
+        llm_service = LLMService(user_config=payload.user_config)
+        async with session_factory() as db:
+            analyzer = await llm_service.prepare_code_analysis(
+                db,
+                rule_set_id=None,
+                prompt_template_id=payload.prompt_template_id,
+                use_default_template=True,
+            )
+
+        if payload.cancel_event.is_set():
+            await mark_cancelled(session_factory, payload.task_id)
+            return
+
+        result = await analyzer(payload.code, payload.language)
+        if payload.cancel_event.is_set():
+            await mark_cancelled(session_factory, payload.task_id)
+            return
+
+        await mark_completed(session_factory, payload.task_id, result)
+    except asyncio.CancelledError:
+        await asyncio.shield(mark_cancelled(session_factory, payload.task_id))
+    except Exception as exc:
+        logger.warning("Instant analysis %s failed: %s", payload.task_id, exc)
+        await mark_failed(session_factory, payload.task_id, str(exc))
+    finally:
+        if llm_service is not None:
+            try:
+                await llm_service.close()
+            except Exception:
+                logger.warning("Could not close instant analysis LLM adapter", exc_info=True)
 
 
 class InstantAnalysisQueue:
@@ -110,94 +214,19 @@ class InstantAnalysisQueue:
         self._drain()
 
     async def _execute(self, payload: InstantAnalysisPayload) -> None:
-        try:
-            if not await self._mark_analyzing(payload):
-                return
-
-            llm_service = LLMService(user_config=payload.user_config)
-            async with self._session_factory() as db:
-                analyzer = await llm_service.prepare_code_analysis(
-                    db,
-                    rule_set_id=None,
-                    prompt_template_id=payload.prompt_template_id,
-                    use_default_template=True,
-                )
-
-            if payload.cancel_event.is_set():
-                await self._mark_cancelled(payload.task_id)
-                return
-
-            result = await analyzer(payload.code, payload.language)
-            if payload.cancel_event.is_set():
-                await self._mark_cancelled(payload.task_id)
-                return
-
-            await self._mark_completed(payload.task_id, result)
-        except asyncio.CancelledError:
-            await asyncio.shield(self._mark_cancelled(payload.task_id))
-        except Exception as exc:
-            logger.warning("Instant analysis %s failed: %s", payload.task_id, exc)
-            await self._mark_failed(payload.task_id, str(exc))
+        await execute_instant_payload(self._session_factory, payload)
 
     async def _mark_analyzing(self, payload: InstantAnalysisPayload) -> bool:
-        async with self._session_factory() as db:
-            record = await db.get(InstantAnalysis, payload.task_id)
-            if record is None or record.status != "queued":
-                return False
-
-            if payload.cancel_event.is_set():
-                record.status = "cancelled"
-                record.completed_at = datetime.now(UTC)
-                await db.commit()
-                return False
-
-            record.status = "analyzing"
-            record.started_at = datetime.now(UTC)
-            record.error_message = None
-            await db.commit()
-            return True
+        return await mark_analyzing(self._session_factory, payload)
 
     async def _mark_completed(self, task_id: str, result: dict[str, Any]) -> None:
-        now = datetime.now(UTC)
-        async with self._session_factory() as db:
-            record = await db.get(InstantAnalysis, task_id)
-            if record is None or record.status != "analyzing":
-                return
-
-            started_at = record.started_at
-            if started_at is not None and started_at.tzinfo is None:
-                started_at = started_at.replace(tzinfo=UTC)
-            duration = (now - started_at).total_seconds() if started_at else 0.0
-
-            record.status = "completed"
-            record.analysis_result = json.dumps(result, ensure_ascii=False)
-            record.issues_count = len(result.get("issues", []))
-            record.quality_score = float(result.get("quality_score") or 0)
-            record.analysis_time = duration
-            record.completed_at = now
-            record.error_message = None
-            await db.commit()
+        await mark_completed(self._session_factory, task_id, result)
 
     async def _mark_failed(self, task_id: str, error_message: str) -> None:
-        async with self._session_factory() as db:
-            record = await db.get(InstantAnalysis, task_id)
-            if record is None or record.status not in ACTIVE_ANALYSIS_STATUSES:
-                return
-
-            record.status = "failed"
-            record.error_message = error_message[:1000]
-            record.completed_at = datetime.now(UTC)
-            await db.commit()
+        await mark_failed(self._session_factory, task_id, error_message)
 
     async def _mark_cancelled(self, task_id: str) -> None:
-        async with self._session_factory() as db:
-            record = await db.get(InstantAnalysis, task_id)
-            if record is None or record.status not in ACTIVE_ANALYSIS_STATUSES:
-                return
-
-            record.status = "cancelled"
-            record.completed_at = datetime.now(UTC)
-            await db.commit()
+        await mark_cancelled(self._session_factory, task_id)
 
     async def shutdown(self) -> None:
         payloads = list(self._payloads.values())

@@ -926,6 +926,7 @@ async def scan_repo_task(task_id: str, db_session_factory, user_config: dict = N
             return
 
         task_control.start_task(task_id)
+        llm_service = None
         try:
             # 1. 更新状态为运行中
             task.status = "running"
@@ -1173,4 +1174,9 @@ async def scan_repo_task(task_id: str, db_session_factory, user_config: dict = N
             task.completed_at = datetime.now(UTC)
             await db.commit()
         finally:
+            if llm_service is not None:
+                try:
+                    await llm_service.close()
+                except Exception:
+                    pass
             task_control.cleanup_task(task_id)

@@ -17,6 +17,7 @@ from app.services.runtime_monitor import (
     control_managed_container,
     enrich_sandbox_container_metadata,
 )
+from app.services.task_queue import collect_queue_overview
 
 router = APIRouter(dependencies=[Depends(deps.get_current_admin)])
 
@@ -151,6 +152,31 @@ class ActiveTaskResponse(BaseModel):
     updated_at: datetime | None = None
 
 
+class QueueLeaseOwnerResponse(BaseModel):
+    worker_id: str
+    running_jobs: int
+
+
+class QueueRunningJobResponse(BaseModel):
+    id: str
+    kind: str
+    task_id: str
+    lease_owner: str | None = None
+    lease_expires_at: datetime | None = None
+    attempts: int = 0
+    priority: int = 0
+
+
+class QueueOverviewResponse(BaseModel):
+    checked_at: datetime
+    counts: dict[str, int]
+    by_kind: dict[str, dict[str, int]]
+    oldest_queued_at: datetime | None = None
+    oldest_queued_age_seconds: float | None = None
+    lease_owners: list[QueueLeaseOwnerResponse]
+    running_jobs: list[QueueRunningJobResponse]
+
+
 class RuntimeSnapshotResponse(BaseModel):
     checked_at: datetime
     engine: EngineStatusResponse
@@ -158,6 +184,7 @@ class RuntimeSnapshotResponse(BaseModel):
     resources: RuntimeResourcesResponse
     containers: list[ManagedContainerResponse]
     services: list[ManagedContainerResponse]
+    queue: QueueOverviewResponse
     performance_windows: dict[
         Literal["24h", "7d"],
         RuntimePerformanceWindowResponse,
@@ -190,6 +217,13 @@ async def get_runtime_snapshot(
     db: AsyncSession = Depends(get_db),
 ) -> RuntimeSnapshotResponse:
     return RuntimeSnapshotResponse.model_validate(await collect_runtime_snapshot(db))
+
+
+@router.get("/queue", response_model=QueueOverviewResponse)
+async def get_queue_overview(
+    db: AsyncSession = Depends(get_db),
+) -> QueueOverviewResponse:
+    return QueueOverviewResponse.model_validate(await collect_queue_overview(db))
 
 
 @router.post(
