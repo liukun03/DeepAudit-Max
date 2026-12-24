@@ -160,9 +160,7 @@ async def read_task(
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
 
-    await require_task_view_permission(
-        db, task.project_id, current_user, detail="无权查看此任务"
-    )
+    await require_task_view_permission(db, task.project_id, current_user, detail="无权查看此任务")
 
     return task
 

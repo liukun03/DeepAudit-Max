@@ -502,9 +502,7 @@ async def get_instant_analysis_history(
     if effective_scope != "all":
         filters.append(InstantAnalysis.user_id == current_user.id)
 
-    total = int(
-        (await db.scalar(select(func.count(InstantAnalysis.id)).where(*filters))) or 0
-    )
+    total = int((await db.scalar(select(func.count(InstantAnalysis.id)).where(*filters))) or 0)
     active_result = await db.execute(
         select(InstantAnalysis.status, func.count(InstantAnalysis.id))
         .where(*filters, InstantAnalysis.status.in_(ACTIVE_ANALYSIS_STATUSES))
@@ -517,9 +515,7 @@ async def get_instant_analysis_history(
 
     query = select(InstantAnalysis).options(selectinload(InstantAnalysis.user)).where(*filters)
     capped_limit = max(1, min(limit, 200))
-    ordered_query = query.order_by(
-        InstantAnalysis.created_at.desc(), InstantAnalysis.id.desc()
-    )
+    ordered_query = query.order_by(InstantAnalysis.created_at.desc(), InstantAnalysis.id.desc())
 
     if skip is not None:
         offset = max(0, skip)
@@ -534,8 +530,10 @@ async def get_instant_analysis_history(
     rows = list(result.scalars().all())
 
     # Active tasks stay visible even when the history page is already full.
-    active_query = select(InstantAnalysis).options(selectinload(InstantAnalysis.user)).where(
-        InstantAnalysis.status.in_(ACTIVE_ANALYSIS_STATUSES)
+    active_query = (
+        select(InstantAnalysis)
+        .options(selectinload(InstantAnalysis.user))
+        .where(InstantAnalysis.status.in_(ACTIVE_ANALYSIS_STATUSES))
     )
     if effective_scope != "all":
         active_query = active_query.where(InstantAnalysis.user_id == current_user.id)

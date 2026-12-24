@@ -321,9 +321,7 @@ class TestReadProjects:
                 for project in result.json()
             )
 
-        hidden = await projects_client.get(
-            PROJECTS_URL, params={"search": "hidden-other"}
-        )
+        hidden = await projects_client.get(PROJECTS_URL, params={"search": "hidden-other"})
         assert hidden.headers["X-Total-Count"] == "0"
         assert hidden.json() == []
 

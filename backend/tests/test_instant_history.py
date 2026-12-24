@@ -118,11 +118,7 @@ async def test_instant_history_paginates_with_global_sequence_and_queue_counts(
                     language="python",
                     analysis_result="{}",
                     status=(
-                        "analyzing"
-                        if index == 11
-                        else "queued"
-                        if index == 10
-                        else "completed"
+                        "analyzing" if index == 11 else "queued" if index == 10 else "completed"
                     ),
                     created_at=datetime(2026, 1, index + 1, tzinfo=UTC),
                 )
@@ -153,9 +149,7 @@ async def test_instant_history_paginates_with_global_sequence_and_queue_counts(
     assert [row["sequence"] for row in second_page.json()] == [11, 12]
 
 
-async def test_instant_history_blocks_deleting_analyzing_records(
-    rbac_sessions, rbac_client
-):
+async def test_instant_history_blocks_deleting_analyzing_records(rbac_sessions, rbac_client):
     async with rbac_sessions() as db:
         db.add_all(
             [
@@ -190,9 +184,7 @@ async def test_instant_history_blocks_deleting_analyzing_records(
     assert blocked.status_code == 409
     assert "停止分析或等待分析结束" in blocked.json()["detail"]
 
-    blocked_clear = await rbac_client.delete(
-        "/scan/instant/history", headers=_headers("member")
-    )
+    blocked_clear = await rbac_client.delete("/scan/instant/history", headers=_headers("member"))
     assert blocked_clear.status_code == 409
     assert "停止分析或等待分析结束" in blocked_clear.json()["detail"]
 
@@ -217,9 +209,7 @@ async def test_instant_history_blocks_deleting_analyzing_records(
     )
     assert deleted_queued.status_code == 200
 
-    cleared = await rbac_client.delete(
-        "/scan/instant/history", headers=_headers("member")
-    )
+    cleared = await rbac_client.delete("/scan/instant/history", headers=_headers("member"))
     assert cleared.status_code == 200
     history = await rbac_client.get("/scan/instant/history", headers=_headers("member"))
     assert history.json() == []

@@ -134,9 +134,7 @@ async def test_instant_queue_runs_two_cancels_promotes_and_deletes(
         assert completed_row["quality_score"] == 88
         assert json.loads(completed_row["analysis_result"])["quality_score"] == 88
 
-        deleted = await rbac_client.delete(
-            f"/scan/instant/history/{tasks[0]}", headers=_headers()
-        )
+        deleted = await rbac_client.delete(f"/scan/instant/history/{tasks[0]}", headers=_headers())
         assert deleted.status_code == 200
         history = await rbac_client.get("/scan/instant/history", headers=_headers())
         assert tasks[0] not in {row["id"] for row in history.json()}
@@ -150,12 +148,8 @@ async def test_restart_marks_interrupted_instant_analyses_failed(rbac_sessions):
         db.add_all(
             [
                 InstantAnalysis(id="queued", user_id="member", language="python", status="queued"),
-                InstantAnalysis(
-                    id="running", user_id="member", language="go", status="analyzing"
-                ),
-                InstantAnalysis(
-                    id="done", user_id="member", language="java", status="completed"
-                ),
+                InstantAnalysis(id="running", user_id="member", language="go", status="analyzing"),
+                InstantAnalysis(id="done", user_id="member", language="java", status="completed"),
             ]
         )
         await db.commit()
