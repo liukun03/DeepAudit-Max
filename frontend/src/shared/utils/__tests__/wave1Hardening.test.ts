@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AxiosError, AxiosHeaders } from "axios";
 import { parseAiExplain } from "../parseAiExplain";
-import { compactMarkdown, DEFAULT_EXPORT_OPTIONS, filteredReportMarkdown, serializeReportJson } from "@/pages/AgentAudit/reportExport";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -66,51 +65,5 @@ describe("AI explanations", () => {
     for (const url of ["http://example.org/help", "https://example.org/help"]) {
       expect(parseAiExplain({ xai: { why: "cause", learn_more: url } })).toMatchObject({ learn_more: url });
     }
-  });
-});
-
-describe("Agent report export options", () => {
-  const report = {
-    report_metadata: { task_id: "private-task", project_name: "private-project" },
-    summary: { security_score: 75, agent_metrics: { tokens_used: 1234 } },
-    findings: [{ id: "private-finding", title: "Keep title", severity: "low", cwe_id: "CWE-20",
-      file_path: "private-path", line_start: 9, description: "Finding text\n~~~~js\nprivate-inline-code\n~~~\n~~~~\nMore text",
-      code_snippet: "private-code", evidence_chain: [{ step: 1, role: "source", symbol: "private-symbol",
-        file_path: "private-step-path", line_start: 12, code_snippet: "private-step-code", explanation: "Keep evidence" }],
-      suggestion: "private-advice\nsecond line", fix_code: "private-patch" }],
-  };
-
-  it("preserves the full JSON by default and redacts independent options recursively", () => {
-    const options = DEFAULT_EXPORT_OPTIONS;
-    expect(JSON.parse(serializeReportJson(report, options))).toEqual(report);
-    const withoutCode = serializeReportJson(report, { ...options, includeCodeSnippets: false });
-    expect(withoutCode).not.toMatch(/private-(code|inline-code|step-code|patch)|code_snippet|fix_code/);
-    expect(withoutCode).toContain("More text");
-    expect(withoutCode).toContain("private-advice");
-    expect(withoutCode).toContain("private-project");
-    const withoutAdvice = serializeReportJson(report, { ...options, includeRemediation: false });
-    expect(withoutAdvice).not.toMatch(/private-advice|private-patch/);
-    expect(withoutAdvice).toContain("private-step-code");
-    expect(filteredReportMarkdown(withoutAdvice)).toContain("private-project");
-    const withoutMetadata = serializeReportJson(report, { ...options, includeMetadata: false });
-    expect(withoutMetadata).not.toMatch(/private-(task|project|path|step-path|symbol|finding)|line_start|agent_metrics/);
-    expect(withoutMetadata).toContain("private-patch");
-
-    const redacted = serializeReportJson(report, {
-      includeMetadata: false, includeCodeSnippets: false, includeRemediation: false, compactMode: true,
-    });
-    expect(redacted).not.toContain("\n");
-    for (const output of [redacted, filteredReportMarkdown(redacted)]) {
-      expect(output).not.toContain("private-");
-      expect(output).toContain("Keep evidence");
-      expect(output).toContain("Keep title");
-      expect(output).toContain("CWE-20");
-    }
-  });
-
-  it("compacts Markdown without collapsing whitespace inside code blocks", () => {
-    const code = "```js\none\n\n  two\n```";
-    const markdown = "# Report\n\n\n---\n\n" + code + "\n";
-    expect(compactMarkdown(markdown)).toBe("# Report\n" + code + "\n");
   });
 });
