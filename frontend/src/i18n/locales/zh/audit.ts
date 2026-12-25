@@ -318,7 +318,7 @@ export default {
   "myAnalyses": "我的记录",
   "analysisInitiator": "发起人",
   "sequenceNumber": "序号",
-  "runningAnalysesCount": "分析中 {{count}}/{{limit}}",
+  "runningAnalysesCount": "分析中 {{count}}",
   "clearMyAnalyses": "清空我的记录",
   "exportJson": "导出 JSON",
   "exportPdf": "导出 PDF",

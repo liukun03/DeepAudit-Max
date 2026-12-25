@@ -178,3 +178,15 @@ it("blocks clearing history when failed records remain", () => {
     "仅当分析记录均为已完成、已停止或已暂停状态时才可清空历史；请先停止排队或分析中的任务",
   );
 });
+
+it("hides the analyzing badge at zero and shows only the running count when positive", () => {
+  renderPanel(1, 0, []);
+  expect(screen.queryByText(/分析中/)).toBeNull();
+
+  cleanup();
+  renderPanel(1, 1, [{ ...record(1), status: "analyzing" as const }], {
+    analyzingCount: 3,
+  });
+  expect(screen.getByText("分析中 3")).toBeVisible();
+  expect(screen.queryByText("分析中 3/2")).toBeNull();
+});

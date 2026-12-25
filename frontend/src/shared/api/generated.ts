@@ -980,12 +980,14 @@ export interface SystemSettingsResponse {
   publicRegistrationEnabled: boolean;
   registrationApprovalRequired: boolean;
   modelAllowedEndpoints: Array<string>;
+  instantAnalysisMaxConcurrentPerProfile: number;
 }
 
 export interface SystemSettingsUpdate {
   publicRegistrationEnabled?: boolean | null;
   registrationApprovalRequired?: boolean | null;
   modelAllowedEndpoints?: Array<string> | null;
+  instantAnalysisMaxConcurrentPerProfile?: unknown;
 }
 
 export interface TaskSummaryResponse {
