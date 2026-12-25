@@ -238,6 +238,15 @@ class AgentTask(Base):
     checkpoints = relationship(
         "AgentCheckpoint", back_populates="task", cascade="all, delete-orphan", passive_deletes=True
     )
+    runs = relationship(
+        "AgentTaskRun", back_populates="task", cascade="all, delete-orphan", passive_deletes=True
+    )
+    context_artifacts = relationship(
+        "AgentContextArtifact",
+        back_populates="task",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     @property
     def llm_config_id(self) -> str | None:
@@ -302,6 +311,8 @@ class AgentContextArtifact(Base):
     content = Column(Text, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
+    task = relationship("AgentTask", back_populates="context_artifacts")
+
 
 class TaskRunOutcome:
     RUNNING = "running"
@@ -336,7 +347,7 @@ class AgentTaskRun(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
-    task = relationship("AgentTask", backref="runs")
+    task = relationship("AgentTask", back_populates="runs")
 
 
 class AgentEventType:

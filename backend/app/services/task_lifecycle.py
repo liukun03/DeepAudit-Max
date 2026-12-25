@@ -12,9 +12,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import is_queue_execution_mode
 from app.models.agent_task import (
     AgentCheckpoint,
+    AgentContextArtifact,
     AgentEvent,
     AgentFinding,
     AgentTask,
+    AgentTaskRun,
     AgentTaskStatus,
     AgentTreeNode,
     AnalysisMode,
@@ -275,6 +277,8 @@ class TaskLifecycleService:
             await cancel_queued_jobs(db, task.id)
         # Remove referencing rows before slices/signals and avoid relying on FK cascades.
         for model in (
+            AgentTaskRun,
+            AgentContextArtifact,
             AgentTreeNode,
             AgentCheckpoint,
             AgentEvent,
