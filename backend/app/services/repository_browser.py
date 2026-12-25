@@ -11,7 +11,6 @@ from typing import Any
 from urllib.parse import quote, urljoin, urlparse
 
 import httpx
-
 from app.core.config import settings
 from app.services.git_ssh_service import (
     CheckoutFile,
