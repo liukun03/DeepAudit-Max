@@ -1,6 +1,6 @@
 /**
  * Splash Screen Component
- * Classic cyberpunk terminal aesthetic upgraded for QZAUDIT v4.0.0
+ * Classic cyberpunk terminal aesthetic upgraded for QZAUDIT v5.0.0
  */
 
 import { useState, useEffect, useRef, useCallback } from "react";

@@ -1,5 +1,5 @@
 > [!NOTE]
-> Archived design for the earlier engine. See the [DeepAudit v4.0.0 production architecture](AGENT_AUDIT_ARCHITECTURE.md) for the current implementation.
+> Archived design for the earlier engine. See the [DeepAudit v5.0.0 production architecture](AGENT_AUDIT_ARCHITECTURE.md) for the current implementation.
 
 # DeepAudit: System Architecture for Academic Paper
 

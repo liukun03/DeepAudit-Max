@@ -1,4 +1,4 @@
-# DeepAudit v4.0.0 Agent 部署验收清单
+# DeepAudit v5.0.0 Agent 部署验收清单
 
 ## 基础服务与密钥
 

@@ -790,7 +790,7 @@ wheels = [
 
 [[package]]
 name = "deepaudit-backend"
-version = "4.0.5"
+version = "5.0.0"
 source = { editable = "." }
 dependencies = [
     { name = "alembic" },

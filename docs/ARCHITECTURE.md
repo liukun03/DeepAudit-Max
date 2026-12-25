@@ -1,4 +1,4 @@
-# DeepAudit v4.0.0 系统架构
+# DeepAudit v5.0.0 系统架构
 
 一次 Agent 审计从项目所有者选择仓库或 ZIP 开始。FastAPI 创建任务，审计引擎建立源码索引并分配切片，PostgreSQL 保存证据、进度和事件。终端工作台可以在任务执行中订阅事件，也可以在任务结束后重新打开同一份记录。
 
@@ -13,7 +13,7 @@
 | LLM 服务 | 解析用户和部署配置，选择适配器。网关按任务预算记录输入、输出、缓存命中和可用的费用数据 | [模型服务](../backend/app/services/llm/)、[调用网关](../backend/app/services/audit_engine/runtime/gateway.py) |
 | Docker 沙箱 | 离线运行 SAST、语言服务及相关回归测试。按项目语言和引擎模式选择任务镜像 | [沙箱管理](../backend/app/services/audit_engine/sandbox/)、[镜像构建](../docker/sandbox/) |
 
-产品版本为 **v4.0.0**，新任务在数据库中标记为 `engine_version="v2"`，**V3** 是终端工作台的界面名称。
+产品版本为 **v5.0.0**，新任务在数据库中标记为 `engine_version="v2"`，**V3** 是终端工作台的界面名称。
 
 ## 索引、持久化与恢复
 

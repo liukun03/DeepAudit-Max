@@ -87,7 +87,7 @@ export default {
   "effort_none": "无",
   "effort_xhigh": "极高 (xhigh)",
   "elapsed": "耗时:",
-  "engineTimeouts": "v4.0.0 引擎使用 LLM 请求、子 Agent 和工具超时。整个任务的超时在创建任务时设置。",
+  "engineTimeouts": "v5.0.0 引擎使用 LLM 请求、子 Agent 和工具超时。整个任务的超时在创建任务时设置。",
   "enterARepositoryUrl": "请输入仓库URL",
   "enterYourApiKey": "输入你的 API Key",
   "envConfigured": "LLM 已配置 (环境变量)",

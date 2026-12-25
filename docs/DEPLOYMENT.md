@@ -1,4 +1,4 @@
-# DeepAudit v4.0.0 部署指南
+# DeepAudit v5.0.0 部署指南
 
 生产 Compose 使用预构建镜像，源码 Compose 在本机构建前后端和基础沙箱。两种方式都使用 PostgreSQL 15 和 Redis 7，并会在 API 启动前执行 Alembic 迁移。
 

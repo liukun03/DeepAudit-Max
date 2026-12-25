@@ -2,6 +2,42 @@
 
 All notable changes to this project will be documented in this file.
 
+## [5.0.0] - 2026-12-25
+
+### Added
+
+- Durable PostgreSQL task queue and standalone Worker (`app.worker`, `task_jobs`) with leasing and recovery, task priorities, reserved interactive capacity, per-profile concurrency slots, retention cleanup, and administrator queue monitoring.
+- File-level fast scan mode (`analysis_mode=file_scan`) on the unified AgentTask model, including rule sets, prompt templates, unified findings, reports, and rescan lifecycle.
+- Persisted and queued instant analysis with searchable history, server-rendered reports, and guarded deletion of terminal records.
+- Multiple private/public LLM configuration profiles with per-user defaults, model discovery, editable endpoint allowlist, and OpenAI-compatible URL normalization.
+- Administrator Runtime Monitor with service, container, queue, resource, active-task and trend views, database health checks, and managed container controls.
+- Registration approval workflow, username/employee-ID login, optional email accounts, password change tracking, and expanded personal/system settings.
+- Server-rendered Markdown, HTML, JSON and PDF audit report exports with shared export options and UI-language localization.
+- Generated frontend TypeScript API definitions from OpenAPI, CNY cost estimates, searchable/paginated task and project views, and OWASP Top 10:2025 as the default rule set.
+- Project management cards with audit task count, findings count, and average quality score for each project.
+
+### Changed
+
+- Unified all audit workflows on the AgentTask model and removed the legacy `audit_tasks` / `audit_issues` stack, legacy task endpoints, and legacy task pages.
+- Added explicit task-run outcomes, content-addressed context artifacts, 64-bit Worker instance identifiers, unique project memberships, and incremental persistence improvements for events, checkpoints, and blackboard updates.
+- Reorganized system and personal settings, defaulted the frontend to system appearance, compacted management and history views, and replaced pixel fonts with Inter and JetBrains Mono.
+- Project names are trimmed and limited to 100 characters in create/edit forms and API validation, with repository projects requiring a non-empty repository URL.
+- Standardized QZAUDIT sandbox image naming and runtime identities.
+
+### Fixed
+
+- Normalized OpenAI-compatible base URLs, including automatic `/v1` handling, and switched Ollama to its OpenAI-compatible API.
+- Hardened task deletion to cascade child runs, events, checkpoints and context artifacts while protecting active queue jobs and restricting instant-analysis deletion to terminal records.
+- Prevented ZIP extraction from following links or special entries, handled scanner cancellation during database refresh, and aligned task visibility and project member lookup permissions.
+- Added a headless-browser fallback when WeasyPrint system libraries are unavailable, improved autofilled login submission, and polished audit localization, report rendering, and error recovery.
+
+### Breaking Changes & Upgrade Notes
+
+- Back up PostgreSQL before upgrading. Migration `026_drop_legacy_audit_tables` permanently removes legacy `audit_tasks` and `audit_issues` data; export any required historical records first.
+- The legacy audit task API and pages are removed. Use the unified AgentTask and file-scan workflows instead.
+- Compose production deployments now run a dedicated `worker` service and a one-shot `db-migrate` job. The API runs with `TASK_EXECUTION_MODE=queue` and `RUN_MIGRATIONS=false`; keep the existing persistent `SECRET_KEY` and configure Worker concurrency as needed.
+- For source deployments, run `alembic upgrade head` through migration `028_task_job_resource_slots` before starting the API and a separate `python -m app.worker` process. Local development defaults to `TASK_EXECUTION_MODE=embedded`.
+
 ## [4.0.5] - 2026-12-19
 
 ### Added

@@ -87,7 +87,7 @@ export default {
   "effort_none": "None",
   "effort_xhigh": "Extra High (xhigh)",
   "elapsed": "Elapsed:",
-  "engineTimeouts": "The v4.0.0 engine uses the LLM request, sub-agent, and tool timeouts. Set the overall task timeout when creating a task.",
+  "engineTimeouts": "The v5.0.0 engine uses the LLM request, sub-agent, and tool timeouts. Set the overall task timeout when creating a task.",
   "enterARepositoryUrl": "Enter a repository URL",
   "enterYourApiKey": "Enter your API key",
   "envConfigured": "LLM Configured (Server Env)",
