@@ -18,7 +18,6 @@ from app.models.task_job import TaskJobKind, TaskJobStatus
 from app.services.audit_engine.persistence import request_task_cancel, worker_presence
 from app.services.realtime import get_broker
 from app.services.sandbox_cleanup import cleanup_loop
-from app.services.scanner import task_control
 from app.services.system_settings import load_runtime_model_allowed_endpoints
 from app.services.task_execution import execute_claimed_job
 from app.services.task_queue import (
@@ -172,7 +171,6 @@ async def _control_listener(broker, stop_event: asyncio.Event, cancel_events: di
                 if event is not None:
                     event.set()
                 request_task_cancel(task_id)
-                task_control.cancel_task(task_id)
     except asyncio.CancelledError:
         raise
     except Exception as exc:

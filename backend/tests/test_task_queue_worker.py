@@ -20,7 +20,6 @@ from app.core.security import create_access_token
 from app.db.session import get_db
 from app.models.agent_task import AgentEvent, AgentTask, AgentTaskStatus
 from app.models.analysis import InstantAnalysis
-from app.models.audit import AuditTask
 from app.models.project import Project
 from app.models.task_job import TaskJob, TaskJobKind, TaskJobPriority, TaskJobStatus
 from app.models.user import User
@@ -109,7 +108,7 @@ async def test_enqueue_claim_lease_finish_and_double_claim_fencing(rbac_sessions
         assert second_row.status == TaskJobStatus.RUNNING  # running jobs rely on control cancel
 
 
-async def test_recover_expired_jobs_marks_agent_instant_and_scan_tasks(rbac_sessions):
+async def test_recover_expired_jobs_marks_agent_instant_and_file_scan_tasks(rbac_sessions):
     user, project = await _owner_project(rbac_sessions)
     now = datetime.now(UTC)
     expired = now - timedelta(minutes=5)
@@ -124,13 +123,13 @@ async def test_recover_expired_jobs_marks_agent_instant_and_scan_tasks(rbac_sess
             )
         )
         db.add(
-            AuditTask(
+            AgentTask(
                 id="scan-expired",
                 project_id=project.id,
                 created_by=user.id,
-                task_type="repository",
-                status="running",
-                scan_config="{}",
+                analysis_mode="file_scan",
+                status=AgentTaskStatus.RUNNING,
+                engine_version="v2",
             )
         )
         db.add(
@@ -143,7 +142,7 @@ async def test_recover_expired_jobs_marks_agent_instant_and_scan_tasks(rbac_sess
         )
         for kind, task_id in (
             (TaskJobKind.AGENT_AUDIT, "agent-expired"),
-            (TaskJobKind.FAST_SCAN, "scan-expired"),
+            (TaskJobKind.FILE_SCAN, "scan-expired"),
             (TaskJobKind.INSTANT_ANALYSIS, "instant-expired"),
         ):
             db.add(
@@ -165,15 +164,15 @@ async def test_recover_expired_jobs_marks_agent_instant_and_scan_tasks(rbac_sess
         agent_task = await db.get(AgentTask, "agent-expired")
         assert agent_task.status == AgentTaskStatus.FAILED
         assert "断点续跑" in agent_task.error_message
-        scan_task = await db.get(AuditTask, "scan-expired")
-        assert scan_task.status == "failed"
-        assert "服务重启导致扫描中断" in scan_task.scan_config
+        scan_task = await db.get(AgentTask, "scan-expired")
+        assert scan_task.status == AgentTaskStatus.FAILED
+        assert scan_task.error_message == "服务重启导致扫描中断，请重新扫描任务"
         instant = await db.get(InstantAnalysis, "instant-expired")
         assert instant.status == "failed"
         assert instant.error_message == INTERRUPTED_ANALYSIS_ERROR
         expected_errors = {
             "agent-expired": "服务重启导致任务中断，可点击断点续跑从最近检查点恢复",
-            "scan-expired": "服务重启导致扫描中断",
+            "scan-expired": "服务重启导致扫描中断，请重新扫描任务",
             "instant-expired": INTERRUPTED_ANALYSIS_ERROR,
         }
         for task_id, expected_error in expected_errors.items():
@@ -473,12 +472,13 @@ async def test_sandbox_cleanup_protects_active_tasks(rbac_sessions, monkeypatch)
             )
         )
         db.add(
-            AuditTask(
+            AgentTask(
                 id="active-scan",
                 project_id=project.id,
                 created_by=user.id,
-                task_type="repository",
-                status="running",
+                analysis_mode="file_scan",
+                status=AgentTaskStatus.RUNNING,
+                engine_version="v2",
             )
         )
         await db.commit()
@@ -519,26 +519,6 @@ async def test_runtime_event_frame_sequence_and_publisher_roundtrip():
     assert json.loads(json.dumps(frame, default=str))["sequence"] == 7
 
 
-async def test_queue_mode_project_scan_enqueues_fast_scan_job(queue_api_env, monkeypatch):
-    client = queue_api_env["client"]
-    project = queue_api_env["project"]
-    monkeypatch.setattr(projects, "scan_repo_task", AsyncMock())
-    response = await client.post(
-        f"/api/v1/projects/{project.id}/scan",
-        json={},
-    )
-    assert response.status_code == 200, response.text
-    task_id = response.json()["task_id"]
-    async with queue_api_env["sessions"]() as db:
-        jobs = (await db.scalars(select(TaskJob).where(TaskJob.task_id == task_id))).all()
-        assert len(jobs) == 1
-        assert jobs[0].kind == TaskJobKind.FAST_SCAN
-        assert jobs[0].status == TaskJobStatus.QUEUED
-        task = await db.get(AuditTask, task_id)
-        assert task.status == "pending"
-    projects.scan_repo_task.assert_not_called()
-
-
 async def test_worker_agent_handler_passes_resume_payload(queue_api_env, monkeypatch):
     job = TaskJob(
         id="job-agent",
@@ -559,10 +539,7 @@ async def test_worker_control_listener_sets_cancel_event_and_broadcasts(monkeypa
     cancel_events = {"task-cancel": asyncio.Event()}
     calls = []
     monkeypatch.setattr(
-        worker_module, "request_task_cancel", lambda task_id: calls.append(("agent", task_id))
-    )
-    monkeypatch.setattr(
-        worker_module.task_control, "cancel_task", lambda task_id: calls.append(("scan", task_id))
+        worker_module, "request_task_cancel", lambda task_id: calls.append(task_id)
     )
     listener = asyncio.create_task(
         worker_module._control_listener(broker, stop_event, cancel_events)
@@ -575,8 +552,7 @@ async def test_worker_control_listener_sets_cancel_event_and_broadcasts(monkeypa
                 break
             await asyncio.sleep(0.01)
         assert cancel_events["task-cancel"].is_set()
-        assert ("agent", "task-cancel") in calls
-        assert ("scan", "task-cancel") in calls
+        assert calls == ["task-cancel"]
     finally:
         stop_event.set()
         listener.cancel()
@@ -619,20 +595,20 @@ def test_cors_origins_are_explicit_configuration(monkeypatch):
     assert core_config.cors_allowed_origins() == []
 
 
-async def test_failed_fast_scan_job_reconciles_audit_task_status(rbac_sessions, monkeypatch):
+async def test_failed_file_scan_job_reconciles_agent_task_status(rbac_sessions, monkeypatch):
     user, project = await _owner_project(rbac_sessions)
     async with rbac_sessions() as db:
         db.add(
-            AuditTask(
+            AgentTask(
                 id="scan-fail",
                 project_id=project.id,
                 created_by=user.id,
-                task_type="repository",
-                status="pending",
-                scan_config="{}",
+                analysis_mode="file_scan",
+                status=AgentTaskStatus.PENDING,
+                engine_version="v2",
             )
         )
-        enqueue_job(db, kind=TaskJobKind.FAST_SCAN, task_id="scan-fail")
+        enqueue_job(db, kind=TaskJobKind.FILE_SCAN, task_id="scan-fail")
         await db.commit()
 
     async def fake_execute(job, session_factory, cancel_event):
@@ -643,9 +619,9 @@ async def test_failed_fast_scan_job_reconciles_audit_task_status(rbac_sessions, 
     assert await worker_module.run_worker_once(rbac_sessions, worker_id="worker-fail") is True
 
     async with rbac_sessions() as db:
-        task = await db.get(AuditTask, "scan-fail")
-        assert task.status == "failed"
-        assert "配置加载失败" in task.scan_config
+        task = await db.get(AgentTask, "scan-fail")
+        assert task.status == AgentTaskStatus.FAILED
+        assert task.error_message == "配置加载失败"
         job = await db.scalar(select(TaskJob).where(TaskJob.task_id == "scan-fail"))
         assert job.status == TaskJobStatus.FAILED
         assert "配置加载失败" in job.last_error
@@ -660,8 +636,8 @@ async def test_claim_next_job_orders_by_priority_and_filters_kinds(rbac_sessions
             task_id="agent-p",
             priority=TaskJobPriority.AGENT_AUDIT,
         )
-        fast = enqueue_job(
-            db, kind=TaskJobKind.FAST_SCAN, task_id="fast-p", priority=TaskJobPriority.FAST_SCAN
+        scan = enqueue_job(
+            db, kind=TaskJobKind.FILE_SCAN, task_id="scan-p", priority=TaskJobPriority.FILE_SCAN
         )
         instant = enqueue_job(
             db,
@@ -669,7 +645,7 @@ async def test_claim_next_job_orders_by_priority_and_filters_kinds(rbac_sessions
             task_id="instant-p",
             priority=TaskJobPriority.INSTANT_ANALYSIS,
         )
-        for offset, job in enumerate((agent, fast, instant)):
+        for offset, job in enumerate((agent, scan, instant)):
             job.created_at = now - timedelta(seconds=10) + timedelta(seconds=offset)
             job.available_at = now - timedelta(seconds=10)
         await db.commit()
@@ -679,7 +655,7 @@ async def test_claim_next_job_orders_by_priority_and_filters_kinds(rbac_sessions
     second = await claim_next_job(rbac_sessions, "worker-p", kinds=(TaskJobKind.AGENT_AUDIT,))
     assert second is not None and second.task_id == "agent-p"
     third = await claim_next_job(rbac_sessions, "worker-p")
-    assert third is not None and third.task_id == "fast-p"
+    assert third is not None and third.task_id == "scan-p"
     assert await claim_next_job(rbac_sessions, "worker-p", kinds=()) is None
 
 
@@ -764,6 +740,53 @@ async def test_recover_expired_jobs_requeues_instant_and_resumes_agent(rbac_sess
         instant_job = await db.get(TaskJob, "job-instant-retry")
         assert instant_job.status == TaskJobStatus.QUEUED
         assert instant_job.lease_owner is None
+
+
+async def test_recover_expired_jobs_retries_file_scan_with_remaining_attempts(rbac_sessions):
+    user, project = await _owner_project(rbac_sessions)
+    now = datetime.now(UTC)
+    async with rbac_sessions() as db:
+        db.add(
+            AgentTask(
+                id="scan-retry",
+                project_id=project.id,
+                created_by=user.id,
+                analysis_mode="file_scan",
+                status=AgentTaskStatus.RUNNING,
+                engine_version="v2",
+            )
+        )
+        db.add(
+            TaskJob(
+                id="job-scan-retry",
+                kind=TaskJobKind.FILE_SCAN,
+                task_id="scan-retry",
+                status=TaskJobStatus.RUNNING,
+                attempts=1,
+                lease_owner="dead-worker",
+                lease_expires_at=now - timedelta(minutes=5),
+            )
+        )
+        await db.commit()
+
+    import app.core.config as core_config
+
+    original_backoff = core_config.settings.WORKER_RETRY_BACKOFF_SECONDS
+    core_config.settings.WORKER_RETRY_BACKOFF_SECONDS = 0
+    try:
+        assert await recover_expired_jobs(rbac_sessions, now=now) == 1
+    finally:
+        core_config.settings.WORKER_RETRY_BACKOFF_SECONDS = original_backoff
+
+    async with rbac_sessions() as db:
+        task = await db.get(AgentTask, "scan-retry")
+        assert task.status == AgentTaskStatus.RUNNING
+        assert task.error_message is None
+        job = await db.get(TaskJob, "job-scan-retry")
+        assert job.status == TaskJobStatus.QUEUED
+        assert job.payload == {}
+        assert job.lease_owner is None
+        assert "retry scheduled" in job.last_error
 
 
 async def test_recover_expired_jobs_marks_completed_task_job_succeeded(rbac_sessions):
@@ -856,10 +879,10 @@ async def test_admin_queue_overview_endpoint_requires_admin_and_returns_stats(
         db.add(
             TaskJob(
                 id="endpoint-q",
-                kind=TaskJobKind.FAST_SCAN,
+                kind=TaskJobKind.FILE_SCAN,
                 task_id="task-e",
                 status=TaskJobStatus.QUEUED,
-                priority=TaskJobPriority.FAST_SCAN,
+                priority=TaskJobPriority.FILE_SCAN,
                 available_at=now,
                 created_at=now,
             )
@@ -884,7 +907,7 @@ async def test_admin_queue_overview_endpoint_requires_admin_and_returns_stats(
     assert response.status_code == 200, response.text
     payload = response.json()
     assert payload["counts"]["queued"] == 1
-    assert payload["by_kind"][TaskJobKind.FAST_SCAN]["queued"] == 1
+    assert payload["by_kind"][TaskJobKind.FILE_SCAN]["queued"] == 1
 
 
 async def test_queue_mode_file_scan_creates_unified_agent_task_and_job(queue_api_env):
@@ -916,4 +939,4 @@ async def test_queue_mode_file_scan_creates_unified_agent_task_and_job(queue_api
         job = await db.scalar(select(TaskJob).where(TaskJob.task_id == task.id))
         assert job is not None
         assert job.kind == TaskJobKind.FILE_SCAN
-        assert job.priority == TaskJobPriority.FAST_SCAN
+        assert job.priority == TaskJobPriority.FILE_SCAN

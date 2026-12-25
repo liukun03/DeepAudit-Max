@@ -2,13 +2,10 @@
 
 from __future__ import annotations
 
-import json
 import logging
-from datetime import UTC, datetime
 
 from app.core.encryption import decrypt_sensitive_data
 from app.models.agent_task import AgentTask
-from app.models.audit import AuditTask
 from app.models.task_job import TaskJob, TaskJobKind
 
 logger = logging.getLogger(__name__)
@@ -34,45 +31,6 @@ async def _execute_file_scan_job(job: TaskJob, session_factory, cancel_event) ->
         if task is None:
             return
     await run_file_scan_task(job.task_id, session_factory, cancel_event=cancel_event)
-
-
-async def _execute_fast_scan_job(job: TaskJob, session_factory) -> None:
-    from app.api.v1.endpoints.scan import process_zip_task
-    from app.services import scanner as scanner_module
-    from app.services.llm.config_profiles import LLMConfigAccessError, load_user_config_dict
-
-    async with session_factory() as db:
-        task = await db.get(AuditTask, job.task_id)
-        if task is None or task.status != "pending":
-            return
-        try:
-            config = json.loads(task.scan_config or "{}")
-        except (TypeError, ValueError):
-            config = {}
-        if not isinstance(config, dict):
-            config = {}
-        task_type = task.task_type
-        created_by = task.created_by
-        llm_config_id = config.get("llm_config_id")
-        try:
-            user_config = await load_user_config_dict(db, created_by, llm_config_id)
-        except LLMConfigAccessError as exc:
-            task.status = "failed"
-            task.completed_at = datetime.now(UTC)
-            scanner_module.record_scan_failure(task, str(exc))
-            await db.commit()
-            raise RuntimeError(str(exc)) from exc
-        user_config["scan_config"] = {
-            "file_paths": config.get("file_paths") or [],
-            "exclude_patterns": config.get("exclude_patterns") or [],
-            "rule_set_id": config.get("rule_set_id"),
-            "prompt_template_id": config.get("prompt_template_id"),
-        }
-
-    if task_type == "zip_upload":
-        await process_zip_task(job.task_id, "", session_factory, user_config)
-    else:
-        await scanner_module.scan_repo_task(job.task_id, session_factory, user_config)
 
 
 async def _execute_instant_job(job: TaskJob, session_factory, cancel_event) -> None:
@@ -118,8 +76,6 @@ async def execute_claimed_job(job: TaskJob, session_factory, cancel_event) -> No
         await _execute_agent_job(job)
     elif job.kind == TaskJobKind.FILE_SCAN:
         await _execute_file_scan_job(job, session_factory, cancel_event)
-    elif job.kind == TaskJobKind.FAST_SCAN:
-        await _execute_fast_scan_job(job, session_factory)
     elif job.kind == TaskJobKind.INSTANT_ANALYSIS:
         await _execute_instant_job(job, session_factory, cancel_event)
     else:

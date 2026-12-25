@@ -11,13 +11,12 @@ from app.db.base import Base
 class TaskJobKind:
     AGENT_AUDIT = "agent_audit"
     FILE_SCAN = "file_scan"
-    FAST_SCAN = "fast_scan"
     INSTANT_ANALYSIS = "instant_analysis"
 
 
 class TaskJobPriority:
     AGENT_AUDIT = 0
-    FAST_SCAN = 10
+    FILE_SCAN = 10
     INSTANT_ANALYSIS = 20
 
 

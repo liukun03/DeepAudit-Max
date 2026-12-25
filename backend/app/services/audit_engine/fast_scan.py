@@ -35,8 +35,8 @@ from app.services.git_ssh_service import GitSSHOperations
 from app.services.llm import LLMService
 from app.services.llm.service import OutputLimitError
 from app.services.realtime import TaskEventPublisher, get_broker
-from app.services.scanner import should_exclude
 from app.utils.file_extensions import get_language_from_path, is_text_file
+from app.utils.file_path_filters import should_exclude
 from app.utils.repo_utils import repository_token
 
 from .agents.orchestrator import TaskCompleteEvent

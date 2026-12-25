@@ -12,18 +12,17 @@ from uuid import uuid4
 import httpx
 import pytest
 import yaml
-from fastapi import BackgroundTasks, HTTPException, UploadFile
+from fastapi import HTTPException, UploadFile
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 # isort: split
 from app.api.v1.endpoints import database, projects, scan, ssh_keys
 from app.db.base import Base
 from app.models.agent_task import AgentTask
-from app.models.audit import AuditTask
 from app.models.project import Project
 from app.models.user import User
 from app.models.user_config import UserConfig
-from app.services import git_ssh_service, scanner, zip_storage
+from app.services import git_ssh_service, zip_storage
 from app.services.audit_engine import persistence, workspace_loader
 from app.utils import git_transport, repo_utils
 
@@ -325,16 +324,13 @@ async def test_all_project_repository_flows_validate_the_url(sessions, provider)
                 project_in=projects.ProjectUpdate(repository_url=bad),
             )
         assert invalid.value.status_code == 400
-        pending = BackgroundTasks()
         for handler, args in (
             (projects.get_project_branches, ()),
             (projects.get_project_files, ()),
-            (projects.scan_project, (pending,)),
         ):
             with pytest.raises(HTTPException) as invalid:
                 await handler(project.id, *args, db=db, current_user=owner)
             assert invalid.value.status_code == 400
-        assert not pending.tasks
 
 
 async def test_branch_and_zip_info_require_owner_or_superuser(sessions):
@@ -367,7 +363,7 @@ async def test_branch_and_zip_info_require_owner_or_superuser(sessions):
         ("admin", "personal", "personal"),
     ],
 )
-async def test_token_isolation_through_branches_files_and_scans(
+async def test_token_isolation_through_branches_and_files(
     sessions, monkeypatch, public_git_dns, provider, header, prefix, user_id, personal, expected
 ):
     origin = f"https://{provider}.com"
@@ -397,11 +393,7 @@ async def test_token_isolation_through_branches_files_and_scans(
         await db.commit()
         await projects.get_project_branches(project.id, db, user)
         await projects.get_project_files(project.id, db=db, current_user=user)
-        task = AuditTask(project_id=project.id, created_by=user.id, task_type="repository")
-        db.add(task)
-        await db.commit()
-        await scanner.scan_repo_task(task.id, sessions, {"otherConfig": config})
-    assert seen == [prefix + expected if expected is not None else None] * 3
+    assert seen == [prefix + expected if expected is not None else None] * 2
 
 
 @pytest.mark.parametrize(("user_id", "expected"), [("owner", None), ("admin", "operator")])
@@ -482,10 +474,6 @@ async def test_attachment_ownership_on_every_zip_read_and_write(sessions):
             "path"
         ] == "main.py"
 
-        # The second upload path must stamp ownership too.
-        pending = BackgroundTasks()
-        await scan.scan_zip(pending, project.id, zip_upload(), None, db, owner)
-        assert json.loads(meta_path.read_text())["owner_id"] == owner.id
         for bad_meta in ({**meta, "owner_id": "other"}, {**meta, "owner_id": None}, {}, None):
             if bad_meta is None:
                 meta_path.unlink()
@@ -493,20 +481,12 @@ async def test_attachment_ownership_on_every_zip_read_and_write(sessions):
                 meta_path.write_text(json.dumps(bad_meta))
             assert await projects.get_project_zip_info(project.id, db, admin) == {"has_file": False}
             assert await projects.get_project_files(project.id, db=db, current_user=owner) == []
-            with pytest.raises(HTTPException) as denied:
-                await scan.scan_stored_zip(project.id, BackgroundTasks(), db=db, current_user=owner)
-            assert denied.value.status_code == 400
             task_id = str(uuid4())
             try:
                 with pytest.raises(RuntimeError, match="ZIP"):
                     await workspace_loader.load_project_workspace(project, task_id)
             finally:
                 workspace_loader.cleanup_workspace(task_id)
-        # The upload was queued while authorized. Its worker must check again.
-        args = pending.tasks[0].args
-        await scan.process_zip_task(args[0], args[1], sessions, args[3])
-        task = await db.get(AuditTask, args[0])
-        assert task.status == "failed" and task.scanned_files == 0
 
 
 def backup(owner_id, **data):
@@ -566,11 +546,11 @@ async def test_import_cannot_reattach_disk_zip_but_keeps_existing_project_and_ta
                 {"id": name, "name": name, "source_type": "zip"}
                 for name in ("restored", "existing")
             ],
-            tasks=[{"id": "task", "project_id": "restored", "task_type": "zip_upload"}],
+            agent_tasks=[{"id": "task", "project_id": "restored"}],
         )
         result = await database.import_database(payload, db, owner)
-        assert result["imported"]["projects"] == result["imported"]["tasks"] == 1
-        assert (await db.get(AuditTask, "task")).project_id == "restored"
+        assert result["imported"]["projects"] == result["imported"]["agent_tasks"] == 1
+        assert (await db.get(AgentTask, "task")).project_id == "restored"
         assert await projects.get_project_zip_info("restored", db, owner) == {"has_file": False}
         assert {p.name for p in zip_storage.get_zip_storage_path().iterdir()} == {
             "existing.zip",
@@ -603,10 +583,10 @@ async def test_import_preserves_another_projects_archive_across_filename_case(se
         payload = backup(
             owner.id,
             projects=[{"id": "existing", "name": "import", "source_type": "zip"}],
-            tasks=[{"id": "task", "project_id": "existing", "task_type": "zip_upload"}],
+            agent_tasks=[{"id": "task", "project_id": "existing"}],
         )
         await database.import_database(payload, db, owner)
-        imported_id = (await db.get(AuditTask, "task")).project_id
+        imported_id = (await db.get(AgentTask, "task")).project_id
         assert (imported_id != "existing") == aliases
         assert await projects.get_project_zip_info(imported_id, db, owner) == {"has_file": False}
         assert await zip_storage.has_project_zip("Existing", other.id)

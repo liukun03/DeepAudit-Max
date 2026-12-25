@@ -27,7 +27,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.db.base import Base
 from app.models import agent_task as tables
-from app.models.audit import AuditTask
 from app.models.project import Project
 from app.models.user import User
 from app.services.audit_engine import AuditPipelineConfig, persistence, run_standalone_audit, workspace_loader
@@ -528,32 +527,55 @@ async def test_new_local_resume_survives_cleanup_of_cancelled_owner(sessions, tm
         assert (await db.get(tables.AgentTask, "task")).status == "completed"
 
 
-async def test_startup_preserves_active_and_fresh_scans(sessions):
+async def test_startup_recovers_stale_v2_tasks_and_preserves_live_runs(sessions):
     from app.main import recover_interrupted_v2_tasks
-    from app.services.scanner import task_control
 
     now = datetime.now(timezone.utc)
     old = now - timedelta(hours=1)
+    plans = {key: {"run_id": str(uuid4())} for key in ("old", "live", "stuck", "fresh", "finished")}
     async with sessions() as db:
-        for key, status, created in [("old", "running", old), ("live", "running", old),
-                                     ("stuck", "pending", old), ("fresh", "pending", now),
-                                     ("starting", "running", now), ("finished", "completed", old)]:
-            db.add(AuditTask(id=key, project_id="repo", created_by="user", task_type="zip_upload", status=status,
-                             created_at=created, started_at=created if status == "running" else None,
-                             scan_config='{"scope":"source"}'))
-        db.add(tables.AgentTask(id="stuck-v2", project_id="repo", created_by="user", status="pending", created_at=old))
+        for key, status, created, mode in [
+            ("old", "running", old, "agent_audit"),
+            ("live", "running", old, "agent_audit"),
+            ("stuck", "pending", old, "file_scan"),
+            ("fresh", "pending", now, "agent_audit"),
+            ("finished", "completed", old, "agent_audit"),
+        ]:
+            db.add(
+                tables.AgentTask(
+                    id=key,
+                    project_id="repo",
+                    created_by="user",
+                    status=status,
+                    created_at=created,
+                    started_at=created if status == "running" else None,
+                    engine_version="v2",
+                    analysis_mode=mode,
+                    audit_plan=plans[key],
+                )
+            )
         await db.commit()
-        task_control.start_task("live")
+        live_worker = asyncio.current_task()
+        persistence._running_asyncio_tasks["live"] = live_worker
         try:
             await recover_interrupted_v2_tasks(db)
         finally:
-            task_control.cleanup_task("live")
+            persistence._running_asyncio_tasks.pop("live", None)
     async with sessions() as db:
-        rows = {r.id: r for r in await db.scalars(select(AuditTask))}
-        assert {key for key, row in rows.items() if row.status == "failed"} == {"old", "stuck"}
-        assert all(rows[k].completed_at and json.loads(rows[k].scan_config)["scope"] == "source" and
-                   "failure" in json.loads(rows[k].scan_config) for k in ("old", "stuck"))
-        assert (await db.get(tables.AgentTask, "stuck-v2")).status == "failed"
+        rows = {
+            row.id: row
+            for row in await db.scalars(
+                select(tables.AgentTask).where(tables.AgentTask.id.in_(plans))
+            )
+        }
+        assert rows["old"].status == rows["stuck"].status == "failed"
+        assert all(rows[key].completed_at is not None for key in ("old", "stuck"))
+        assert "断点续跑" in rows["old"].error_message
+        assert "重新扫描" in rows["stuck"].error_message
+        assert rows["live"].status == "running"
+        assert rows["fresh"].status == "pending"
+        assert rows["finished"].status == "completed"
+        assert rows["finished"].completed_at is None
         assert (await db.get(tables.AgentTask, "task")).status == "pending"
 
 

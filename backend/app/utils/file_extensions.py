@@ -56,7 +56,7 @@ def _configured_extensions(extra: str) -> list[str]:
     return list(extensions)
 
 
-# Existing scanner callers can inspect or extend the startup allowlist in place.
+# Callers can inspect or extend the startup allowlist in place.
 TEXT_EXTENSIONS = _configured_extensions(config.settings.SCAN_EXTRA_EXTENSIONS)
 
 

@@ -14,10 +14,8 @@ from app.core.permissions import SYSTEM_ROLES, is_system_admin, resolve_system_r
 from app.db.session import get_db
 from app.models import (
     AgentTask,
-    AuditIssue,
     AuditRule,
     AuditRuleSet,
-    AuditTask,
     InstantAnalysis,
     Project,
     ProjectMember,
@@ -340,10 +338,9 @@ async def _reassign_work(
                 path = zip_storage.get_project_zip_meta_path(project_id)
                 _write_zip_metadata(path, {**meta, "owner_id": target_id})
                 rollback.callback(_write_zip_metadata, path, meta)
-    for model in (AuditTask, AgentTask):
-        await db.execute(
-            update(model).where(model.created_by == user_id).values(created_by=target_id)
-        )
+    await db.execute(
+        update(AgentTask).where(AgentTask.created_by == user_id).values(created_by=target_id)
+    )
 
 
 async def _remove_personal_data(db: AsyncSession, user_id: str) -> None:
@@ -365,9 +362,6 @@ async def _remove_personal_data(db: AsyncSession, user_id: str) -> None:
             .where(model.created_by == user_id, model.is_system.is_(True))
             .values(created_by=None)
         )
-    await db.execute(
-        update(AuditIssue).where(AuditIssue.resolved_by == user_id).values(resolved_by=None)
-    )
 
 
 @router.delete("/{user_id}")
@@ -392,7 +386,6 @@ async def delete_user(
             select(
                 or_(
                     select(Project.id).where(Project.owner_id == user_id).exists(),
-                    select(AuditTask.id).where(AuditTask.created_by == user_id).exists(),
                     select(AgentTask.id).where(AgentTask.created_by == user_id).exists(),
                 )
             )

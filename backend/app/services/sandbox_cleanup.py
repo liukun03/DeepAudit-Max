@@ -8,7 +8,6 @@ import logging
 from sqlalchemy import select
 
 from app.models.agent_task import AgentTask, AgentTaskStatus
-from app.models.audit import AuditTask
 
 logger = logging.getLogger(__name__)
 
@@ -27,8 +26,7 @@ async def active_sandbox_task_ids(db) -> set[str]:
     agent_ids = await db.scalars(
         select(AgentTask.id).where(AgentTask.status.in_(_ACTIVE_AGENT_STATUSES))
     )
-    legacy_ids = await db.scalars(select(AuditTask.id).where(AuditTask.status == "running"))
-    return {*(agent_ids.all()), *(legacy_ids.all())}
+    return set(agent_ids.all())
 
 
 async def cleanup_orphaned_sandboxes(session_factory, *, max_age_seconds: float | None = None):

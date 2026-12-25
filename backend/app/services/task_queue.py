@@ -6,7 +6,6 @@ used for live events and cancellation broadcasts; losing it never loses a task.
 
 from __future__ import annotations
 
-import json
 import logging
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
@@ -17,13 +16,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent_task import AgentTask, AgentTaskRun, AgentTaskStatus
 from app.models.analysis import InstantAnalysis
-from app.models.audit import AuditTask
 from app.models.task_job import TaskJob, TaskJobKind, TaskJobStatus
 
 logger = logging.getLogger(__name__)
 
 _INTERRUPTED_AGENT_ERROR = "服务重启导致任务中断，可点击断点续跑从最近检查点恢复"
-_INTERRUPTED_SCAN_ERROR = "服务重启导致扫描中断"
+_INTERRUPTED_FILE_SCAN_ERROR = "服务重启导致扫描中断，请重新扫描任务"
 _INTERRUPTED_INSTANT_ERROR = "服务重启导致分析中断，请重新提交分析"
 _ACTIVE_INSTANT_STATUSES = ("queued", "analyzing")
 
@@ -186,15 +184,6 @@ async def finish_job(
         return (result.rowcount or 0) == 1
 
 
-def _merge_scan_failure(scan_config: str | None, reason: str) -> str:
-    try:
-        config = json.loads(scan_config or "{}")
-    except (TypeError, ValueError):
-        config = {}
-    config = config if isinstance(config, dict) else {}
-    return json.dumps({**config, "failure": reason}, ensure_ascii=False)
-
-
 async def _mark_task_failed_in_session(
     db: AsyncSession, job: TaskJob, reason: str | None, now: datetime
 ) -> None:
@@ -206,16 +195,13 @@ async def _mark_task_failed_in_session(
             AgentTaskStatus.CANCELLED,
         ):
             task.status = AgentTaskStatus.FAILED
-            task.error_message = reason or _INTERRUPTED_AGENT_ERROR
-            task.completed_at = now
-    elif job.kind == TaskJobKind.FAST_SCAN:
-        task = await db.get(AuditTask, job.task_id)
-        if task is not None and task.status in ("pending", "running"):
-            task.status = "failed"
-            task.completed_at = now
-            task.scan_config = _merge_scan_failure(
-                task.scan_config, reason or _INTERRUPTED_SCAN_ERROR
+            default_error = (
+                _INTERRUPTED_FILE_SCAN_ERROR
+                if job.kind == TaskJobKind.FILE_SCAN
+                else _INTERRUPTED_AGENT_ERROR
             )
+            task.error_message = reason or default_error
+            task.completed_at = now
     elif job.kind == TaskJobKind.INSTANT_ANALYSIS:
         record = await db.get(InstantAnalysis, job.task_id)
         if record is not None and record.status in _ACTIVE_INSTANT_STATUSES:
@@ -338,28 +324,12 @@ async def _recover_expired_instant(
     return TaskJobStatus.FAILED
 
 
-async def _recover_expired_fast_scan(db: AsyncSession, job: TaskJob, *, now: datetime) -> str:
-    task = await db.get(AuditTask, job.task_id)
-    if task is not None and task.status == "completed":
-        _finish_expired_job(job, TaskJobStatus.SUCCEEDED, None, now)
-        return TaskJobStatus.SUCCEEDED
-    if task is not None and task.status == "cancelled":
-        _finish_expired_job(job, TaskJobStatus.CANCELLED, "task cancelled", now)
-        return TaskJobStatus.CANCELLED
-    if task is not None and task.status == "failed":
-        _finish_expired_job(job, TaskJobStatus.FAILED, "scan failed", now)
-        return TaskJobStatus.FAILED
-    _finish_expired_job(job, TaskJobStatus.FAILED, _INTERRUPTED_SCAN_ERROR, now)
-    await _mark_task_failed_in_session(db, job, None, now)
-    return TaskJobStatus.FAILED
-
-
 async def _recover_expired_file_scan(
     db: AsyncSession, job: TaskJob, *, now: datetime, max_attempts: int, backoff: float
 ) -> str:
     task = await db.get(AgentTask, job.task_id)
     if task is None:
-        _finish_expired_job(job, TaskJobStatus.FAILED, _INTERRUPTED_AGENT_ERROR, now)
+        _finish_expired_job(job, TaskJobStatus.FAILED, _INTERRUPTED_FILE_SCAN_ERROR, now)
         return TaskJobStatus.FAILED
     if task.status == AgentTaskStatus.COMPLETED:
         await _finish_task_run(db, task, status="completed", outcome="completed", now=now)
@@ -382,7 +352,7 @@ async def _recover_expired_file_scan(
         _requeue_job(job, now, backoff, "worker lease expired; retry scheduled")
         return TaskJobStatus.QUEUED
     await _finish_task_run(db, task, status="failed", outcome="failed", now=now)
-    _finish_expired_job(job, TaskJobStatus.FAILED, _INTERRUPTED_AGENT_ERROR, now)
+    _finish_expired_job(job, TaskJobStatus.FAILED, _INTERRUPTED_FILE_SCAN_ERROR, now)
     await _mark_task_failed_in_session(db, job, None, now)
     return TaskJobStatus.FAILED
 
@@ -391,8 +361,8 @@ async def recover_expired_jobs(session_factory, *, now: datetime | None = None) 
     """Recover jobs whose worker crashed.
 
     Instant analyses are idempotent and are re-queued within the attempt budget; Agent
-    audits are re-queued with resume semantics when enabled; file scans are marked
-    failed because partial file results cannot be retried without duplicating issues.
+    audits are re-queued with resume semantics when enabled; file scans retry within
+    the worker attempt budget and fail when that budget is exhausted.
     Jobs whose task already reached a terminal state are marked accordingly.
     """
     import app.core.config as core_config
@@ -433,8 +403,6 @@ async def recover_expired_jobs(session_factory, *, now: datetime | None = None) 
                 outcome = await _recover_expired_instant(
                     db, job, now=now, max_attempts=max_attempts, backoff=backoff
                 )
-            elif job.kind == TaskJobKind.FAST_SCAN:
-                outcome = await _recover_expired_fast_scan(db, job, now=now)
             else:
                 _finish_expired_job(job, TaskJobStatus.FAILED, "unknown job kind", now)
                 outcome = TaskJobStatus.FAILED

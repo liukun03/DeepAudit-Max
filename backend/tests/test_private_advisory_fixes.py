@@ -6,12 +6,12 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, create_autospec
 
 import pytest
-from fastapi import BackgroundTasks, HTTPException, UploadFile
+from fastapi import HTTPException, UploadFile
 from sqlalchemy import create_engine, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # isort: split
-from app.api.v1.endpoints import config, database, members, projects, prompts, rules, users
+from app.api.v1.endpoints import config, database, members, prompts, rules, users
 from app.core.encryption import (
     decrypt_sensitive_data,
     encryption_service,
@@ -39,9 +39,6 @@ async def test_project_access_and_profile_visibility(db):
     with pytest.raises(HTTPException) as denied:
         await members.get_project_members("project", db, member)
     assert denied.value.status_code == 403
-    with pytest.raises(HTTPException) as denied:
-        await projects.scan_project("project", BackgroundTasks(), db=db, current_user=member)
-    assert denied.value.status_code == 403
     db.add.assert_not_called()
 
     db.execute.return_value.scalars.return_value.all.return_value = ["membership"]
@@ -57,17 +54,16 @@ async def test_project_access_and_profile_visibility(db):
     assert denied.value.status_code == 403
 
 
-@pytest.mark.parametrize("records", ["tasks", "issues"])
+@pytest.mark.parametrize("records", ["agent_tasks", "agent_findings"])
 async def test_import_checks_parent_ownership_before_commit(db, records):
     owner = SimpleNamespace(id="owner")
     other_project = SimpleNamespace(owner_id="other")
-    if records == "tasks":
+    if records == "agent_tasks":
         incoming = {"id": "task", "project_id": "project"}
-        db.get.side_effect = [None, other_project]
+        db.get.side_effect = [other_project]
     else:
-        incoming = {"id": "issue", "task_id": "task"}
+        incoming = {"id": "finding", "task_id": "task"}
         db.get.side_effect = [
-            None,
             SimpleNamespace(project_id="project", created_by="owner"),
             other_project,
         ]

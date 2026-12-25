@@ -78,7 +78,7 @@ class TaskLifecycleService:
             kind=TaskJobKind.FILE_SCAN if is_file_scan else TaskJobKind.AGENT_AUDIT,
             task_id=task_id,
             payload=payload,
-            priority=TaskJobPriority.FAST_SCAN if is_file_scan else TaskJobPriority.AGENT_AUDIT,
+            priority=TaskJobPriority.FILE_SCAN if is_file_scan else TaskJobPriority.AGENT_AUDIT,
         )
         return True
 

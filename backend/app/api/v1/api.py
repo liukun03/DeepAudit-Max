@@ -12,7 +12,6 @@ from app.api.v1.endpoints import (
     runtime,
     scan,
     ssh_keys,
-    tasks,
     users,
 )
 
@@ -21,7 +20,6 @@ api_router.include_router(auth.router, prefix="/auth", tags=["auth"])
 api_router.include_router(users.router, prefix="/users", tags=["users"])
 api_router.include_router(projects.router, prefix="/projects", tags=["projects"])
 api_router.include_router(members.router, prefix="/projects", tags=["members"])
-api_router.include_router(tasks.router, prefix="/tasks", tags=["tasks"])
 api_router.include_router(scan.router, prefix="/scan", tags=["scan"])
 api_router.include_router(config.router, prefix="/config", tags=["config"])
 api_router.include_router(database.router, prefix="/database", tags=["database"])

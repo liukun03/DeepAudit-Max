@@ -1,7 +1,6 @@
 import base64
 import json
 import subprocess
-from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
@@ -16,8 +15,7 @@ from app.api import deps
 from app.api.v1.endpoints import agent_tasks, config, projects
 from app.core.encryption import SENSITIVE_OTHER_FIELDS, decrypt_config, encrypt_config
 from app.db.session import get_db
-from app.models.audit import AuditTask
-from app.services import scanner
+from app.services import repository_browser as scanner
 from app.services.audit_engine import workspace_loader
 from app.utils import git_transport, repo_utils
 
@@ -296,42 +294,3 @@ async def test_project_branches_and_files_routes(monkeypatch, public_git_dns):
         for route in ("branches", "files"):
             assert (await client.get(f"/projects/p/{route}")).status_code == 403
         assert branches.await_count == files.await_count == 1
-
-
-async def test_quick_scan_analyzes_the_selected_checkout_without_downloading_again(
-    monkeypatch, public_git_dns
-):
-    task = AuditTask(
-        id="scan", project_id="p", created_by="owner", status="pending", branch_name="release"
-    )
-    project = SimpleNamespace(
-        source_type="repository",
-        repository_type="gitblit",
-        repository_url=SUMMARY,
-        default_branch="main",
-    )
-    db = MagicMock(spec=AsyncSession)
-    project.id = task.project_id
-    project.owner_id = task.created_by
-    creator = SimpleNamespace(id=task.created_by, role="member", is_active=True)
-    db.get.side_effect = [task, project, creator]
-
-    @asynccontextmanager
-    async def session():
-        yield db
-
-    listing = AsyncMock(return_value=[{"path": "app.py", "content": "print(42)"}])
-    monkeypatch.setattr(scanner, "get_gitblit_files", listing)
-    fetch = AsyncMock(side_effect=AssertionError("unexpected second download"))
-    monkeypatch.setattr(scanner, "fetch_file_content", fetch)
-    llm = AsyncMock()
-    llm.analyze_code.return_value = {"issues": [], "quality_score": 90}
-    monkeypatch.setattr(scanner, "LLMService", lambda **kwargs: llm)
-    await scanner.scan_repo_task(
-        "scan", session, {"otherConfig": {"gitblitToken": "personal", "llmGapMs": 0}}
-    )
-    listing.assert_awaited_once()
-    assert listing.await_args.args == (SUMMARY, "release", "personal", [])
-    assert task.status == "completed" and task.scanned_files == 1
-    assert llm.analyze_code.await_args.args[:2] == ("print(42)", "python")
-    fetch.assert_not_awaited()

@@ -407,7 +407,8 @@ def read_checkout_files(
     max_file_size: int | None = None,
     cancel_check: Callable[[], bool] | None = None,
 ) -> list[CheckoutFile]:
-    from app.services.scanner import is_text_file, should_exclude
+    from app.utils.file_extensions import is_text_file
+    from app.utils.file_path_filters import should_exclude
 
     files = []
     for root, dirs, names in os.walk(directory):

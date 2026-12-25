@@ -15,8 +15,16 @@ from sqlalchemy.future import select
 from app.core.config import settings
 from app.core.permissions import SYSTEM_ROLES, resolve_system_role
 from app.core.security import get_password_hash, verify_password
+from app.models.agent_task import (
+    AgentFinding,
+    AgentTask,
+    AgentTaskPhase,
+    AgentTaskStatus,
+    AnalysisMode,
+    FindingStatus,
+    VulnerabilityType,
+)
 from app.models.analysis import InstantAnalysis
-from app.models.audit import AuditIssue, AuditTask
 from app.models.llm_config import LLMConfigProfile
 from app.models.project import Project
 from app.models.user import User
@@ -111,7 +119,7 @@ async def create_demo_data(db: AsyncSession, user: User) -> None:
     await db.flush()
     logger.info(f"✓ 创建了 {len(projects)} 个演示项目")
 
-    # ==================== 创建审计任务和问题 ====================
+    # ==================== 创建统一 Agent 任务和发现 ====================
     tasks_data = [
         # 项目1: 电商平台后端
         {
@@ -256,113 +264,87 @@ async def create_demo_data(db: AsyncSession, user: User) -> None:
         },
     ]
 
-    tasks = []
-    for tdata in tasks_data:
-        task_time = now - timedelta(days=tdata["days_ago"])
-        task = AuditTask(
-            project_id=projects[tdata["project_idx"]].id,
-            created_by=user.id,
-            task_type="full_scan",
-            status=tdata["status"],
-            branch_name="main",
-            total_files=tdata["files"],
-            scanned_files=tdata["files"] if tdata["status"] == "completed" else 0,
-            total_lines=tdata["lines"],
-            issues_count=tdata["issues"],
-            quality_score=tdata["score"],
-            started_at=task_time,
-            completed_at=task_time + timedelta(minutes=5)
-            if tdata["status"] == "completed"
-            else None,
-            created_at=task_time,
-        )
-        db.add(task)
-        tasks.append(task)
-
-    await db.flush()
-    logger.info(f"✓ 创建了 {len(tasks)} 个审计任务")
-
-    # ==================== 创建审计问题 ====================
+    # ==================== 创建 Agent 发现 ====================
     issue_templates = [
         {
-            "type": "security",
+            "type": VulnerabilityType.SQL_INJECTION,
             "severity": "critical",
             "title": "SQL 注入漏洞",
             "file": "UserService.java",
             "line": 45,
         },
         {
-            "type": "security",
+            "type": VulnerabilityType.HARDCODED_SECRET,
             "severity": "high",
             "title": "硬编码密钥",
             "file": "config/secrets.py",
             "line": 12,
         },
         {
-            "type": "security",
+            "type": VulnerabilityType.XSS,
             "severity": "high",
             "title": "XSS 跨站脚本攻击风险",
             "file": "components/Comment.tsx",
             "line": 78,
         },
         {
-            "type": "security",
+            "type": VulnerabilityType.OTHER,
             "severity": "medium",
             "title": "不安全的随机数生成",
             "file": "utils/token.go",
             "line": 23,
         },
         {
-            "type": "bug",
+            "type": VulnerabilityType.OTHER,
             "severity": "high",
             "title": "空指针异常风险",
             "file": "OrderController.java",
             "line": 156,
         },
         {
-            "type": "bug",
+            "type": VulnerabilityType.OTHER,
             "severity": "medium",
             "title": "数组越界访问",
             "file": "DataProcessor.py",
             "line": 89,
         },
         {
-            "type": "bug",
+            "type": VulnerabilityType.OTHER,
             "severity": "low",
             "title": "未处理的 Promise 拒绝",
             "file": "api/client.ts",
             "line": 34,
         },
         {
-            "type": "performance",
+            "type": VulnerabilityType.OTHER,
             "severity": "medium",
             "title": "N+1 查询问题",
             "file": "ProductRepository.java",
             "line": 67,
         },
         {
-            "type": "performance",
+            "type": VulnerabilityType.OTHER,
             "severity": "low",
             "title": "不必要的重复渲染",
             "file": "pages/Dashboard.tsx",
             "line": 112,
         },
         {
-            "type": "style",
+            "type": VulnerabilityType.OTHER,
             "severity": "low",
             "title": "函数过长，建议拆分",
             "file": "services/payment.go",
             "line": 45,
         },
         {
-            "type": "maintainability",
+            "type": VulnerabilityType.OTHER,
             "severity": "medium",
             "title": "重复代码块",
             "file": "handlers/auth.go",
             "line": 78,
         },
         {
-            "type": "maintainability",
+            "type": VulnerabilityType.OTHER,
             "severity": "low",
             "title": "缺少错误处理",
             "file": "utils/http.py",
@@ -370,35 +352,86 @@ async def create_demo_data(db: AsyncSession, user: User) -> None:
         },
     ]
 
+    tasks = []
+    for index, tdata in enumerate(tasks_data):
+        task_time = now - timedelta(days=tdata["days_ago"])
+        analysis_mode = (
+            AnalysisMode.FILE_SCAN if index % 3 == 2 else AnalysisMode.AGENT_AUDIT
+        )
+        project = projects[tdata["project_idx"]]
+        task = AgentTask(
+            project_id=project.id,
+            created_by=user.id,
+            name=f"{project.name} · {'快速扫描' if analysis_mode == AnalysisMode.FILE_SCAN else 'Agent 审计'}",
+            description="用于演示统一任务列表、工作台和仪表盘的示例任务",
+            task_type=analysis_mode,
+            analysis_mode=analysis_mode,
+            status=tdata["status"],
+            engine_version="v2",
+            current_phase=AgentTaskPhase.REPORTING
+            if tdata["status"] == AgentTaskStatus.COMPLETED
+            else None,
+            branch_name="main",
+            total_files=tdata["files"],
+            indexed_files=tdata["files"] if tdata["status"] == "completed" else 0,
+            analyzed_files=tdata["files"] if tdata["status"] == "completed" else 0,
+            findings_count=tdata["issues"],
+            quality_score=tdata["score"],
+            security_score=tdata["score"],
+            started_at=task_time,
+            completed_at=task_time + timedelta(minutes=5)
+            if tdata["status"] == "completed"
+            else None,
+            created_at=task_time,
+            error_message="演示任务执行失败" if tdata["status"] == "failed" else None,
+        )
+        db.add(task)
+        tasks.append(task)
+
+    await db.flush()
+    logger.info(f"✓ 创建了 {len(tasks)} 个统一 Agent 任务")
+
     issue_count = 0
     for task in tasks:
-        if task.status != "completed" or task.issues_count == 0:
+        if task.status != AgentTaskStatus.COMPLETED or task.findings_count == 0:
             continue
 
-        # 为每个完成的任务创建问题
-        num_issues = min(task.issues_count, len(issue_templates))
-        for i in range(num_issues):
+        for i in range(task.findings_count):
             template = issue_templates[i % len(issue_templates)]
-            issue = AuditIssue(
+            resolved = i % 3 == 0
+            finding = AgentFinding(
                 task_id=task.id,
-                file_path=f"src/{template['file']}",
-                line_number=template["line"] + i * 10,
-                issue_type=template["type"],
+                vulnerability_type=template["type"],
                 severity=template["severity"],
                 title=template["title"],
-                message=template["title"],
-                description=f"在文件 {template['file']} 第 {template['line'] + i * 10} 行发现 {template['title']}，这可能导致安全风险或程序异常。",
+                description=(
+                    f"在文件 {template['file']} 第 {template['line'] + i * 10} 行发现"
+                    f" {template['title']}，这可能导致安全风险或程序异常。"
+                ),
+                file_path=f"src/{template['file']}",
+                line_start=template["line"] + i * 10,
+                line_end=template["line"] + i * 10,
                 suggestion="建议进行代码审查并修复此问题。详细修复方案请参考相关安全规范。",
-                status="open" if i % 3 != 0 else "resolved",
-                resolved_by=user.id if i % 3 == 0 else None,
-                resolved_at=now - timedelta(days=i) if i % 3 == 0 else None,
+                status=FindingStatus.FIXED if resolved else FindingStatus.NEW,
+                is_verified=resolved,
+                ai_confidence=0.85,
                 created_at=task.created_at,
             )
-            db.add(issue)
+            finding.fingerprint = finding.generate_fingerprint()
+            db.add(finding)
+
+            if template["severity"] == "critical":
+                task.critical_count += 1
+            elif template["severity"] == "high":
+                task.high_count += 1
+            elif template["severity"] == "medium":
+                task.medium_count += 1
+            else:
+                task.low_count += 1
             issue_count += 1
 
     await db.flush()
-    logger.info(f"✓ 创建了 {issue_count} 个审计问题")
+    logger.info(f"✓ 创建了 {issue_count} 个 Agent 发现")
 
     # ==================== 创建即时分析记录 ====================
     analyses_data = [

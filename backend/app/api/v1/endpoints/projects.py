@@ -2,6 +2,7 @@ import asyncio
 import json
 import os
 import shutil
+import tempfile
 import uuid
 import zipfile
 from datetime import UTC, datetime
@@ -9,7 +10,6 @@ from typing import Annotated, Any, Literal
 
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     Depends,
     File,
     HTTPException,
@@ -18,13 +18,13 @@ from fastapi import (
     UploadFile,
 )
 from pydantic import BaseModel
-from sqlalchemy import func, or_, union_all
+from sqlalchemy import func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
 
 from app.api import deps
-from app.core.config import is_queue_execution_mode, settings
+from app.core.config import settings
 from app.core.encryption import (
     SENSITIVE_OTHER_FIELDS,
     decrypt_config,
@@ -38,17 +38,15 @@ from app.core.permissions import (
     require_project_permission,
     resolve_project_role,
 )
-from app.db.session import AsyncSessionLocal, get_db
+from app.db.session import get_db
 from app.models.agent_task import AgentFinding, AgentTask, AgentTaskStatus
-from app.models.audit import AuditIssue, AuditTask
 from app.models.project import Project, ProjectMember
-from app.models.task_job import TaskJobKind, TaskJobPriority
 from app.models.user import User
 from app.models.user_config import UserConfig
 from app.services.archive import MAX_ARCHIVE_BYTES
 from app.services.git_ssh_service import GitSSHOperations
-from app.services.llm.config_profiles import LLMConfigAccessError, load_user_config_dict
-from app.services.scanner import (
+from app.services.repository_browser import (
+    RepositoryInputError,
     get_bitbucket_branches,
     get_bitbucket_files,
     get_gitblit_branches,
@@ -59,11 +57,7 @@ from app.services.scanner import (
     get_github_files,
     get_gitlab_branches,
     get_gitlab_files,
-    is_text_file,
-    scan_repo_task,
-    should_exclude,
 )
-from app.services.task_queue import enqueue_job
 from app.services.zip_storage import (
     delete_project_zip,
     get_project_zip_meta,
@@ -72,6 +66,8 @@ from app.services.zip_storage import (
     save_project_zip,
 )
 from app.utils.async_utils import prepare_in_thread
+from app.utils.file_extensions import is_text_file
+from app.utils.file_path_filters import should_exclude
 from app.utils.git_transport import validate_git_url
 from app.utils.repo_utils import repository_token
 
@@ -152,6 +148,7 @@ class StatsResponse(BaseModel):
     total_issues: int
     resolved_issues: int
     avg_quality_score: float = 0.0
+    issues_by_type: dict[str, int]
 
 
 @router.post("/", response_model=ProjectResponse)
@@ -296,36 +293,40 @@ async def get_stats(
         )
     ).one()
 
-    audit_scope = AuditTask.project_id.in_(project_ids)
     agent_scope = AgentTask.project_id.in_(project_ids)
-    tasks = union_all(
-        select(AuditTask.status, AuditTask.quality_score).where(audit_scope),
-        select(AgentTask.status, AgentTask.quality_score).where(agent_scope),
-    ).subquery()
-    completed = tasks.c.status == AgentTaskStatus.COMPLETED
     total_tasks, completed_tasks, avg_quality_score = (
         await db.execute(
             select(
                 func.count(),
-                func.count().filter(completed),
-                func.avg(tasks.c.quality_score).filter(completed, tasks.c.quality_score > 0),
-            ).select_from(tasks)
+                func.count().filter(AgentTask.status == AgentTaskStatus.COMPLETED),
+                func.avg(AgentTask.quality_score).filter(
+                    AgentTask.status == AgentTaskStatus.COMPLETED,
+                    AgentTask.quality_score > 0,
+                ),
+            )
+            .select_from(AgentTask)
+            .where(agent_scope)
         )
     ).one()
 
-    issues = union_all(
-        select((AuditIssue.status == "resolved").label("resolved"))
-        .join(AuditTask, AuditIssue.task_id == AuditTask.id)
-        .where(audit_scope),
-        select(AgentFinding.status.in_(("fixed", "wont_fix", "false_positive")))
-        .join(AgentTask, AgentFinding.task_id == AgentTask.id)
-        .where(agent_scope),
-    ).subquery()
     total_issues, resolved_issues = (
         await db.execute(
-            select(func.count(), func.count().filter(issues.c.resolved)).select_from(issues)
+            select(
+                func.count(AgentFinding.id),
+                func.count(AgentFinding.id).filter(
+                    AgentFinding.status.in_(("fixed", "wont_fix", "false_positive"))
+                ),
+            )
+            .join(AgentTask, AgentFinding.task_id == AgentTask.id)
+            .where(agent_scope)
         )
     ).one()
+    issue_type_counts = await db.execute(
+        select(AgentFinding.vulnerability_type, func.count(AgentFinding.id))
+        .join(AgentTask, AgentFinding.task_id == AgentTask.id)
+        .where(agent_scope)
+        .group_by(AgentFinding.vulnerability_type)
+    )
 
     return {
         "total_projects": total_projects,
@@ -335,6 +336,7 @@ async def get_stats(
         "total_issues": total_issues,
         "resolved_issues": resolved_issues,
         "avg_quality_score": avg_quality_score or 0.0,
+        "issues_by_type": dict(issue_type_counts.all()),
     }
 
 
@@ -593,90 +595,13 @@ async def get_project_files(
                 ]
         except HTTPException:
             raise
+        except RepositoryInputError as e:
+            raise HTTPException(status_code=400, detail=str(e)) from e
         except Exception as e:
             print(f"Error fetching repo files: {e}")
             raise HTTPException(status_code=500, detail=f"无法获取仓库文件: {str(e)}") from e
 
     return files
-
-
-class ScanRequest(BaseModel):
-    file_paths: list[str] | None = None
-    full_scan: bool = True
-    exclude_patterns: list[str] | None = None
-    branch_name: str | None = None
-    rule_set_id: str | None = None
-    prompt_template_id: str | None = None
-    llm_config_id: str | None = None
-
-
-@router.post("/{id}/scan")
-async def scan_project(
-    id: str,
-    background_tasks: BackgroundTasks,
-    scan_request: ScanRequest | None = None,
-    db: AsyncSession = Depends(get_db),
-    current_user: User = Depends(deps.get_current_user),
-) -> Any:
-    """
-    Start a scan task.
-    """
-    project, _ = await require_project_permission(
-        db, id, current_user, ProjectPermission.SCAN, detail="无权扫描此项目"
-    )
-
-    if project.source_type == "repository":
-        await _require_git_url(project.repository_url, project.repository_type)
-
-    # 获取分支和排除模式
-    branch_name = scan_request.branch_name if scan_request else None
-    exclude_patterns = scan_request.exclude_patterns if scan_request else None
-
-    llm_config_id = scan_request.llm_config_id if scan_request else None
-
-    # 获取用户配置（包含解密敏感字段，支持指定模型配置）
-    try:
-        user_config = await load_user_config_dict(db, current_user.id, llm_config_id)
-    except LLMConfigAccessError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-
-    # Create Task Record
-    task = AuditTask(
-        project_id=project.id,
-        created_by=current_user.id,
-        task_type="repository",
-        status="pending",
-        branch_name=branch_name or project.default_branch or "main",
-        exclude_patterns=json.dumps(exclude_patterns or []),
-        scan_config=json.dumps(scan_request.dict()) if scan_request else "{}",
-    )
-    queue_mode = is_queue_execution_mode()
-    db.add(task)
-    await db.flush()
-    if queue_mode:
-        enqueue_job(
-            db,
-            kind=TaskJobKind.FAST_SCAN,
-            task_id=task.id,
-            payload={},
-            priority=TaskJobPriority.FAST_SCAN,
-        )
-    await db.commit()
-    await db.refresh(task)
-
-    # 将扫描配置注入到 user_config 中，以便 scan_repo_task 使用
-    if scan_request:
-        user_config["scan_config"] = {
-            "file_paths": scan_request.file_paths or [],
-            "exclude_patterns": scan_request.exclude_patterns or [],
-            "rule_set_id": scan_request.rule_set_id,
-            "prompt_template_id": scan_request.prompt_template_id,
-        }
-    # Trigger Background Task
-    if not queue_mode:
-        background_tasks.add_task(scan_repo_task, task.id, AsyncSessionLocal, user_config)
-
-    return {"task_id": task.id, "status": "started"}
 
 
 # ============ ZIP文件管理端点 ============
@@ -746,16 +671,19 @@ async def upload_project_zip(
 
     # 保存到临时文件
     temp_file_id = str(uuid.uuid4())
-    temp_file_path = f"/tmp/{temp_file_id}.zip"
+    temp_file_path = os.path.join(tempfile.gettempdir(), f"{temp_file_id}.zip")
 
     try:
         with open(temp_file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+            received = 0
+            while chunk := await file.read(64 * 1024):
+                received += len(chunk)
+                if received > MAX_ARCHIVE_BYTES:
+                    raise HTTPException(status_code=400, detail="文件大小不能超过500MB")
+                buffer.write(chunk)
 
         # 检查文件大小
         file_size = os.path.getsize(temp_file_path)
-        if file_size > MAX_ARCHIVE_BYTES:
-            raise HTTPException(status_code=400, detail="文件大小不能超过500MB")
 
         # 保存到持久化存储
         meta = await save_project_zip(id, temp_file_path, file.filename, owner_id=project.owner_id)

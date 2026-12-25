@@ -28,7 +28,6 @@ from app.core.permissions import is_system_admin
 from app.db.session import get_db
 from app.models.agent_task import AgentFinding, AgentTask, AuditSastSignal, AuditSlice
 from app.models.analysis import InstantAnalysis
-from app.models.audit import AuditIssue, AuditTask
 from app.models.llm_config import LLMConfigProfile
 from app.models.project import Project, ProjectMember
 from app.models.user import User
@@ -304,30 +303,13 @@ async def export_database(
         projects = projects_result.scalars().all()
         agent_tasks = [task for project in projects for task in project.agent_tasks]
 
-        # 2. 获取用户的所有任务
-        tasks_result = await db.execute(
-            select(AuditTask)
-            .where(AuditTask.created_by == current_user.id)
-            .options(selectinload(AuditTask.issues))
-        )
-        tasks = tasks_result.scalars().all()
-
-        # 3. 获取用户的所有问题（通过任务关联）
-        task_ids = [task.id for task in tasks]
-        issues = []
-        if task_ids:
-            issues_result = await db.execute(
-                select(AuditIssue).where(AuditIssue.task_id.in_(task_ids))
-            )
-            issues = issues_result.scalars().all()
-
-        # 4. 获取用户的即时分析记录
+        # 2. 获取用户的即时分析记录
         analyses_result = await db.execute(
             select(InstantAnalysis).where(InstantAnalysis.user_id == current_user.id)
         )
         analyses = analyses_result.scalars().all()
 
-        # 5. 获取用户的配置与模型配置
+        # 3. 获取用户的配置与模型配置
         config_result = await db.execute(
             select(UserConfig).where(UserConfig.user_id == current_user.id)
         )
@@ -339,7 +321,7 @@ async def export_database(
         )
         llm_profiles = llm_profiles_result.scalars().all()
 
-        # 6. 获取用户参与的项目（作为成员）
+        # 4. 获取用户参与的项目（作为成员）
         members_result = await db.execute(
             select(ProjectMember)
             .where(ProjectMember.user_id == current_user.id)
@@ -347,7 +329,7 @@ async def export_database(
         )
         members = members_result.scalars().all()
 
-        # 7. 构建导出数据
+        # 5. 构建导出数据
         export_data = {
             "version": "2.0",
             "export_date": datetime.now(UTC).isoformat(),
@@ -373,47 +355,6 @@ async def export_database(
                     "updated_at": p.updated_at.isoformat() if p.updated_at else None,
                 }
                 for p in projects
-            ],
-            "tasks": [
-                {
-                    "id": t.id,
-                    "project_id": t.project_id,
-                    "task_type": t.task_type,
-                    "status": t.status,
-                    "branch_name": t.branch_name,
-                    "exclude_patterns": json.loads(t.exclude_patterns)
-                    if t.exclude_patterns
-                    else [],
-                    "total_files": t.total_files,
-                    "scanned_files": t.scanned_files,
-                    "total_lines": t.total_lines,
-                    "issues_count": t.issues_count,
-                    "quality_score": t.quality_score,
-                    "started_at": t.started_at.isoformat() if t.started_at else None,
-                    "completed_at": t.completed_at.isoformat() if t.completed_at else None,
-                    "created_at": t.created_at.isoformat() if t.created_at else None,
-                }
-                for t in tasks
-            ],
-            "issues": [
-                {
-                    "id": i.id,
-                    "task_id": i.task_id,
-                    "file_path": i.file_path,
-                    "line_number": i.line_number,
-                    "column_number": i.column_number,
-                    "issue_type": i.issue_type,
-                    "severity": i.severity,
-                    "title": i.title,
-                    "message": i.message,
-                    "description": i.description,
-                    "suggestion": i.suggestion,
-                    "code_snippet": i.code_snippet,
-                    "ai_explanation": i.ai_explanation,
-                    "status": i.status,
-                    "created_at": i.created_at.isoformat() if i.created_at else None,
-                }
-                for i in issues
             ],
             "agent_tasks": [_export_agent_row(task) for task in agent_tasks],
             "audit_slices": [
@@ -509,8 +450,10 @@ async def import_database(
 
         imported_count = {
             "projects": 0,
-            "tasks": 0,
-            "issues": 0,
+            "agent_tasks": 0,
+            "audit_slices": 0,
+            "audit_sast_signals": 0,
+            "agent_findings": 0,
             "analyses": 0,
             "config": 0,
             "llm_configs": 0,
@@ -564,76 +507,10 @@ async def import_database(
 
         await db.flush()
 
-        # 2. 导入任务（需要先有项目）
-        if "tasks" in data:
-            for t_data in data["tasks"]:
-                existing = await db.get(AuditTask, t_data.get("id"))
-                if not existing:
-                    # 检查项目是否存在
-                    original_id = t_data.get("project_id")
-                    project = await db.get(Project, remapped_ids.get(original_id, original_id))
-                    if project and project.owner_id != current_user.id:
-                        raise HTTPException(status_code=403, detail="无权向此项目导入任务")
-                    if project:
-                        task = AuditTask(
-                            id=t_data.get("id"),
-                            project_id=project.id,
-                            created_by=current_user.id,
-                            task_type=t_data.get("task_type"),
-                            status=t_data.get("status", "pending"),
-                            branch_name=t_data.get("branch_name"),
-                            exclude_patterns=json.dumps(t_data.get("exclude_patterns", [])),
-                            scan_config=json.dumps(t_data.get("scan_config", {})),
-                            total_files=t_data.get("total_files", 0),
-                            scanned_files=t_data.get("scanned_files", 0),
-                            total_lines=t_data.get("total_lines", 0),
-                            issues_count=t_data.get("issues_count", 0),
-                            quality_score=t_data.get("quality_score", 0.0),
-                        )
-                        db.add(task)
-                        imported_count["tasks"] += 1
-
-        await db.flush()
-
-        # 3. 导入问题（需要先有任务）
-        if "issues" in data:
-            for i_data in data["issues"]:
-                existing = await db.get(AuditIssue, i_data.get("id"))
-                if not existing:
-                    # 检查任务是否存在
-                    task = await db.get(AuditTask, i_data.get("task_id"))
-                    if task:
-                        project = await db.get(Project, task.project_id)
-                        if (
-                            task.created_by != current_user.id
-                            or not project
-                            or project.owner_id != current_user.id
-                        ):
-                            raise HTTPException(status_code=403, detail="无权向此任务导入问题")
-                        issue = AuditIssue(
-                            id=i_data.get("id"),
-                            task_id=i_data.get("task_id"),
-                            file_path=i_data.get("file_path"),
-                            line_number=i_data.get("line_number"),
-                            column_number=i_data.get("column_number"),
-                            issue_type=i_data.get("issue_type"),
-                            severity=i_data.get("severity"),
-                            title=i_data.get("title"),
-                            message=i_data.get("message"),
-                            description=i_data.get("description"),
-                            suggestion=i_data.get("suggestion"),
-                            code_snippet=i_data.get("code_snippet"),
-                            ai_explanation=i_data.get("ai_explanation"),
-                            status=i_data.get("status", "open"),
-                        )
-                        db.add(issue)
-                        imported_count["issues"] += 1
-
-        await db.flush()
-
         imported_count.update(await _import_agent_records(db, data, remapped_ids, current_user.id))
+        await db.flush()
 
-        # 4. 导入即时分析
+        # 2. 导入即时分析
         if "instant_analyses" in data:
             for a_data in data["instant_analyses"]:
                 existing = await db.get(InstantAnalysis, a_data.get("id"))
@@ -654,7 +531,7 @@ async def import_database(
 
         await db.flush()
 
-        # 5. 导入用户配置（合并）
+        # 3. 导入用户配置（合并）
         if "user_config" in data and data["user_config"]:
             config_result = await db.execute(
                 select(UserConfig).where(UserConfig.user_id == current_user.id)
@@ -695,7 +572,7 @@ async def import_database(
 
             imported_count["config"] = 1
 
-        # 6. 导入多模型配置（保留所属关系在当前用户账号下）
+        # 4. 导入多模型配置（保留所属关系在当前用户账号下）
         incoming_profiles = data.get("llm_configs", [])
         if incoming_profiles is not None:
             if not isinstance(incoming_profiles, list):
@@ -806,34 +683,34 @@ async def clear_database(
     try:
         deleted_count = {
             "projects": 0,
-            "tasks": 0,
-            "issues": 0,
+            "agent_tasks": 0,
+            "audit_slices": 0,
+            "audit_sast_signals": 0,
+            "agent_findings": 0,
             "analyses": 0,
             "config": 0,
+            "llm_configs": 0,
         }
 
-        # 1. 删除用户的所有问题（通过任务）
+        # 1. 删除用户创建的全部 Agent 任务。即使任务位于非本人拥有的项目中，也应一并清理。
         tasks_result = await db.execute(
-            select(AuditTask).where(AuditTask.created_by == current_user.id)
+            select(AgentTask)
+            .where(AgentTask.created_by == current_user.id)
+            .options(
+                selectinload(AgentTask.findings),
+                selectinload(AgentTask.slices),
+                selectinload(AgentTask.sast_signals),
+            )
         )
         tasks = tasks_result.scalars().all()
-        task_ids = [task.id for task in tasks]
-
-        if task_ids:
-            issues_result = await db.execute(
-                select(AuditIssue).where(AuditIssue.task_id.in_(task_ids))
-            )
-            issues = issues_result.scalars().all()
-            for issue in issues:
-                await db.delete(issue)
-            deleted_count["issues"] = len(issues)
-
-        # 2. 删除用户的所有任务
+        deleted_count["agent_tasks"] = len(tasks)
+        deleted_count["audit_slices"] = sum(len(task.slices) for task in tasks)
+        deleted_count["audit_sast_signals"] = sum(len(task.sast_signals) for task in tasks)
+        deleted_count["agent_findings"] = sum(len(task.findings) for task in tasks)
         for task in tasks:
             await db.delete(task)
-        deleted_count["tasks"] = len(tasks)
 
-        # 3. 删除用户的所有项目
+        # 2. 删除用户的所有项目
         projects_result = await db.execute(
             select(Project).where(Project.owner_id == current_user.id).with_for_update()
         )
@@ -843,7 +720,7 @@ async def clear_database(
             await db.delete(project)
         deleted_count["projects"] = len(projects)
 
-        # 4. 删除用户的即时分析
+        # 3. 删除用户的即时分析
         analyses_result = await db.execute(
             select(InstantAnalysis).where(InstantAnalysis.user_id == current_user.id)
         )
@@ -852,7 +729,7 @@ async def clear_database(
             await db.delete(analysis)
         deleted_count["analyses"] = len(analyses)
 
-        # 5. 删除用户配置与模型配置
+        # 4. 删除用户配置与模型配置
         config_result = await db.execute(
             select(UserConfig).where(UserConfig.user_id == current_user.id)
         )
@@ -868,7 +745,7 @@ async def clear_database(
             await db.delete(profile)
         deleted_count["llm_configs"] = len(profiles)
 
-        # 6. 删除用户的项目成员关系（作为成员）
+        # 5. 删除用户的项目成员关系（作为成员）
         members_result = await db.execute(
             select(ProjectMember).where(ProjectMember.user_id == current_user.id)
         )
@@ -927,18 +804,33 @@ async def get_database_stats(
         total_projects = len(projects)
         active_projects = len([p for p in projects if p.is_active])
 
-        # 2. 任务统计
+        # 2. Agent 任务统计
         tasks_result = await db.execute(
-            select(AuditTask).where(AuditTask.created_by == current_user.id)
+            select(AgentTask).where(AgentTask.created_by == current_user.id)
         )
         tasks = tasks_result.scalars().all()
         total_tasks = len(tasks)
         completed_tasks = len([t for t in tasks if t.status == "completed"])
         pending_tasks = len([t for t in tasks if t.status == "pending"])
-        running_tasks = len([t for t in tasks if t.status == "running"])
+        running_tasks = len(
+            [
+                t
+                for t in tasks
+                if t.status
+                in {
+                    "initializing",
+                    "running",
+                    "planning",
+                    "indexing",
+                    "analyzing",
+                    "verifying",
+                    "reporting",
+                }
+            ]
+        )
         failed_tasks = len([t for t in tasks if t.status == "failed"])
 
-        # 3. 问题统计
+        # 3. Agent 发现统计
         task_ids = [task.id for task in tasks]
         total_issues = 0
         open_issues = 0
@@ -949,17 +841,18 @@ async def get_database_stats(
         low_issues = 0
 
         if task_ids:
-            issues_result = await db.execute(
-                select(AuditIssue).where(AuditIssue.task_id.in_(task_ids))
+            findings_result = await db.execute(
+                select(AgentFinding).where(AgentFinding.task_id.in_(task_ids))
             )
-            issues = issues_result.scalars().all()
-            total_issues = len(issues)
-            open_issues = len([i for i in issues if i.status == "open"])
-            resolved_issues = len([i for i in issues if i.status == "resolved"])
-            critical_issues = len([i for i in issues if i.severity == "critical"])
-            high_issues = len([i for i in issues if i.severity == "high"])
-            medium_issues = len([i for i in issues if i.severity == "medium"])
-            low_issues = len([i for i in issues if i.severity == "low"])
+            findings = findings_result.scalars().all()
+            total_issues = len(findings)
+            resolved_statuses = {"fixed", "wont_fix", "false_positive", "duplicate"}
+            open_issues = len([f for f in findings if f.status not in resolved_statuses])
+            resolved_issues = len([f for f in findings if f.status in resolved_statuses])
+            critical_issues = len([f for f in findings if f.severity == "critical"])
+            high_issues = len([f for f in findings if f.severity == "high"])
+            medium_issues = len([f for f in findings if f.severity == "medium"])
+            low_issues = len([f for f in findings if f.severity == "low"])
 
         # 4. 即时分析统计
         analyses_result = await db.execute(
@@ -1043,7 +936,7 @@ async def check_database_health(
             # 2. 统计总记录数
             try:
                 projects_count = await db.scalar(select(func.count(Project.id))) or 0
-                tasks_count = await db.scalar(select(func.count(AuditTask.id))) or 0
+                tasks_count = await db.scalar(select(func.count(AgentTask.id))) or 0
                 analyses_count = await db.scalar(select(func.count(InstantAnalysis.id))) or 0
 
                 total_records = projects_count + tasks_count + analyses_count
@@ -1052,11 +945,11 @@ async def check_database_health(
 
             # 3. 检查数据完整性
             try:
-                # 检查孤立的任务（项目不存在）
+                # 检查孤立的 Agent 任务（项目不存在）
                 orphan_tasks = (
                     await db.scalar(
-                        select(func.count(AuditTask.id))
-                        .outerjoin(Project, AuditTask.project_id == Project.id)
+                        select(func.count(AgentTask.id))
+                        .outerjoin(Project, AgentTask.project_id == Project.id)
                         .where(Project.id.is_(None))
                     )
                     or 0
@@ -1065,18 +958,18 @@ async def check_database_health(
                 if orphan_tasks > 0:
                     warnings.append(f"发现 {orphan_tasks} 个孤立任务（关联的项目不存在）")
 
-                # 检查孤立的问题（任务不存在）
-                orphan_issues = (
+                # 检查孤立的 Agent 发现（任务不存在）
+                orphan_findings = (
                     await db.scalar(
-                        select(func.count(AuditIssue.id))
-                        .outerjoin(AuditTask, AuditIssue.task_id == AuditTask.id)
-                        .where(AuditTask.id.is_(None))
+                        select(func.count(AgentFinding.id))
+                        .outerjoin(AgentTask, AgentFinding.task_id == AgentTask.id)
+                        .where(AgentTask.id.is_(None))
                     )
                     or 0
                 )
 
-                if orphan_issues > 0:
-                    warnings.append(f"发现 {orphan_issues} 个孤立问题（关联的任务不存在）")
+                if orphan_findings > 0:
+                    warnings.append(f"发现 {orphan_findings} 个孤立发现问题（关联的任务不存在）")
             except Exception as e:
                 warnings.append(f"数据完整性检查时出错: {str(e)}")
 

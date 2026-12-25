@@ -14,10 +14,8 @@ from app.core.permissions import is_system_admin, resolve_system_role
 from app.db import init_db as bootstrap
 from app.models import (
     AgentTask,
-    AuditIssue,
     AuditRule,
     AuditRuleSet,
-    AuditTask,
     InstantAnalysis,
     LLMConfigProfile,
     Project,
@@ -388,7 +386,7 @@ async def test_legacy_password_retired_for_renamed_admin_with_mismatched_flag(rb
         assert not security.verify_password(bootstrap.LEGACY_DEMO_PASSWORD, user.hashed_password)
 
 
-@pytest.mark.parametrize("kind", ["project", "audit", "agent"])
+@pytest.mark.parametrize("kind", ["project", "agent_task"])
 async def test_each_kind_of_owned_work_blocks_deletion(rbac_client, rbac_sessions, kind):
     async with rbac_sessions() as db:
         db.add(
@@ -400,9 +398,7 @@ async def test_each_kind_of_owned_work_blocks_deletion(rbac_client, rbac_session
             )
         )
         await db.flush()
-        if kind == "audit":
-            db.add(AuditTask(project_id="p", created_by="owner", task_type="repository"))
-        if kind == "agent":
+        if kind == "agent_task":
             db.add(AgentTask(project_id="p", created_by="owner"))
         await db.commit()
     response = await rbac_client.delete("/users/owner")
@@ -440,20 +436,8 @@ async def owned_work(rbac_sessions, tmp_path):
                 ProjectMember(project_id="other", user_id="owner"),
                 ProjectMember(project_id="other", user_id="member"),
                 ProjectMember(project_id="p", user_id="viewer", role="viewer"),
-                AuditTask(id="audit", project_id="p", created_by="owner", task_type="zip_upload"),
                 AgentTask(id="agent", project_id="other", created_by="owner"),
             ]
-        )
-        await db.flush()
-        db.add(
-            AuditIssue(
-                id="issue",
-                task_id="audit",
-                resolved_by="owner",
-                issue_type="bug",
-                file_path="app.py",
-                severity="low",
-            )
         )
         await db.commit()
 
@@ -481,9 +465,7 @@ async def test_transfer_and_delete_keeps_shared_data(rbac_client, rbac_sessions,
         assert (await db.get(Project, "p")).owner_id == "member"
         assert (await db.get(Project, "trash")).owner_id == "member"
         assert (await db.get(Project, "other")).owner_id == "outsider"
-        assert (await db.get(AuditTask, "audit")).created_by == "member"
         assert (await db.get(AgentTask, "agent")).created_by == "member"
-        assert (await db.get(AuditIssue, "issue")).resolved_by is None
         memberships = await db.execute(select(ProjectMember.project_id, ProjectMember.user_id))
         assert sorted(memberships.all()) == [("other", "member"), ("p", "viewer")]
         for model in (UserConfig, InstantAnalysis):

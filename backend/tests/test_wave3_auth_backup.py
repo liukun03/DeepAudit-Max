@@ -364,7 +364,7 @@ async def test_v2_export_clear_import_round_trip(client, sessions):
                     timeout_seconds=sa.null(),
                     security_score=sa.null(),
                 ),
-                AgentTask(id="private-task", project_id="private", created_by="owner"),
+                AgentTask(id="private-task", project_id="private", created_by="other"),
             ]
         )
         await db.flush()

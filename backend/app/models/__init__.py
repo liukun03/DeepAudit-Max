@@ -23,7 +23,6 @@ from .agent_task import (
     VulnerabilityType,
 )
 from .analysis import InstantAnalysis
-from .audit import AuditIssue, AuditTask
 from .audit_rule import AuditRule, AuditRuleSet
 from .llm_config import LLMConfigProfile
 from .project import Project, ProjectMember
@@ -46,13 +45,11 @@ __all__ = [
     "AnalysisMode",
     "AgentTreeNode",
     "AuditBlackboardNote",
-    "AuditIssue",
     "AuditProfile",
     "AuditRule",
     "AuditRuleSet",
     "AuditSastSignal",
     "AuditSlice",
-    "AuditTask",
     "CriticVerdict",
     "EngineMode",
     "FindingStatus",

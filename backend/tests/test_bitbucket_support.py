@@ -1,5 +1,4 @@
 from base64 import b64decode
-from contextlib import asynccontextmanager
 from pathlib import Path
 from subprocess import CompletedProcess
 from types import SimpleNamespace
@@ -7,13 +6,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
 
 # isort: split
 from app.api.v1.endpoints import agent_tasks, config
 from app.core.encryption import SENSITIVE_OTHER_FIELDS, decrypt_config, encrypt_config
-from app.models.audit import AuditTask
-from app.services import scanner
+from app.services import repository_browser as scanner
 from app.services.audit_engine import workspace_loader
 from app.utils import git_transport, repo_utils
 
@@ -198,56 +195,6 @@ async def test_incomplete_bitbucket_listing_never_returns_partial_results(monkey
     with pytest.raises(scanner.ListingTruncatedError):
         await scanner.get_bitbucket_branches(REPO)
     assert api.await_count == 2
-
-
-@pytest.mark.parametrize(
-    "token,header", [("access", "Bearer access"), ("user:pass", "Basic dXNlcjpwYXNz"), (None, None)]
-)
-async def test_scan_uses_same_auth_for_tree_and_raw_file(
-    monkeypatch, public_git_dns, token, header
-):
-    task = AuditTask(
-        id="audit", project_id="p", created_by="owner", status="pending", branch_name="main"
-    )
-    project = SimpleNamespace(
-        source_type="repository",
-        repository_type="bitbucket",
-        repository_url=REPO,
-        default_branch="main",
-    )
-    db = MagicMock(spec=AsyncSession)
-    project.id = task.project_id
-    project.owner_id = task.created_by
-    creator = SimpleNamespace(id=task.created_by, role="member", is_active=True)
-    db.get.side_effect = [task, project, creator]
-
-    @asynccontextmanager
-    async def session():
-        yield db
-
-    requests = []
-
-    def respond(request):
-        requests.append((str(request.url), request.headers.get("authorization")))
-        if request.url.path.endswith("/"):
-            return httpx.Response(
-                200, json={"values": [{"type": "commit_file", "path": "main.py"}]}
-            )
-        return httpx.Response(200, text="print(42)")
-
-    llm = AsyncMock()
-    llm.analyze_code.return_value = {"issues": [], "quality_score": 100}
-    monkeypatch.setattr(scanner, "LLMService", lambda **kw: llm)
-    monkeypatch.setattr(
-        git_transport, "GitHTTPTransport", lambda **kw: httpx.MockTransport(respond)
-    )
-    await scanner.scan_repo_task(task.id, session, {"otherConfig": {"bitbucketToken": token}})
-    assert requests == [
-        (f"{API}/src/main/?max_depth=10&pagelen=100", header),
-        (f"{API}/src/main/main.py", header),
-    ]
-    llm.analyze_code.assert_awaited_once_with("print(42)", "python")
-    assert (task.status, task.scanned_files) == ("completed", 1)
 
 
 @pytest.mark.parametrize(

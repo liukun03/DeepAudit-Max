@@ -308,17 +308,17 @@ class FileSelectionE2ETest:
         
         print("\n[测试] 启动扫描（带文件选择和排除模式）...")
         
-        scan_request = {
-            "file_paths": ["src/main.py"],  # 只扫描一个文件
+        create_task_request = {
+            "project_id": self.project_id,
+            "analysis_mode": "file_scan",
+            "target_files": ["src/main.py"],  # 只扫描一个文件
             "exclude_patterns": [".log", "tests/"],  # 使用路径片段匹配
-            "full_scan": False,
         }
         
         try:
             response = self.client.post(
-                f"{BASE_URL}/scan/scan-stored-zip",
-                params={"project_id": self.project_id},
-                json=scan_request,
+                f"{BASE_URL}/agent-tasks/",
+                json=create_task_request,
                 headers=get_headers(self.token)
             )
             
@@ -352,19 +352,19 @@ def run_mock_tests():
     assert parsed == exclude_patterns
     print(f"✅ JSON 序列化正确: {json_str}")
     
-    # 测试 2: 扫描请求格式
+    # 测试 2: 任务请求格式
     print("\n[模拟测试 2] 扫描请求格式...")
-    scan_request = {
-        "file_paths": ["src/main.py", "src/utils.py"],
+    create_task_request = {
+        "analysis_mode": "file_scan",
+        "target_files": ["src/main.py", "src/utils.py"],
         "exclude_patterns": ["*.test.js", "coverage/**"],
-        "full_scan": False,
         "rule_set_id": None,
         "prompt_template_id": None,
     }
-    json_str = json.dumps(scan_request)
+    json_str = json.dumps(create_task_request)
     parsed = json.loads(json_str)
     assert "exclude_patterns" in parsed
-    assert parsed["full_scan"] is False
+    assert parsed["analysis_mode"] == "file_scan"
     print(f"✅ 扫描请求格式正确")
     
     # 测试 3: ZIP 文件创建和读取

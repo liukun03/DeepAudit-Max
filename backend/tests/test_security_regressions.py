@@ -10,7 +10,8 @@ from uuid import uuid4
 import httpx
 import pytest
 from app.api.v1.endpoints import agent_tasks, config, database
-from app.services import scanner, zip_storage
+from app.services import repository_browser as scanner
+from app.services import zip_storage
 from app.utils import repo_utils
 from fastapi import HTTPException, UploadFile
 
@@ -83,7 +84,7 @@ async def test_branch_and_file_requests_require_the_configured_origin(
 ):
     monkeypatch.setattr(repo_utils.settings, f"{provider.upper()}_ORIGIN", "https://git.example")
     url = f"{origin}/team/project"
-    with patch.object(scanner.httpx, "AsyncClient") as client:
+    with patch.object(scanner, "git_http_client") as client:
         with pytest.raises(ValueError):
             await getattr(scanner, f"get_{provider}_branches")(url)
         with pytest.raises(ValueError):
