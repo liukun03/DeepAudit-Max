@@ -37,7 +37,7 @@ it("waits for runtime config before mounting and uses it for REST and SSE", asyn
     expect(render).not.toHaveBeenCalled();
     finish(Response.json({ apiBaseUrl: "/container-api" }));
     await vi.waitFor(() => expect(render).toHaveBeenCalledOnce());
-    expect(apiClient.getUri({ url: "/tasks/stats" })).toBe("/container-api/tasks/stats");
+    expect(apiClient.getUri({ url: "/projects/stats" })).toBe("/container-api/projects/stats");
     const { streamAgentEvents } = await import("@/shared/api/agentTasks");
     const stream = streamAgentEvents("task");
     await stream.next();

@@ -223,26 +223,6 @@ export interface AuditBlackboardNoteResponse {
   created_at: string;
 }
 
-export interface AuditIssueSchema {
-  id: string;
-  task_id: string;
-  file_path: string;
-  line_number?: number | null;
-  column_number?: number | null;
-  issue_type: string;
-  severity: string;
-  title?: string | null;
-  message?: string | null;
-  description?: string | null;
-  suggestion?: string | null;
-  code_snippet?: string | null;
-  ai_explanation?: string | null;
-  status: string;
-  resolved_by?: string | null;
-  resolved_at?: string | null;
-  created_at: string;
-}
-
 /** 创建审计规则 */
 export interface AuditRuleCreate {
   /** 规则标识 */
@@ -417,28 +397,6 @@ export interface AuditSliceResponse {
   duration_ms?: number | null;
 }
 
-export interface AuditTaskSchema {
-  id: string;
-  project_id: string;
-  task_type: string;
-  status: string;
-  branch_name?: string | null;
-  exclude_patterns?: string | null;
-  scan_config?: string | null;
-  llm_config_id?: string | null;
-  total_files?: number;
-  scanned_files?: number;
-  total_lines?: number;
-  issues_count?: number;
-  quality_score?: number;
-  started_at?: string | null;
-  completed_at?: string | null;
-  created_by: string;
-  created_at: string;
-  project?: ProjectSchema | null;
-  creator?: UserSummary | null;
-}
-
 export interface BackendProcessResourcesResponse {
   pid: number;
   cpu_percent?: number | null;
@@ -458,12 +416,6 @@ export interface Body_login_api_v1_auth_login_post {
   scope?: string;
   client_id?: string | null;
   client_secret?: string | null;
-}
-
-export interface Body_scan_zip_api_v1_scan_upload_zip_post {
-  project_id: string;
-  file: string;
-  scan_config?: string | null;
 }
 
 export interface Body_upload_project_zip_api_v1_projects__id__zip_post {
@@ -601,10 +553,6 @@ export interface InstantAnalysisResponse {
   completed_at?: string | null;
   prompt_template_id?: string | null;
   llm_config_id?: string | null;
-}
-
-export interface IssueUpdateSchema {
-  status?: "open" | "confirmed" | "suspicious" | "false_positive" | "resolved" | null;
 }
 
 /** 创建模型配置 */
@@ -830,21 +778,6 @@ export interface ProjectResponse {
   capabilities?: Record<string, boolean> | null;
 }
 
-export interface ProjectSchema {
-  id: string;
-  name: string;
-  description?: string | null;
-  source_type?: string | null;
-  repository_url?: string | null;
-  repository_type?: string | null;
-  default_branch?: string | null;
-  programming_languages?: string | null;
-  owner_id: string;
-  is_active: boolean;
-  created_at: string;
-  updated_at?: string | null;
-}
-
 export interface ProjectUpdate {
   name?: string | null;
   source_type?: string | null;
@@ -1040,6 +973,7 @@ export interface StatsResponse {
   total_issues: number;
   resolved_issues: number;
   avg_quality_score?: number;
+  issues_by_type: Record<string, number>;
 }
 
 export interface SystemSettingsResponse {
@@ -1052,10 +986,6 @@ export interface SystemSettingsUpdate {
   publicRegistrationEnabled?: boolean | null;
   registrationApprovalRequired?: boolean | null;
   modelAllowedEndpoints?: Array<string> | null;
-}
-
-export interface TaskStats {
-  issues_by_type: Record<string, number>;
 }
 
 export interface TaskSummaryResponse {
@@ -1181,23 +1111,4 @@ export interface ZipFileMetaResponse {
   original_filename?: string | null;
   file_size?: number | null;
   uploaded_at?: string | null;
-}
-
-export interface app__api__v1__endpoints__projects__ScanRequest {
-  file_paths?: Array<string> | null;
-  full_scan?: boolean;
-  exclude_patterns?: Array<string> | null;
-  branch_name?: string | null;
-  rule_set_id?: string | null;
-  prompt_template_id?: string | null;
-  llm_config_id?: string | null;
-}
-
-export interface app__api__v1__endpoints__scan__ScanRequest {
-  file_paths?: Array<string> | null;
-  full_scan?: boolean;
-  exclude_patterns?: Array<string> | null;
-  rule_set_id?: string | null;
-  prompt_template_id?: string | null;
-  llm_config_id?: string | null;
 }

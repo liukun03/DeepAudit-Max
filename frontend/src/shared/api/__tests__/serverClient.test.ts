@@ -153,7 +153,7 @@ describe("serverClient", () => {
 	});
 
 	it("honors internal return paths and rejects external or login destinations", () => {
-		expect(safeReturnTo("/tasks/42?q=code%20audit#findings")).toBe("/tasks/42?q=code%20audit#findings");
+		expect(safeReturnTo("/agent-audit/42?q=code%20audit#findings")).toBe("/agent-audit/42?q=code%20audit#findings");
 		for (const path of ["https://example.org", "//example.org", "/\\example.org", "/a/..//example.org", "/%2Fexample.org", "/LOGIN/?returnTo=/"]) {
 			expect(safeReturnTo(path)).toBeUndefined();
 		}

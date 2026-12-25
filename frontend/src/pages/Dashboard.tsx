@@ -97,7 +97,6 @@ export default function Dashboard() {
   const { data: stats, loading: loadingStats } = useAsync(api.getProjectStats);
   const { data: projects, loading: loadingProjects } = useAsync(api.getProjects);
   const { data: activity, loading: loadingActivity } = useAsync(loadTaskActivity);
-  const { data: distribution, loading: loadingDistribution } = useAsync(api.getTaskStats);
   const { data: ruleStats, loading: loadingRules } = useAsync(async () => {
     const { items } = await getRuleSets();
     return {
@@ -118,7 +117,7 @@ export default function Dashboard() {
     dateCounts.set(day, occurrence);
     return { ...point, axisLabel: occurrence === 1 ? day : `${day} #${occurrence}` };
   });
-  const issueCounts = Object.entries(distribution?.issues_by_type ?? {}).filter(([, value]) => value > 0);
+  const issueCounts = Object.entries(stats?.issues_by_type ?? {}).filter(([, value]) => value > 0);
   const totalIssues = issueCounts.reduce((sum, [, value]) => sum + value, 0);
   const issueTypeData = issueCounts.map(([type, value]) => ({
     type,
@@ -318,7 +317,7 @@ export default function Dashboard() {
               ) : (
                 <div className="empty-state h-[220px]">
                   <BarChart3 className="empty-state-icon" />
-                  <p className="empty-state-description">{translate(loadingDistribution ? "common:uiLoading" : "dashboard:noIssueDistributionDataYet")}</p>
+                  <p className="empty-state-description">{translate(loadingStats ? "common:uiLoading" : "dashboard:noIssueDistributionDataYet")}</p>
                 </div>
               )}
             </div>

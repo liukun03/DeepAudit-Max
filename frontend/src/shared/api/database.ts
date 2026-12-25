@@ -193,11 +193,6 @@ export const api = {
 
   // ==================== 统计相关方法 ====================
 
-  async getTaskStats(): Promise<{ issues_by_type: Record<string, number> }> {
-    const res = await apiClient.get('/tasks/stats');
-    return res.data;
-  },
-
   async getProjectStats(scope?: ProjectScope): Promise<{
     total_projects: number;
     active_projects: number;
@@ -206,6 +201,7 @@ export const api = {
     total_issues: number;
     resolved_issues: number;
     avg_quality_score: number;
+    issues_by_type: Record<string, number>;
   }> {
     try {
       const res = scope
@@ -220,7 +216,8 @@ export const api = {
         completed_tasks: 0,
         total_issues: 0,
         resolved_issues: 0,
-        avg_quality_score: 0
+        avg_quality_score: 0,
+        issues_by_type: {}
       };
     }
   },

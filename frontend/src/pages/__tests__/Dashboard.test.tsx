@@ -14,13 +14,14 @@ vi.mock("recharts", async importOriginal => ({
 
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
+const emptyStats = {
+  total_projects: 0, active_projects: 0, total_tasks: 0, completed_tasks: 0,
+  total_issues: 0, resolved_issues: 0, avg_quality_score: 0, issues_by_type: {},
+};
+
 function renderDashboard(responses: Record<string, unknown>) {
   const data: Record<string, unknown> = {
-    "/projects/stats": {
-      total_projects: 0, active_projects: 0, total_tasks: 0, completed_tasks: 0,
-      total_issues: 0, resolved_issues: 0, avg_quality_score: 0,
-    },
-    "/tasks/stats": { issues_by_type: {} },
+    "/projects/stats": emptyStats,
     "/rules": { items: [] },
     "/prompts": { items: [] },
     "/projects/": [],
@@ -33,11 +34,13 @@ function renderDashboard(responses: Record<string, unknown>) {
 }
 
 it("renders the overview and aggregated distribution independently of rule statistics", async () => {
-  let finishDistribution!: (value: { issues_by_type: Record<string, number> }) => void;
   let finishRules!: (value: { items: { rules_count: number; enabled_rules_count: number }[] }) => void;
   const responses: Record<string, unknown> = {
-    "/projects/stats": { total_projects: 41, total_issues: 4, resolved_issues: 1 },
-    "/tasks/stats": new Promise(resolve => { finishDistribution = resolve; }),
+    "/projects/stats": {
+      ...emptyStats,
+      total_projects: 41, total_issues: 4, resolved_issues: 1,
+      issues_by_type: { bug: 3, custom: 1 },
+    },
     "/rules": new Promise(resolve => { finishRules = resolve; }),
     "/prompts": { items: [] },
     "/projects/": [],
@@ -47,7 +50,6 @@ it("renders the overview and aggregated distribution independently of rule stati
   };
   const get = renderDashboard(responses);
   expect(await screen.findByText("41")).toBeVisible();
-  finishDistribution({ issues_by_type: { bug: 3, custom: 1 } });
   const legend = await screen.findByRole("list", { name: "问题类型分布" });
   const rows = within(legend).getAllByRole("listitem");
   expect(rows).toHaveLength(2);
@@ -64,7 +66,9 @@ it("renders the overview and aggregated distribution independently of rule stati
 });
 
 it("shows a single category in the legend and tooltip with a seamless, unlabeled donut", async () => {
-  renderDashboard({ "/tasks/stats": { issues_by_type: { security: 42, bug: 0 } } });
+  renderDashboard({
+    "/projects/stats": { ...emptyStats, issues_by_type: { security: 42, bug: 0 } },
+  });
   const legend = await screen.findByRole("list", { name: "问题类型分布" });
   const row = within(legend).getByRole("listitem");
   expect(within(row).getByText("安全问题")).toBeVisible();
