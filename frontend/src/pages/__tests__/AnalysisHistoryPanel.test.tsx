@@ -92,6 +92,12 @@ it("keeps pagination hidden at ten records or fewer", () => {
   expect(screen.queryByRole("navigation", { name: "分页" })).toBeNull();
 });
 
+it("does not display the analyzing capacity badge in history", () => {
+  renderPanel(1, 1, [record(1)]);
+
+  expect(screen.queryByText(/分析中 \d+\/2/)).toBeNull();
+});
+
 it("only enables deletion for completed, stopped, and paused records", async () => {
   const analyzing = { ...record(1), status: "analyzing" as const };
   const queued = { ...record(2), status: "queued" as const };
