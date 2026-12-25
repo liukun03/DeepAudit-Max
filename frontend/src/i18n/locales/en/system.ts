@@ -176,7 +176,7 @@ export default {
   "provider_zhipu": "Zhipu GLM",
   "publicKeyCopiedToClipboard": "Public key copied to clipboard",
   "publicKeyFingerprintSha256": "Public key fingerprint (SHA256)",
-  "publicRelayHelp": "Public HTTPS relays such as https://your-relay.com/v1 work directly with SSRF protection and operator key isolation. Choose openai_compatible for One-API, New-API, LiteLLM Proxy, vLLM, or LM Studio. Choose Claude or Gemini for a native relay.",
+  "publicRelayHelp": "Public HTTPS relays such as https://your-relay.com/v1 work directly with SSRF protection and operator key isolation. Choose openai_compatible for One-API, New-API, LiteLLM Proxy, vLLM, or LM Studio; OpenAI-compatible URLs without a version path automatically receive /v1. Choose Claude or Gemini for a native relay.",
   "publicRepositoriesDoNotRequireAToken": "• Public repositories do not require a token",
   "reasoningEffort": "Reasoning effort",
   "records": " - Records: {{count}}",

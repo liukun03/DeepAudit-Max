@@ -26,6 +26,7 @@ from .types import (
     LLMProvider,
     LLMRequest,
     LLMUsage,
+    normalize_model_base_url,
     operator_endpoints,
 )
 
@@ -45,6 +46,14 @@ def _clean_api_key(value: str | None) -> str:
     if key.lower() == "your-api-key-here" or key.lower().startswith("sk-your-") or "***" in key:
         return ""
     return key
+
+
+def _provider_endpoint_key(value: str, provider: LLMProvider) -> str:
+    normalized = value.strip().rstrip("/")
+    try:
+        return normalize_model_base_url(normalized, provider)
+    except ValueError:
+        return normalized
 
 
 class OutputLimitError(ValueError):
@@ -139,10 +148,11 @@ class LLMService:
                 or self._get_provider_base_url(provider)
             )
 
-            owned_urls = operator_endpoints() | {DEFAULT_BASE_URLS[provider]}
-            is_custom_unowned_endpoint = (
-                user_base_url and user_base_url.rstrip("/") not in owned_urls
-            )
+            raw_owned_urls = operator_endpoints() | {DEFAULT_BASE_URLS[provider]}
+            owned_urls = {url.strip().rstrip("/") for url in raw_owned_urls if url}
+            owned_urls.update({_provider_endpoint_key(url, provider) for url in owned_urls if url})
+            user_endpoint = _provider_endpoint_key(user_base_url, provider) if user_base_url else ""
+            is_custom_unowned_endpoint = bool(user_base_url) and user_endpoint not in owned_urls
             api_key = _clean_api_key(user_llm_config.get("llmApiKey")) or _clean_api_key(
                 self._get_provider_api_key_from_user_config(provider, user_llm_config)
             )

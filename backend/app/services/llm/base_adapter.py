@@ -57,9 +57,13 @@ async def _reject_relay_business_error(response):
     response.status_code = code
 
 
-def model_http_client(base_url: str | None, timeout) -> httpx.AsyncClient:
+def model_http_client(
+    base_url: str | None,
+    timeout,
+    provider: LLMProvider | str | None = None,
+) -> httpx.AsyncClient:
     hooks = {"response": [_reject_redirect, _reject_relay_business_error]}
-    if not base_url or is_allowlisted_endpoint(base_url):
+    if not base_url or is_allowlisted_endpoint(base_url, provider):
         return httpx.AsyncClient(
             timeout=timeout, follow_redirects=False, event_hooks=hooks, trust_env=False
         )
@@ -98,7 +102,11 @@ class BaseLLMAdapter(ABC):
     def client(self) -> httpx.AsyncClient:
         """获取HTTP客户端"""
         if self._client is None:
-            self._client = model_http_client(self.config.base_url, self.config.timeout)
+            self._client = model_http_client(
+                self.config.base_url,
+                self.config.timeout,
+                provider=self.config.provider,
+            )
         return self._client
 
     @abstractmethod

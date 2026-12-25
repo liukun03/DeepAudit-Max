@@ -6,18 +6,24 @@ import json
 from typing import Any
 
 import httpx
-from app.core.encryption import SENSITIVE_LLM_FIELDS, decrypt_config
-from app.models.user_config import UserConfig
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.encryption import SENSITIVE_LLM_FIELDS, decrypt_config
+from app.models.user_config import UserConfig
+
 from .base_adapter import model_http_client
-from .types import DEFAULT_BASE_URLS, LLMConfig, LLMProvider
+from .types import DEFAULT_BASE_URLS, LLMConfig, LLMProvider, normalize_model_base_url
+
+
+def _base_url(config: LLMConfig) -> str:
+    base_url = config.base_url or DEFAULT_BASE_URLS.get(config.provider)
+    if not base_url:
+        raise ValueError("请输入提供商的 Base URL")
+    return normalize_model_base_url(base_url, config.provider)
 
 
 def _models_endpoint(config: LLMConfig) -> str:
-    base_url = (config.base_url or DEFAULT_BASE_URLS.get(config.provider) or "").rstrip("/")
-    if not base_url:
-        raise ValueError("请输入提供商的 Base URL")
+    base_url = _base_url(config)
     return f"{base_url}/models"
 
 
@@ -96,11 +102,10 @@ def _extract_error_detail(response: httpx.Response) -> str | None:
 
 async def fetch_provider_models(config: LLMConfig) -> list[str]:
     """Query the provider's model listing endpoint using its effective credentials."""
-    url = _models_endpoint(config)
+    base_url = _base_url(config)
+    url = f"{base_url}/models"
     timeout = min(float(config.timeout or 30), 30.0)
-    async with model_http_client(
-        config.base_url or DEFAULT_BASE_URLS.get(config.provider), timeout
-    ) as client:
+    async with model_http_client(base_url, timeout, provider=config.provider) as client:
         response = await client.get(url, headers=_model_headers(config))
         if response.is_error:
             detail = _extract_error_detail(response)

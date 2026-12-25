@@ -6,7 +6,7 @@ import json
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import AliasChoices, BaseModel, Field, field_validator
+from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -112,7 +112,16 @@ class LLMConfigSchema(BaseModel):
     doubaoApiKey: str | None = None
     ollamaBaseUrl: str | None = None
 
-    _check_endpoint = field_validator("llmBaseUrl", "ollamaBaseUrl")(trusted_model_endpoint)
+    @model_validator(mode="after")
+    def normalize_endpoints(self):
+        provider = LLMService._parse_provider(self.llmProvider) if self.llmProvider else None
+        if self.llmBaseUrl is not None:
+            self.llmBaseUrl = trusted_model_endpoint(self.llmBaseUrl, provider=provider)
+        if self.ollamaBaseUrl:
+            self.ollamaBaseUrl = trusted_model_endpoint(
+                self.ollamaBaseUrl, provider=LLMProvider.OLLAMA
+            )
+        return self
 
 
 class OtherConfigSchema(BaseModel):
@@ -656,7 +665,16 @@ class LLMModelsRequest(BaseModel):
     )
 
     _check_headers = field_validator("customHeaders", mode="before")(_header_string)
-    _check_endpoint = field_validator("baseUrl")(trusted_model_endpoint)
+
+    @model_validator(mode="after")
+    def normalize_endpoint(self):
+        try:
+            provider = LLMService._parse_provider(self.provider)
+        except ValueError:
+            provider = None
+        if self.baseUrl:
+            self.baseUrl = trusted_model_endpoint(self.baseUrl, provider=provider)
+        return self
 
 
 class LLMModelsResponse(BaseModel):
@@ -762,7 +780,15 @@ class LLMTestRequest(BaseModel):
 
     _check_headers = field_validator("customHeaders", mode="before")(_header_string)
 
-    _check_endpoint = field_validator("baseUrl")(trusted_model_endpoint)
+    @model_validator(mode="after")
+    def normalize_endpoint(self):
+        try:
+            provider = LLMService._parse_provider(self.provider)
+        except ValueError:
+            provider = None
+        if self.baseUrl:
+            self.baseUrl = trusted_model_endpoint(self.baseUrl, provider=provider)
+        return self
 
 
 class LLMTestResponse(BaseModel):
