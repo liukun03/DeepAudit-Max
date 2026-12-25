@@ -7,23 +7,22 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { DeleteTaskDialog } from "@/components/audit/DeleteTaskDialog";
-import type { AuditTask } from "@/shared/types";
-import type { UnifiedTask } from "@/shared/types";
+import type { AgentTask } from "@/shared/api/agentTasks";
 
 export function ProjectTasksTab(props: {
-  unifiedTasks: UnifiedTask[];
+  tasks: AgentTask[];
   projectName: string;
   canCreateTask: boolean;
-  canDeleteTask: (task: UnifiedTask) => boolean;
+  canDeleteTask: (task: AgentTask) => boolean;
   onCreateTask: () => void;
-  onDeleteTask: (task: UnifiedTask) => Promise<boolean>;
+  onDeleteTask: (task: AgentTask) => Promise<boolean>;
   formatDate: (dateString: string) => string;
   renderStatusBadge: (status: string) => React.ReactNode;
   renderStatusIcon: (status: string) => React.ReactNode;
 }) {
   const { t: translate } = useTranslation();
   const {
-    unifiedTasks,
+    tasks,
     projectName,
     canDeleteTask,
     onCreateTask,
@@ -32,15 +31,17 @@ export function ProjectTasksTab(props: {
     renderStatusBadge,
     renderStatusIcon,
   } = props;
-  const [deleteTarget, setDeleteTarget] = useState<UnifiedTask | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<AgentTask | null>(null);
   const [deletingTask, setDeletingTask] = useState(false);
 
-  const getTaskDisplayName = (wrappedTask: UnifiedTask) => {
-    if (wrappedTask.kind === "agent") {
-      return wrappedTask.task.name || translate("common:agentAuditTask");
-    }
-    return wrappedTask.task.project?.name || projectName || translate("common:auditTasks");
-  };
+  const getTaskDisplayName = (task: AgentTask) =>
+    task.name || projectName || translate("common:agentAuditTask");
+
+  const getModeLabel = (task: AgentTask) => (
+    task.analysis_mode === "file_scan"
+      ? translate("agent:quickScanMode")
+      : translate("common:agentAuditMode")
+  );
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget || deletingTask) return;
@@ -59,7 +60,7 @@ export function ProjectTasksTab(props: {
       <div className="flex items-center justify-between">
         <div className="section-header mb-0 pb-0 border-0">
           <FileText className="w-5 h-5 text-primary" />
-          <h3 className="section-title">{translate("projects:auditTasks")}</h3>
+          <h3 className="section-title">{translate("projects:agentAuditTasks")}</h3>
         </div>
         {props.canCreateTask && (
           <Button onClick={onCreateTask} className="cyber-btn-primary">
@@ -69,19 +70,16 @@ export function ProjectTasksTab(props: {
         )}
       </div>
 
-      {unifiedTasks.length > 0 ? (
+      {tasks.length > 0 ? (
         <div className="space-y-4">
-          {unifiedTasks.map((wrappedTask) => {
-            const isAuditTask = wrappedTask.kind === "audit";
-            const task: any = wrappedTask.task as any;
-
-            const issueCount = isAuditTask ? (task.issues_count ?? 0) : (task.findings_count ?? 0);
+          {tasks.map((task) => {
+            const issueCount = task.findings_count ?? 0;
             const totalFiles = task.total_files ?? 0;
-            const totalLines = task.total_lines ?? "-";
+            const analyzedFiles = task.analyzed_files ?? 0;
             const qualityScore = typeof task.quality_score === "number" ? task.quality_score : 0;
 
             return (
-              <div key={`${wrappedTask.kind}:${task.id}`} className="cyber-card p-6">
+              <div key={task.id} className="cyber-card p-6">
                 <div className="flex items-center justify-between mb-4 pb-4 border-b border-border">
                   <div className="flex items-center space-x-3">
                     <div
@@ -98,16 +96,14 @@ export function ProjectTasksTab(props: {
                     </div>
                     <div>
                       <h4 className="font-bold text-foreground uppercase">
-                        {isAuditTask
-                          ? ((task as AuditTask).task_type === "repository" ? translate("common:auditTasks") : translate("common:instantAnalysisTask"))
-                          : translate("projects:agentAuditTasks")}
+                        {getTaskDisplayName(task)}
                       </h4>
                       <p className="text-sm text-muted-foreground font-mono">{translate("projects:createdOn")} {formatDate(task.created_at)}</p>
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
-                    <Badge className={wrappedTask.kind === "agent" ? "cyber-badge-info" : "cyber-badge-muted"}>
-                      {wrappedTask.kind === "agent" ? "AGENT" : "AUDIT"}
+                    <Badge className={task.analysis_mode === "file_scan" ? "cyber-badge-warning" : "cyber-badge-info"}>
+                      {getModeLabel(task)}
                     </Badge>
                     {renderStatusBadge(task.status)}
                   </div>
@@ -119,12 +115,12 @@ export function ProjectTasksTab(props: {
                     <p className="text-xs text-muted-foreground uppercase">{translate("projects:totalFiles")}</p>
                   </div>
                   <div className="text-center p-3 bg-muted rounded-lg border border-border">
-                    <p className="text-2xl font-bold text-foreground">{totalLines}</p>
-                    <p className="text-xs text-muted-foreground uppercase">{translate("common:linesOfCode")}</p>
+                    <p className="text-2xl font-bold text-foreground">{analyzedFiles}</p>
+                    <p className="text-xs text-muted-foreground uppercase">{translate("agent:filesAnalyzed")}</p>
                   </div>
                   <div className="text-center p-3 bg-muted rounded-lg border border-border">
                     <p className="text-2xl font-bold text-amber-400">{issueCount}</p>
-                    <p className="text-xs text-muted-foreground uppercase">{isAuditTask ? translate("common:issuesFound") : translate("projects:vulnerabilitiesFound")}</p>
+                    <p className="text-xs text-muted-foreground uppercase">{translate("agent:findings")}</p>
                   </div>
                   <div className="text-center p-3 bg-muted rounded-lg border border-border">
                     <p className="text-2xl font-bold text-primary">{qualityScore.toFixed(1)}</p>
@@ -143,18 +139,18 @@ export function ProjectTasksTab(props: {
                 )}
 
                 <div className="flex flex-wrap justify-end gap-2 pt-4 border-t border-border">
-                  <Link to={isAuditTask ? `/tasks/${task.id}` : `/agent-audit/${task.id}`}>
+                  <Link to={`/agent-audit/${task.id}`}>
                     <Button variant="outline" size="sm" className="cyber-btn-outline">
                       <FileText className="w-4 h-4 mr-2" />
                       {translate("common:viewDetails")}
                     </Button>
                   </Link>
-                  {canDeleteTask(wrappedTask) && (
+                  {canDeleteTask(task) && (
                     <Button
                       variant="outline"
                       size="sm"
                       className="cyber-btn-outline border-rose-500/50 text-rose-700 hover:bg-rose-500/10 dark:text-rose-400"
-                      onClick={() => setDeleteTarget(wrappedTask)}
+                      onClick={() => setDeleteTarget(task)}
                       disabled={deletingTask}
                     >
                       <Trash2 className="w-4 h-4 mr-2" />

@@ -1,13 +1,21 @@
 from contextlib import asynccontextmanager
-from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
+
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.orm import sessionmaker
+
 from app.core.config import settings
 
-engine = create_async_engine(settings.DATABASE_URL, echo=False, future=True)
+_engine_kwargs = {"echo": False, "future": True, "pool_pre_ping": True}
+if not str(settings.DATABASE_URL).startswith("sqlite"):
+    _engine_kwargs.update(
+        pool_size=settings.DB_POOL_SIZE,
+        max_overflow=settings.DB_MAX_OVERFLOW,
+        pool_recycle=settings.DB_POOL_RECYCLE_SECONDS or -1,
+    )
+engine = create_async_engine(settings.DATABASE_URL, **_engine_kwargs)
 
-AsyncSessionLocal = sessionmaker(
-    engine, class_=AsyncSession, expire_on_commit=False
-)
+AsyncSessionLocal = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
 
 async def get_db():
     async with AsyncSessionLocal() as session:
@@ -25,9 +33,3 @@ async def async_session_factory():
             yield session
         finally:
             await session.close()
-
-
-
-
-
-

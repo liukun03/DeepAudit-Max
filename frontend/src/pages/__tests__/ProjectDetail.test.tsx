@@ -1,53 +1,172 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { api } from "@/shared/api/database";
-import { apiClient } from "@/shared/api/serverClient";
 import * as agents from "@/shared/api/agentTasks";
-import type { AuditTask, Project } from "@/shared/types";
+import { apiClient } from "@/shared/api/serverClient";
+import type { Project } from "@/shared/types";
 import { getProjectCapabilities } from "@/shared/utils/permissions";
 import ProjectDetail from "../ProjectDetail";
 
 vi.mock("@/shared/context/AuthContext", () => ({ useAuth: () => ({ user: { id: "me", role: "member" } }) }));
 vi.mock("@/components/audit/CreateTaskDialog", () => ({ default: () => null }));
-vi.mock("@/components/audit/TerminalProgressDialog", () => ({ default: () => null }));
 
 const project: Project = {
-  id: "p", name: "Example", owner_id: "owner", owner: { id: "owner", full_name: "Alex" },
-  source_type: "repository", default_branch: "main", programming_languages: "[]", is_active: true,
-  created_at: "2026-01-01", updated_at: "2026-01-01",
+  id: "p",
+  name: "Example",
+  owner_id: "owner",
+  owner: { id: "owner", full_name: "Alex" },
+  source_type: "repository",
+  default_branch: "main",
+  programming_languages: "[]",
+  is_active: true,
+  created_at: "2026-01-01",
+  updated_at: "2026-01-01",
 };
-const task: AuditTask = {
-  id: "task", project_id: "p", task_type: "repository", status: "completed", created_by: "me",
-  exclude_patterns: "[]", scan_config: "{}", total_files: 2, scanned_files: 2, total_lines: 20,
-  issues_count: 1, quality_score: 90, created_at: "2026-01-02",
-};
+
+function agentTask(overrides: Partial<agents.AgentTask> = {}): agents.AgentTask {
+  return {
+    id: "task",
+    project_id: "p",
+    created_by: "me",
+    name: "Repository audit",
+    description: null,
+    task_type: "agent_audit",
+    analysis_mode: "agent_audit",
+    rule_set_id: null,
+    prompt_template_id: null,
+    status: "completed",
+    current_phase: "reporting",
+    current_step: null,
+    engine_version: "v2",
+    engine_mode: "standard",
+    audit_profile: "standard",
+    max_concurrency: 4,
+    token_budget: null,
+    timeout_seconds: null,
+    repo_stats: null,
+    attack_surface_summary: null,
+    slices_total: 0,
+    slices_completed: 0,
+    signals_total: 0,
+    signals_triaged: 0,
+    findings_rejected_fp: 0,
+    tokens_prompt: 0,
+    tokens_completion: 0,
+    tokens_cached: 0,
+    estimated_cost_usd: null,
+    estimated_cost_cny: null,
+    total_files: 2,
+    indexed_files: 2,
+    analyzed_files: 2,
+    files_with_findings: 1,
+    total_chunks: 0,
+    findings_count: 1,
+    verified_count: 0,
+    false_positive_count: 0,
+    total_iterations: 0,
+    tool_calls_count: 0,
+    tokens_used: 0,
+    critical_count: 0,
+    high_count: 0,
+    medium_count: 1,
+    low_count: 0,
+    quality_score: 90,
+    security_score: null,
+    created_at: "2026-01-02",
+    started_at: "2026-01-02",
+    completed_at: "2026-01-02",
+    progress_percentage: 100,
+    audit_scope: null,
+    target_vulnerabilities: null,
+    verification_level: null,
+    exclude_patterns: null,
+    target_files: null,
+    error_message: null,
+    llm_config_id: null,
+    ...overrides,
+  };
+}
+
+function agentFinding(overrides: Partial<agents.AgentFinding> = {}): agents.AgentFinding {
+  return {
+    id: "finding",
+    task_id: "task",
+    vulnerability_type: "security",
+    severity: "medium",
+    title: "Issue 1",
+    description: "A finding from the unified task model.",
+    file_path: "src/example.ts",
+    line_start: 12,
+    line_end: 12,
+    code_snippet: null,
+    status: "new",
+    is_verified: false,
+    has_poc: false,
+    poc_code: null,
+    suggestion: null,
+    fix_code: null,
+    ai_explanation: null,
+    ai_confidence: null,
+    cwe_id: null,
+    original_severity: null,
+    evidence_chain: null,
+    hard_gate_passed: null,
+    critic_verdict: null,
+    critic_confidence: null,
+    critic_reasoning: null,
+    counter_evidence: null,
+    attack_preconditions: null,
+    verification_tier: "unverified",
+    poc_output: null,
+    poc_steps: null,
+    slice_id: null,
+    signal_id: null,
+    fix_description: null,
+    created_at: "2026-01-02T12:00:00Z",
+    ...overrides,
+  };
+}
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
-  vi.spyOn(api, "getAuditTasks").mockResolvedValue([task]);
-  vi.spyOn(agents, "getAgentTasks").mockResolvedValue([]);
-  vi.spyOn(apiClient, "get").mockImplementation(async path => ({ data: path === "/projects/p/members" ? [] : [
-    { id: "issue", task_id: "task", title: "Issue 1", status: "open", severity: "medium", created_at: task.created_at },
-  ] }));
+  vi.spyOn(api, "getProjectById").mockResolvedValue(project);
+  vi.spyOn(agents, "getAgentTasks").mockResolvedValue([agentTask()]);
+  vi.spyOn(agents, "getAgentFindings").mockResolvedValue([agentFinding()]);
+  vi.spyOn(apiClient, "get").mockResolvedValue({ data: [] });
 });
-afterEach(() => vi.restoreAllMocks());
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 async function open(data: Project) {
-  vi.spyOn(api, "getProjectById").mockResolvedValue(data);
-  render(<MemoryRouter initialEntries={["/projects/p"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-    <Routes><Route path="/projects/:id" element={<ProjectDetail />} /></Routes>
-  </MemoryRouter>);
+  vi.mocked(api.getProjectById).mockResolvedValue(data);
+  render(
+    <MemoryRouter
+      initialEntries={["/projects/p"]}
+      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+    >
+      <Routes>
+        <Route path="/projects/:id" element={<ProjectDetail />} />
+      </Routes>
+    </MemoryRouter>
+  );
   await screen.findByRole("heading", { name: "Example" });
   return userEvent.setup();
 }
 
 it.each([
-  ["viewer", false, false], ["member", true, false], ["admin", true, true], ["owner", true, true],
+  ["viewer", false, false],
+  ["member", true, false],
+  ["admin", true, true],
+  ["owner", true, true],
 ] as const)("applies project %s rights across tabs and the header", async (role, contributor, manager) => {
   const user = await open({ ...project, current_user_role: role });
+
   expect(!!screen.queryByRole("button", { name: "Start audit" })).toBe(contributor);
   expect(!!screen.queryByRole("button", { name: "Edit" })).toBe(manager);
   expect(!!screen.queryByRole("tab", { name: "Project settings" })).toBe(manager);
@@ -57,9 +176,11 @@ it.each([
   await user.click(screen.getByRole("tab", { name: "Members" }));
   expect(screen.getByText("Alex")).toBeVisible();
   expect(!!screen.queryByRole("button", { name: "Add member" })).toBe(manager);
+
   await user.click(screen.getByRole("tab", { name: "Audit Tasks" }));
   expect(!!screen.queryByRole("button", { name: "New task" })).toBe(contributor);
   expect(!!screen.queryByRole("button", { name: "Delete task" })).toBe(contributor);
+
   await user.click(screen.getByRole("tab", { name: "Issue management" }));
   expect(await screen.findByText("Issue 1")).toBeVisible();
   expect(!!screen.queryByRole("button", { name: "Pending" })).toBe(contributor);
@@ -67,9 +188,10 @@ it.each([
 });
 
 it("uses explicit capabilities over role and removes the empty-state create action", async () => {
-  vi.mocked(api.getAuditTasks).mockResolvedValue([]);
+  vi.mocked(agents.getAgentTasks).mockResolvedValue([]);
   const capabilities = getProjectCapabilities({ ...project, current_user_role: "viewer" }, null);
   const user = await open({ ...project, current_user_role: "owner", capabilities });
+
   expect(screen.queryByRole("button", { name: "Start audit" })).toBeNull();
   await user.click(screen.getByRole("tab", { name: "Audit Tasks" }));
   expect(screen.getByText("No audit tasks yet")).toBeVisible();
@@ -82,59 +204,99 @@ it("returns to overview when refreshing settings removes edit permission", async
   expect(screen.getByLabelText("Project name *")).toHaveValue(project.name);
   vi.spyOn(api, "updateProject").mockResolvedValue(project);
   vi.mocked(api.getProjectById).mockResolvedValue({ ...project, current_user_role: "member" });
+
   await user.click(screen.getByRole("button", { name: "Save changes" }));
-  await waitFor(() => expect(screen.getByRole("tab", { name: "Project overview" })).toHaveAttribute("aria-selected", "true"));
+
+  await waitFor(() =>
+    expect(screen.getByRole("tab", { name: "Project overview" })).toHaveAttribute("aria-selected", "true")
+  );
   expect(screen.queryByRole("tab", { name: "Project settings" })).toBeNull();
 });
 
-it("deletes a regular audit task from the project task list", async () => {
-  const remove = vi.spyOn(api, "deleteAuditTask").mockResolvedValue(undefined);
-  const user = await open({ ...project, current_user_role: "member" });
-
-  await user.click(screen.getByRole("tab", { name: "Audit Tasks" }));
-  await user.click(screen.getByRole("button", { name: "Delete task" }));
-  const dialog = within(screen.getByRole("alertdialog"));
-  expect(dialog.getByText(/Example/)).toBeVisible();
-
-  await user.click(dialog.getByRole("button", { name: "Confirm deletion" }));
-
-  await waitFor(() => expect(remove).toHaveBeenCalledWith(task.id));
-  expect(await screen.findByText("No audit tasks yet")).toBeVisible();
-});
-
-it("deletes an Agent audit task from the project task list", async () => {
-  vi.mocked(api.getAuditTasks).mockResolvedValue([]);
-  const agentTask = {
-    id: "agent-task",
-    project_id: "p",
-    created_by: "me",
-    name: "Agent Alpha",
-    status: "failed",
-    created_at: "2026-01-03",
-    total_files: 0,
-    findings_count: 0,
-    quality_score: 0,
-  } as unknown as agents.AgentTask;
-  vi.mocked(agents.getAgentTasks).mockResolvedValue([agentTask]);
+it("deletes a unified task from the project task list", async () => {
   const remove = vi.spyOn(agents, "deleteAgentTask").mockResolvedValue({
     message: "Task deleted",
-    task_id: agentTask.id,
+    task_id: "task",
   });
   const user = await open({ ...project, current_user_role: "member" });
 
   await user.click(screen.getByRole("tab", { name: "Audit Tasks" }));
   await user.click(screen.getByRole("button", { name: "Delete task" }));
   const dialog = within(screen.getByRole("alertdialog"));
-  expect(dialog.getByText(/Agent Alpha/)).toBeVisible();
+  expect(dialog.getByText(/Repository audit/)).toBeVisible();
 
   await user.click(dialog.getByRole("button", { name: "Confirm deletion" }));
 
-  await waitFor(() => expect(remove).toHaveBeenCalledWith(agentTask.id));
+  await waitFor(() => expect(remove).toHaveBeenCalledWith("task"));
   expect(await screen.findByText("No audit tasks yet")).toBeVisible();
 });
 
+it("labels analysis modes and links every task to the Agent workspace", async () => {
+  vi.mocked(agents.getAgentTasks).mockResolvedValue([
+    agentTask({ id: "scan-task", name: "Quick scan", analysis_mode: "file_scan" }),
+    agentTask({ id: "audit-task", name: "Deep audit", analysis_mode: "agent_audit" }),
+  ]);
+  const user = await open({ ...project, current_user_role: "member" });
+
+  await user.click(screen.getByRole("tab", { name: "Audit Tasks" }));
+  const scanCard = screen.getByRole("heading", { level: 4, name: "Quick scan" }).closest<HTMLElement>(".cyber-card");
+  const auditCard = screen.getByRole("heading", { level: 4, name: "Deep audit" }).closest<HTMLElement>(".cyber-card");
+  expect(scanCard).not.toBeNull();
+  expect(auditCard).not.toBeNull();
+  expect(within(scanCard!).getByText("Quick Scan")).toBeVisible();
+  expect(within(auditCard!).getByText("Agent Audit")).toBeVisible();
+  expect(within(scanCard!).getByRole("link", { name: "View details" })).toHaveAttribute(
+    "href",
+    "/agent-audit/scan-task"
+  );
+  expect(within(auditCard!).getByRole("link", { name: "View details" })).toHaveAttribute(
+    "href",
+    "/agent-audit/audit-task"
+  );
+});
+
+it("carries file-scan mode into findings and updates triage through the Agent API", async () => {
+  const scanTask = agentTask({ id: "scan-12345678", name: "Quick scan", analysis_mode: "file_scan" });
+  vi.mocked(agents.getAgentTasks).mockResolvedValue([scanTask]);
+  vi.mocked(agents.getAgentFindings).mockResolvedValue([
+    agentFinding({ id: "finding-1", task_id: scanTask.id }),
+  ]);
+  const update = vi.spyOn(agents, "updateAgentFinding").mockResolvedValue({
+    finding_id: "finding-1",
+    status: "fixed",
+  });
+  const user = await open({ ...project, current_user_role: "member" });
+
+  await user.click(screen.getByRole("tab", { name: "Issue management" }));
+  expect(await screen.findByText("Issue 1")).toBeVisible();
+  expect(screen.getByText(/Quick Scan scan-123/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "View task" })).toHaveAttribute(
+    "href",
+    "/agent-audit/scan-12345678"
+  );
+
+  await user.click(screen.getByRole("button", { name: "Pending" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Fixed" }));
+
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith("scan-12345678", "finding-1", { status: "fixed" })
+  );
+});
+
+it("loads findings only for completed Agent tasks", async () => {
+  vi.mocked(agents.getAgentTasks).mockResolvedValue([
+    agentTask({ id: "complete", analysis_mode: "file_scan" }),
+    agentTask({ id: "running", status: "running" }),
+  ]);
+  const user = await open({ ...project, current_user_role: "member" });
+
+  await user.click(screen.getByRole("tab", { name: "Issue management" }));
+  await waitFor(() => expect(agents.getAgentFindings).toHaveBeenCalledTimes(1));
+  expect(agents.getAgentFindings).toHaveBeenCalledWith("complete");
+});
+
 it("hides deletion from a member for another creator's task", async () => {
-  vi.mocked(api.getAuditTasks).mockResolvedValue([{ ...task, created_by: "owner" }]);
+  vi.mocked(agents.getAgentTasks).mockResolvedValue([agentTask({ created_by: "owner" })]);
   const user = await open({ ...project, current_user_role: "member" });
 
   await user.click(screen.getByRole("tab", { name: "Audit Tasks" }));

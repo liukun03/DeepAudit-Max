@@ -3,7 +3,7 @@ import { useState, useLayoutEffect, useCallback, useRef } from "react";
 import { api } from "@/shared/config/database";
 import type { Project } from "@/shared/types";
 import { getZipFileInfo, type ZipFileMeta } from "@/shared/utils/zipStorage";
-import { validateZipFile } from "@/features/projects/services/repoZipScan";
+import { validateZipFile } from "@/shared/utils/zipValidation";
 import { isZipProject } from "@/shared/utils/projectUtils";
 import { toast } from "sonner";
 

@@ -80,6 +80,9 @@ export interface AgentTask {
   name: string | null;
   description: string | null;
   task_type: string;
+  analysis_mode?: "agent_audit" | "file_scan";
+  rule_set_id?: string | null;
+  prompt_template_id?: string | null;
   status: string;
   current_phase: string | null;
   current_step: string | null;
@@ -223,6 +226,9 @@ export interface AgentEvent {
 
 export interface CreateAgentTaskRequest {
   project_id: string;
+  analysis_mode?: "agent_audit" | "file_scan";
+  rule_set_id?: string;
+  prompt_template_id?: string;
   engine_mode?: EngineMode;
   audit_profile?: AuditProfile;
   max_concurrency?: number;

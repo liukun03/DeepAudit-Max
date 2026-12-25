@@ -26,6 +26,7 @@ from .types import (
     LLMProvider,
     LLMRequest,
     LLMUsage,
+    normalize_model_base_url,
     operator_endpoints,
 )
 
@@ -47,6 +48,14 @@ def _clean_api_key(value: str | None) -> str:
     return key
 
 
+def _provider_endpoint_key(value: str, provider: LLMProvider) -> str:
+    normalized = value.strip().rstrip("/")
+    try:
+        return normalize_model_base_url(normalized, provider)
+    except ValueError:
+        return normalized
+
+
 class OutputLimitError(ValueError):
     """The provider exhausted its output budget before finishing the report."""
 
@@ -63,7 +72,25 @@ class LLMService:
         """
         self._config: LLMConfig | None = None
         self._user_config = user_config or {}
-        self.adapter_factory: Callable[[LLMConfig], BaseLLMAdapter] = LLMFactory.create_adapter
+        self._owned_adapter: BaseLLMAdapter | None = None
+        self.adapter_factory: Callable[[LLMConfig], BaseLLMAdapter] = self._default_adapter
+
+    def _default_adapter(self, config: LLMConfig) -> BaseLLMAdapter:
+        """One adapter per service instance; callers close it when the task finishes."""
+        if self._owned_adapter is None:
+            try:
+                self._owned_adapter = LLMFactory.create_adapter(config, use_cache=False)
+            except TypeError as exc:
+                # Compatibility with tests/custom factories that accept only the config.
+                if "use_cache" not in str(exc):
+                    raise
+                self._owned_adapter = LLMFactory.create_adapter(config)
+        return self._owned_adapter
+
+    async def close(self) -> None:
+        if self._owned_adapter is not None:
+            adapter, self._owned_adapter = self._owned_adapter, None
+            await adapter.close()
 
     def get_agent_timeout_config(self) -> dict[str, int]:
         """
@@ -121,10 +148,11 @@ class LLMService:
                 or self._get_provider_base_url(provider)
             )
 
-            owned_urls = operator_endpoints() | {DEFAULT_BASE_URLS[provider]}
-            is_custom_unowned_endpoint = (
-                user_base_url and user_base_url.rstrip("/") not in owned_urls
-            )
+            raw_owned_urls = operator_endpoints() | {DEFAULT_BASE_URLS[provider]}
+            owned_urls = {url.strip().rstrip("/") for url in raw_owned_urls if url}
+            owned_urls.update({_provider_endpoint_key(url, provider) for url in owned_urls if url})
+            user_endpoint = _provider_endpoint_key(user_base_url, provider) if user_base_url else ""
+            is_custom_unowned_endpoint = bool(user_base_url) and user_endpoint not in owned_urls
             api_key = _clean_api_key(user_llm_config.get("llmApiKey")) or _clean_api_key(
                 self._get_provider_api_key_from_user_config(provider, user_llm_config)
             )
@@ -1068,9 +1096,10 @@ Please analyze the following code:
         rules = None
 
         if db_session:
-            from app.models.prompt_template import PromptTemplate
             from sqlalchemy.future import select
             from sqlalchemy.orm import selectinload
+
+            from app.models.prompt_template import PromptTemplate
 
             # 获取提示词模板
             if prompt_template_id:

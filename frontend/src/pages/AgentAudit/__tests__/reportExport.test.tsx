@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { apiClient } from "@/shared/api/serverClient";
 import ReportExportDialog, { bindReportAnchorNavigation } from "../components/ReportExportDialog";
@@ -11,29 +11,28 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("exports raw HTML as text and removes javascript links while preserving safe links", async () => {
-  const rawImage = '<img src="invalid" onerror="example()">';
-  const rawScript = "<script>example()</script>";
-  const markdown = [rawImage, rawScript, "[unsafe](javascript:example)", "[reference](https://example.org/guide)"].join("\n\n");
-  let finishMarkdown!: () => void;
-  const pending = new Promise<void>(resolve => { finishMarkdown = resolve; });
-  vi.spyOn(apiClient, "get").mockImplementationOnce(async () => {
-    await pending;
-    return { data: markdown };
-  }).mockResolvedValue({ data: markdown });
+it("downloads backend-rendered HTML reports with the selected export options", async () => {
+  const safeHtml = '<!DOCTYPE html><html><body><p>safe &lt;script&gt;example&lt;/script&gt;</p>' +
+    '<a href="https://example.org/guide">reference</a><p>unsafe</p></body></html>';
+  const calls: Array<{ url: string; params: Record<string, unknown> }> = [];
+  const get = vi.spyOn(apiClient, "get").mockImplementation(async (url, config) => {
+    const params = (config?.params ?? {}) as Record<string, unknown>;
+    calls.push({ url, params });
+    if (params.format === "html") return { data: safeHtml };
+    return { data: "# QZAUDIT 安全审计报告\n\nbody" };
+  });
   const download = vi.fn((_blob: Blob) => "blob:report");
   vi.stubGlobal("URL", class extends URL {
     static createObjectURL = download;
     static revokeObjectURL = vi.fn();
   });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  render(<ReportExportDialog open onOpenChange={vi.fn()} findings={[]} task={task({ name: rawScript })} />);
+  render(<ReportExportDialog open onOpenChange={vi.fn()} findings={[]} task={task({ name: "report-task" })} />);
+  await screen.findByText(/body/);
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: /^HTML/ }));
   const button = screen.getByRole("button", { name: "下载 HTML" });
   await waitFor(() => expect(button).toBeEnabled());
-  // Resolve the initial raw Markdown request after HTML generation has finished.
-  await act(async () => { finishMarkdown(); });
   await user.click(button);
   expect(download).toHaveBeenCalledTimes(1);
   const blob = download.mock.calls[0][0];
@@ -44,29 +43,66 @@ it("exports raw HTML as text and removes javascript links while preserving safe 
     reader.onerror = () => reject(reader.error);
     reader.readAsText(blob);
   });
-  const report = new DOMParser().parseFromString(html, "text/html");
-  expect(report.querySelector("script, img[onerror], [onerror]")).toBeNull();
-  expect(report.body.textContent).toContain(rawImage);
-  expect(report.body.textContent).toContain(rawScript);
-  expect(report.body.textContent).toContain("unsafe");
-  expect(html).not.toMatch(/javascript:/i);
-  expect(report.querySelector('a[href="https://example.org/guide"]')?.textContent).toBe("reference");
+  expect(html).toBe(safeHtml);
+  const htmlCall = calls.find(call => call.params.format === "html");
+  expect(htmlCall?.params).toMatchObject({
+    locale: "zh-CN",
+    include_code_snippets: true,
+    include_remediation: true,
+    include_metadata: true,
+    compact: false,
+  });
+  expect(get).toHaveBeenCalled();
 });
 
-it("revokes stale previews and uses the selected options for copy, downloads and PDF printing", async () => {
-  const report = {
-    report_metadata: { project_name: "private-project" },
-    summary: { total_findings: 1 },
-    findings: [{ title: "Visible finding", description: "Visible explanation", severity: "low",
-      suggestion: "private-advice", code_snippet: "private-snippet", file_path: "private-path",
-      evidence_chain: [{ step: 1, role: "source", code_snippet: "private-chain", explanation: "Visible evidence" }] }],
-  };
-  let failRead!: () => void;
-  const pending = new Promise<never>((_, reject) => { failRead = () => reject(new Error("offline")); });
-  const get = vi.spyOn(apiClient, "get")
-    .mockResolvedValueOnce({ data: "# private-project\n\nprivate-snippet" })
-    .mockReturnValueOnce(pending)
-    .mockResolvedValue({ data: report });
+it("requests server filtering for every format and uses it for copy, downloads and PDF printing", async () => {
+  const calls: Array<Record<string, unknown>> = [];
+  let failNext = false;
+  const get = vi.spyOn(apiClient, "get").mockImplementation(async (_url, config) => {
+    const params = (config?.params ?? {}) as Record<string, unknown>;
+    calls.push(params);
+    if (failNext) {
+      failNext = false;
+      throw new Error("offline");
+    }
+    const includeCode = params.include_code_snippets !== false;
+    const includeRemediation = params.include_remediation !== false;
+    const includeMetadata = params.include_metadata !== false;
+    const extra = [
+      includeCode ? "private-snippet" : "",
+      includeRemediation ? "private-advice" : "",
+      includeMetadata ? "private-path" : "",
+    ].filter(Boolean).join(" ");
+    if (params.format === "json") {
+      return {
+        data: {
+          summary: { total_findings: 1 },
+          findings: [{
+            title: "Visible finding",
+            description: "Visible explanation",
+            evidence_chain: [{ step: 1, role: "source", explanation: "Visible evidence" }],
+            ...(extra ? { extra } : {}),
+          }],
+        },
+      };
+    }
+    if (params.format === "html") {
+      return {
+        data: `<!DOCTYPE html><html><body><h1>Visible finding</h1><p>Visible evidence</p>` +
+          (extra ? `<p>${extra}</p>` : "") + `</body></html>`,
+      };
+    }
+    return {
+      data: [
+        "# Visible finding",
+        "",
+        "Visible explanation",
+        "",
+        "Visible evidence",
+        ...(extra ? ["", extra] : []),
+      ].join("\n"),
+    };
+  });
   const download = vi.fn((_blob: Blob) => "blob:report");
   vi.stubGlobal("URL", class extends URL {
     static createObjectURL = download;
@@ -77,17 +113,16 @@ it("revokes stale previews and uses the selected options for copy, downloads and
   const user = userEvent.setup();
   const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
   render(<ReportExportDialog open onOpenChange={vi.fn()} findings={[]} task={task({ name: "private-task" })} />);
-  await screen.findByText("private-snippet");
+  await screen.findByText(/private-snippet/);
   await user.click(screen.getByRole("button", { name: "导出选项" }));
   const switches = screen.getAllByRole("switch");
   await user.click(switches[0]);
-  expect(screen.queryByText("private-snippet")).toBeNull();
-  await user.keyboard("{Control>}c{/Control}{Control>}s{/Control}");
-  expect(copy).not.toHaveBeenCalled();
-  expect(download).not.toHaveBeenCalled();
-  await act(async () => failRead());
-  expect(screen.getByRole("button", { name: "复制" })).toBeDisabled();
+  await waitFor(() => expect(screen.queryByText(/private-snippet/)).toBeNull());
+  expect(calls[calls.length - 1]).toMatchObject({ include_code_snippets: false });
+
+  failNext = true;
   await user.click(switches[1]);
+  await waitFor(() => expect(screen.getByRole("button", { name: "复制" })).toBeDisabled());
   await user.click(switches[2]);
   await user.click(switches[3]);
 
@@ -100,6 +135,12 @@ it("revokes stale previews and uses the selected options for copy, downloads and
     expect(content).toContain("Visible finding");
     expect(content).toContain("Visible evidence");
     if (format === "JSON") expect(content).not.toContain("\n");
+    expect(calls[calls.length - 1]).toMatchObject({
+      include_code_snippets: false,
+      include_remediation: false,
+      include_metadata: false,
+      compact: true,
+    });
     const reader = new FileReader();
     const downloaded = new Promise(resolve => { reader.onload = () => resolve(reader.result); });
     reader.readAsText(download.mock.lastCall![0]);

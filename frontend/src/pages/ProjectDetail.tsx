@@ -25,22 +25,19 @@ import {
   CheckCircle,
   Clock,
   XCircle,
-  FileText,
   Upload,
   GitBranch,
   Terminal
 } from "lucide-react";
 import { api } from "@/shared/config/database";
-import type { Project, AuditTask, CreateProjectForm, AuditIssue } from "@/shared/types";
+import type { Project, CreateProjectForm } from "@/shared/types";
 import type { AgentFinding, AgentTask } from "@/shared/api/agentTasks";
-import { deleteAgentTask, getAgentTasks, updateAgentFinding } from "@/shared/api/agentTasks";
-import { apiClient } from "@/shared/api/serverClient";
+import { deleteAgentTask, getAgentFindings, getAgentTasks, updateAgentFinding } from "@/shared/api/agentTasks";
 import { isRepositoryProject, getSourceTypeLabel, getRepositoryPlatformLabel, repositoryUrlPlaceholder, withRepositoryUrl } from "@/shared/utils/projectUtils";
 import { toast } from "sonner";
 import CreateTaskDialog from "@/components/audit/CreateTaskDialog";
-import TerminalProgressDialog from "@/components/audit/TerminalProgressDialog";
 import { SUPPORTED_LANGUAGES, REPOSITORY_PLATFORMS } from "@/shared/constants";
-import type { AggregatedAgentFinding, AggregatedAuditIssue, IssuesSummary, LatestProblem, UnifiedTask } from "@/shared/types";
+import type { AggregatedAgentFinding, IssuesSummary, LatestProblem } from "@/shared/types";
 import {
   PROJECT_DETAIL_ISSUES_FETCH_CONCURRENCY as ISSUES_FETCH_CONCURRENCY,
   PROJECT_DETAIL_ISSUES_MAX_TASKS as ISSUES_MAX_TASKS,
@@ -59,13 +56,9 @@ export default function ProjectDetail() {
   const [project, setProject] = useState<Project | null>(null);
   const { user } = useAuth();
   const caps = getProjectCapabilities(project, user);
-  const [auditTasks, setAuditTasks] = useState<AuditTask[]>([]);
   const [agentTasks, setAgentTasks] = useState<AgentTask[]>([]);
   const [loading, setLoading] = useState(true);
   const [showCreateTaskDialog, setShowCreateTaskDialog] = useState(false);
-  const [showTerminalDialog, setShowTerminalDialog] = useState(false);
-  const [currentTaskId, setCurrentTaskId] = useState<string | null>(null);
-  const currentTaskType = project?.source_type === "zip" ? "zip" : "repository";
   const [editForm, setEditForm] = useState<CreateProjectForm>({
     name: "",
     description: "",
@@ -79,17 +72,17 @@ export default function ProjectDetail() {
   useEffect(() => {
     if (activeTab === "settings" && !caps.can_edit) setActiveTab("overview");
   }, [activeTab, caps.can_edit]);
-  const [latestIssues, setLatestIssues] = useState<AggregatedAuditIssue[]>([]);
   const [latestFindings, setLatestFindings] = useState<AggregatedAgentFinding[]>([]);
   const [loadingIssues, setLoadingIssues] = useState(false);
   const [issuesSummary, setIssuesSummary] = useState<IssuesSummary>({
-    completedAuditTasksCount: 0,
     completedAgentTasksCount: 0,
-    fetchedAuditTasksCount: 0,
     fetchedAgentTasksCount: 0,
     isLimited: false,
     maxTasks: 20
   });
+  const activeTaskStatuses = new Set([
+    "running", "initializing", "planning", "indexing", "analyzing", "verifying", "reporting",
+  ]);
 
   // ============ Helpers ============
 
@@ -131,95 +124,59 @@ export default function ProjectDetail() {
     return results;
   }
 
-  async function fetchAuditIssues(taskId: string): Promise<AuditIssue[]> {
-    // Use apiClient directly so we can control timeout behavior at the call site
-    const res = await withTimeout(apiClient.get(`/tasks/${taskId}/issues`), REQUEST_TIMEOUT_MS, `GET /tasks/${taskId}/issues`);
-    return res.data;
-  }
-
   async function fetchAgentFindings(taskId: string): Promise<AgentFinding[]> {
-    const res = await withTimeout(apiClient.get(`/agent-tasks/${taskId}/findings`), REQUEST_TIMEOUT_MS, `GET /agent-tasks/${taskId}/findings`);
-    return res.data;
+    return withTimeout(
+      getAgentFindings(taskId),
+      REQUEST_TIMEOUT_MS,
+      `GET /agent-tasks/${taskId}/findings`
+    );
   }
 
   useEffect(() => {
-    if (activeTab === 'issues' && (auditTasks.length > 0 || agentTasks.length > 0)) {
+    if (activeTab === 'issues' && agentTasks.length > 0) {
       loadLatestIssues();
     }
-  }, [activeTab, auditTasks, agentTasks]);
+  }, [activeTab, agentTasks]);
 
   const loadLatestIssues = async () => {
-    const completedAuditTasks = auditTasks
-      .filter((t: AuditTask) => t.status === 'completed')
-      .sort((a: AuditTask, b: AuditTask) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
     const completedAgentTasks = agentTasks
       .filter((t: AgentTask) => t.status === 'completed')
       .sort((a: AgentTask, b: AgentTask) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
-
-    const limitedAuditTasks = completedAuditTasks.slice(0, ISSUES_MAX_TASKS);
     const limitedAgentTasks = completedAgentTasks.slice(0, ISSUES_MAX_TASKS);
 
     setIssuesSummary({
-      completedAuditTasksCount: completedAuditTasks.length,
       completedAgentTasksCount: completedAgentTasks.length,
-      fetchedAuditTasksCount: limitedAuditTasks.length,
       fetchedAgentTasksCount: limitedAgentTasks.length,
-      isLimited: completedAuditTasks.length > ISSUES_MAX_TASKS || completedAgentTasks.length > ISSUES_MAX_TASKS,
+      isLimited: completedAgentTasks.length > ISSUES_MAX_TASKS,
       maxTasks: ISSUES_MAX_TASKS
     });
 
-    if (limitedAuditTasks.length === 0 && limitedAgentTasks.length === 0) {
-      setLatestIssues([]);
+    if (limitedAgentTasks.length === 0) {
       setLatestFindings([]);
       return;
     }
 
-      setLoadingIssues(true);
-      try {
-      const [issuesResults, findingsResults] = await Promise.all([
-        mapWithConcurrency(limitedAuditTasks, ISSUES_FETCH_CONCURRENCY, async (task: AuditTask) => {
-          const issues = await fetchAuditIssues(task.id);
-          const enriched: AggregatedAuditIssue[] = (issues || []).map((issue) => ({
-            ...(issue as AuditIssue),
-            task_created_at: task.created_at,
-            task_completed_at: task.completed_at
-          }));
-          return enriched;
-        }),
-        mapWithConcurrency(limitedAgentTasks, ISSUES_FETCH_CONCURRENCY, async (task: AgentTask) => {
+    setLoadingIssues(true);
+    try {
+      const findingsResults = await mapWithConcurrency(
+        limitedAgentTasks,
+        ISSUES_FETCH_CONCURRENCY,
+        async (task: AgentTask) => {
           const findings = await fetchAgentFindings(task.id);
           const enriched: AggregatedAgentFinding[] = (findings || []).map((finding) => ({
             ...(finding as AgentFinding),
             task_created_at: task.created_at,
-            task_completed_at: task.completed_at
+            task_completed_at: task.completed_at,
+            analysis_mode: task.analysis_mode
           }));
           return enriched;
-        })
-      ]);
-
-      const flatIssues = issuesResults
-        .filter((r: PromiseSettledResult<AggregatedAuditIssue[]>): r is PromiseFulfilledResult<AggregatedAuditIssue[]> => r.status === 'fulfilled')
-        .flatMap((r: PromiseFulfilledResult<AggregatedAuditIssue[]>) => r.value);
+        }
+      );
       const flatFindings = findingsResults
         .filter((r: PromiseSettledResult<AggregatedAgentFinding[]>): r is PromiseFulfilledResult<AggregatedAgentFinding[]> => r.status === 'fulfilled')
         .flatMap((r: PromiseFulfilledResult<AggregatedAgentFinding[]>) => r.value);
 
       const severityRank: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1 };
-      flatIssues.sort((a: AggregatedAuditIssue, b: AggregatedAuditIssue) => {
-        const createdAtA = new Date(a.created_at).getTime();
-        const createdAtB = new Date(b.created_at).getTime();
-        if (createdAtA !== createdAtB) return createdAtB - createdAtA;
-
-        const severityA = severityRank[a.severity] ?? 0;
-        const severityB = severityRank[b.severity] ?? 0;
-        if (severityA !== severityB) return severityB - severityA;
-
-        const taskCreatedAtA = a.task_created_at ? new Date(a.task_created_at).getTime() : 0;
-        const taskCreatedAtB = b.task_created_at ? new Date(b.task_created_at).getTime() : 0;
-        return taskCreatedAtB - taskCreatedAtA;
-      });
-
-      setLatestIssues(flatIssues);
       flatFindings.sort((a: AggregatedAgentFinding, b: AggregatedAgentFinding) => {
         const createdAtA = new Date(a.created_at).getTime();
         const createdAtB = new Date(b.created_at).getTime();
@@ -234,12 +191,12 @@ export default function ProjectDetail() {
         return taskCreatedAtB - taskCreatedAtA;
       });
       setLatestFindings(flatFindings);
-      } catch (error) {
-        console.error('Failed to load issues:', error);
-        toast.error(translate("projects:couldNotLoadIssues"));
-      } finally {
-        setLoadingIssues(false);
-      }
+    } catch (error) {
+      console.error('Failed to load issues:', error);
+      toast.error(translate("projects:couldNotLoadIssues"));
+    } finally {
+      setLoadingIssues(false);
+    }
   };
 
   const latestProblems: LatestProblem[] = useMemo(() => {
@@ -279,56 +236,29 @@ export default function ProjectDetail() {
       return 'low';
     };
 
-    const audit: LatestProblem[] = latestIssues.map((i) => ({
-      // AuditIssue 在后端 schema 里可能叫 message（frontend type 没显式定义），这里做兼容兜底
-      // 同时优先展示更"可读"的说明字段，避免 UI 出现大量 '-'
-      kind: 'audit',
-      id: i.id,
-      task_id: i.task_id,
-      task_created_at: i.task_created_at,
-      created_at: i.created_at,
-      severity: normalizeSeverity(i.severity),
-      title: i.title || translate("projects:untitledIssue"),
-      description:
-        i.description ??
-        (i as any).message ??
-        (i as any).ai_explanation ??
-        (i as any).suggestion ??
-        (i as any).code_snippet ??
-        null,
-      file_path: i.file_path,
-      line_number: i.line_number ?? null,
-      category: (i as any).issue_type ?? null,
-      status: i.status ?? null,
-    }));
-
-    const agent: LatestProblem[] = latestFindings.map((f) => {
+    const findings: LatestProblem[] = latestFindings.map((f) => {
       const rawTitle = f.title || translate("projects:untitledVulnerability");
       const parsed = (!f.file_path || f.file_path === '-') ? parsePathLineFromTitle(rawTitle) : null;
 
       return {
-        kind: 'agent',
         id: f.id,
         task_id: f.task_id,
         task_created_at: f.task_created_at,
+        analysis_mode: f.analysis_mode,
         created_at: f.created_at,
         severity: normalizeSeverity(f.severity),
-        // 如果 title 里带了 "path:line - xxx"，则剥离掉路径前缀，仅保留 xxx，避免标题重复且过长
         title: parsed?.rest_title || rawTitle,
         description: f.description,
-        // 如果后端没给 file_path，尽量从 title 解析出来填到"文件"列
         file_path: f.file_path ?? parsed?.file_path ?? null,
-        line_number: ((f.line_start ?? parsed?.line_start ?? null) as any),
-        line_end: ((f.line_end ?? parsed?.line_end ?? null) as any),
-        category: (f as any).vulnerability_type ?? null,
+        line_number: f.line_start ?? parsed?.line_start ?? null,
+        line_end: f.line_end ?? parsed?.line_end ?? null,
+        category: f.vulnerability_type ?? null,
         status: f.status ?? null,
       };
     });
 
-    const merged = [...audit, ...agent];
-    // 按时间倒序（最新在前），时间相同再按严重程度
     const severityRank: Record<string, number> = { critical: 4, high: 3, medium: 2, low: 1 };
-    merged.sort((a, b) => {
+    findings.sort((a, b) => {
       const createdAtA = new Date(a.created_at).getTime();
       const createdAtB = new Date(b.created_at).getTime();
       if (createdAtA !== createdAtB) return createdAtB - createdAtA;
@@ -341,16 +271,12 @@ export default function ProjectDetail() {
       const taskCreatedAtB = b.task_created_at ? new Date(b.task_created_at).getTime() : 0;
       return taskCreatedAtB - taskCreatedAtA;
     });
-    return merged;
-  }, [latestIssues, latestFindings, translate]);
+    return findings;
+  }, [latestFindings, translate]);
 
   const handleStatusChange = async (problem: LatestProblem, newStatus: string) => {
     try {
-      if (problem.kind === "agent") {
-        await updateAgentFinding(problem.task_id, problem.id, { status: newStatus });
-      } else {
-        await api.updateAuditIssue(problem.task_id, problem.id, { status: newStatus } as any);
-      }
+      await updateAgentFinding(problem.task_id, problem.id, { status: newStatus });
       toast.success(translate("common:statusUpdated"));
       await loadLatestIssues();
     } catch (error) {
@@ -406,9 +332,8 @@ export default function ProjectDetail() {
 
     try {
       setLoading(true);
-      const [projectRes, auditTasksRes, agentTasksRes] = await Promise.allSettled([
+      const [projectRes, agentTasksRes] = await Promise.allSettled([
         api.getProjectById(id),
-        api.getAuditTasks(id),
         getAgentTasks({ project_id: id })
       ]);
 
@@ -417,13 +342,6 @@ export default function ProjectDetail() {
       } else {
         console.error('Failed to load project:', projectRes.reason);
         setProject(null);
-      }
-
-      if (auditTasksRes.status === 'fulfilled') {
-        setAuditTasks(Array.isArray(auditTasksRes.value) ? auditTasksRes.value : []);
-      } else {
-        console.error('Failed to load audit tasks:', auditTasksRes.reason);
-        setAuditTasks([]);
       }
 
       if (agentTasksRes.status === 'fulfilled') {
@@ -442,31 +360,20 @@ export default function ProjectDetail() {
     }
   };
 
-  const unifiedTasks: UnifiedTask[] = useMemo(() => {
-    const merged: UnifiedTask[] = [
-      ...auditTasks.map((t) => ({ kind: 'audit' as const, task: t })),
-      ...agentTasks.map((t) => ({ kind: 'agent' as const, task: t })),
-    ];
-    merged.sort((a, b) => new Date((b.task as any).created_at).getTime() - new Date((a.task as any).created_at).getTime());
-    return merged;
-  }, [auditTasks, agentTasks]);
+  const sortedAgentTasks = useMemo(
+    () => [...agentTasks].sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
+    [agentTasks]
+  );
 
   const combinedStats: ProjectCombinedStats = useMemo(() => {
-    const totalTasks = auditTasks.length + agentTasks.length;
-    const completedTasks =
-      auditTasks.filter((t) => t.status === 'completed').length +
-      agentTasks.filter((t) => t.status === 'completed').length;
-    const totalIssues =
-      auditTasks.reduce((sum, t) => sum + (t.issues_count || 0), 0) +
-      agentTasks.reduce((sum, t) => sum + (t.findings_count || 0), 0);
+    const totalTasks = agentTasks.length;
+    const completedTasks = agentTasks.filter((t) => t.status === 'completed').length;
+    const totalIssues = agentTasks.reduce((sum, t) => sum + (t.findings_count || 0), 0);
     const avgQualityScore = totalTasks > 0
-      ? (
-        (auditTasks.reduce((sum, t) => sum + (t.quality_score || 0), 0) +
-          agentTasks.reduce((sum, t) => sum + (t.quality_score || 0), 0)) / totalTasks
-      )
+      ? agentTasks.reduce((sum, t) => sum + (t.quality_score || 0), 0) / totalTasks
       : 0;
     return { totalTasks, completedTasks, totalIssues, avgQualityScore };
-  }, [auditTasks, agentTasks]);
+  }, [agentTasks]);
 
   const handleRunAudit = () => {
     setShowCreateTaskDialog(true);
@@ -500,11 +407,12 @@ export default function ProjectDetail() {
   };
 
   const getStatusBadge = (status: string) => {
+    if (activeTaskStatuses.has(status)) {
+      return <Badge className="cyber-badge-info">{translate("common:running")}</Badge>;
+    }
     switch (status) {
       case 'completed':
         return <Badge className="cyber-badge-success">{translate("common:complete")}</Badge>;
-      case 'running':
-        return <Badge className="cyber-badge-info">{translate("common:running")}</Badge>;
       case 'failed':
         return <Badge className="cyber-badge-danger">{translate("common:failed")}</Badge>;
       case 'cancelled':
@@ -515,9 +423,11 @@ export default function ProjectDetail() {
   };
 
   const getStatusIcon = (status: string) => {
+    if (activeTaskStatuses.has(status)) {
+      return <Activity className="w-4 h-4 text-sky-700 dark:text-sky-400" />;
+    }
     switch (status) {
       case 'completed': return <CheckCircle className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />;
-      case 'running': return <Activity className="w-4 h-4 text-sky-700 dark:text-sky-400" />;
       case 'failed': return <AlertTriangle className="w-4 h-4 text-rose-600 dark:text-rose-400" />;
       case 'cancelled': return <XCircle className="w-4 h-4 text-muted-foreground" />;
       default: return <Clock className="w-4 h-4 text-muted-foreground" />;
@@ -546,26 +456,22 @@ export default function ProjectDetail() {
     loadProjectData();
   };
 
-  const handleFastScanStarted = (taskId: string) => {
-    setCurrentTaskId(taskId);
-    setShowTerminalDialog(true);
-  };
+  const getModeLabel = (task: AgentTask) => (
+    task.analysis_mode === "file_scan"
+      ? translate("agent:quickScanMode")
+      : translate("common:agentAuditMode")
+  );
 
-  const canDeleteTask = (wrappedTask: UnifiedTask) => {
-    const createdBy = wrappedTask.task.created_by;
+  const canDeleteTask = (task: AgentTask) => {
+    const createdBy = task.created_by;
     return caps.can_manage_tasks || (caps.can_scan && !!user?.id && createdBy === user.id);
   };
 
-  const handleDeleteTask = async (wrappedTask: UnifiedTask): Promise<boolean> => {
-    const taskId = wrappedTask.task.id;
+  const handleDeleteTask = async (task: AgentTask): Promise<boolean> => {
+    const taskId = task.id;
     try {
-      if (wrappedTask.kind === "agent") {
-        await deleteAgentTask(taskId);
-        setAgentTasks(prev => prev.filter(task => task.id !== taskId));
-      } else {
-        await api.deleteAuditTask(taskId);
-        setAuditTasks(prev => prev.filter(task => task.id !== taskId));
-      }
+      await deleteAgentTask(taskId);
+      setAgentTasks(prev => prev.filter(item => item.id !== taskId));
       toast.success(translate("audit:taskDeleted"));
       return true;
     } catch (error: any) {
@@ -743,38 +649,36 @@ export default function ProjectDetail() {
                 <h3 className="section-title">{translate("projects:recentActivity")}</h3>
               </div>
               <div>
-                {unifiedTasks.length > 0 ? (
+                {sortedAgentTasks.length > 0 ? (
                   <div className="space-y-2">
-                    {unifiedTasks.slice(0, 5).map((t) => (
+                    {sortedAgentTasks.slice(0, 5).map((task) => (
                       <Link
-                        key={`${t.kind}:${t.task.id}`}
-                        to={t.kind === 'audit' ? `/tasks/${t.task.id}` : `/agent-audit/${t.task.id}`}
+                        key={task.id}
+                        to={`/agent-audit/${task.id}`}
                         className="flex items-center justify-between p-3 bg-muted/50 rounded-lg hover:bg-muted transition-all group"
                       >
                         <div className="flex items-center space-x-3">
-                          <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${t.task.status === 'completed' ? 'bg-emerald-500/20' :
-                            t.task.status === 'running' ? 'bg-sky-500/20' :
-                              t.task.status === 'failed' ? 'bg-rose-500/20' :
+                          <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${task.status === 'completed' ? 'bg-emerald-500/20' :
+                            activeTaskStatuses.has(task.status) ? 'bg-sky-500/20' :
+                              task.status === 'failed' ? 'bg-rose-500/20' :
                                 'bg-muted'
                             }`}>
-                            {getStatusIcon(t.task.status)}
+                            {getStatusIcon(task.status)}
                           </div>
                           <div>
                             <p className="text-sm font-bold text-foreground group-hover:text-primary transition-colors uppercase">
-                              {t.kind === 'audit'
-                                ? ((t.task as AuditTask).task_type === 'repository' ? translate("common:auditTasks") : translate("common:instantAnalysis"))
-                                : translate("common:agentAuditMode")}
+                              {task.name || task.project_name || translate("common:agentAuditTask")}
                             </p>
                             <p className="text-xs text-muted-foreground font-mono">
-                              {formatDate(t.task.created_at)}
+                              {formatDate(task.created_at)}
                             </p>
                           </div>
                         </div>
-                        <div className="flex items-center gap-2">
-                          <Badge className={t.kind === 'agent' ? 'cyber-badge-info' : 'cyber-badge-muted'}>
-                            {t.kind === 'agent' ? 'AGENT' : 'AUDIT'}
+                        <div className="flex flex-wrap items-center justify-end gap-2">
+                          <Badge className={task.analysis_mode === "file_scan" ? "cyber-badge-warning" : "cyber-badge-info"}>
+                            {getModeLabel(task)}
                           </Badge>
-                          {getStatusBadge(t.task.status)}
+                          {getStatusBadge(task.status)}
                         </div>
                       </Link>
                     ))}
@@ -792,7 +696,7 @@ export default function ProjectDetail() {
 
         <TabsContent value="tasks" className="data-[state=active]:flex flex-col gap-6 mt-6">
           <ProjectTasksTab
-            unifiedTasks={unifiedTasks}
+            tasks={sortedAgentTasks}
             projectName={project.name}
             canCreateTask={caps.can_scan}
             canDeleteTask={canDeleteTask}
@@ -806,7 +710,7 @@ export default function ProjectDetail() {
 
         <TabsContent value="issues" className="data-[state=active]:flex flex-col gap-6 mt-6">
           <ProjectIssuesTab
-            hasAnyTasks={auditTasks.length > 0 || agentTasks.length > 0}
+            hasAnyTasks={agentTasks.length > 0}
             issuesSummary={issuesSummary}
             loading={loadingIssues}
             latestProblems={latestProblems}
@@ -968,17 +872,8 @@ export default function ProjectDetail() {
         open={showCreateTaskDialog}
         onOpenChange={setShowCreateTaskDialog}
         onTaskCreated={handleTaskCreated}
-        onFastScanStarted={handleFastScanStarted}
         preselectedProjectId={id}
       />}
-
-      {/* 终端进度对话框 */}
-      <TerminalProgressDialog
-        open={showTerminalDialog}
-        onOpenChange={setShowTerminalDialog}
-        taskId={currentTaskId}
-        taskType={currentTaskType}
-      />
     </div>
   );
 }

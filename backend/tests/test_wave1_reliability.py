@@ -12,14 +12,13 @@ from zipfile import ZipFile
 
 import httpx
 import pytest
-from fastapi import BackgroundTasks, FastAPI, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException, UploadFile
 
 from app.api import deps
-from app.api.v1.endpoints import agent_tasks, scan
+from app.api.v1.endpoints import agent_tasks, projects
 from app.core.security import create_access_token
 from app.db.session import get_db
 from app.models.agent_task import AgentEvent, AgentTask
-from app.models.audit import AuditTask
 from app.services import zip_storage
 from app.services.audit_engine import persistence
 from app.services.llm import LLMConfig, LLMError, LLMMessage, LLMProvider, LLMRequest, LLMResponse, LLMService
@@ -88,27 +87,28 @@ def upload_dir(tmp_path, monkeypatch):
     return staging
 
 
-async def upload(api_env, file, background):
+async def upload(api_env, file):
     async with api_env["session_factory"]() as db:
-        return await scan.scan_zip(background, api_env["project"].id, file, None, db, api_env["owner"])
+        return await projects.upload_project_zip(
+            api_env["project"].id, file, db=db, current_user=api_env["owner"]
+        )
 
 
 async def test_oversize_zip_stops_reading_and_removes_partial_copy(api_env, upload_dir, monkeypatch):
     chunk = 64 * 1024
-    monkeypatch.setattr(scan, "MAX_ARCHIVE_BYTES", chunk)
+    monkeypatch.setattr(projects, "MAX_ARCHIVE_BYTES", chunk)
     save = AsyncMock()
-    monkeypatch.setattr(scan, "save_project_zip", save)
+    monkeypatch.setattr(projects, "save_project_zip", save)
     source = BytesIO(b"x" * (3 * chunk))
     file = UploadFile(source, filename="upload.zip")
     file.read = AsyncMock(wraps=file.read)
-    background = BackgroundTasks()
     with pytest.raises(HTTPException) as exc:
-        await upload(api_env, file, background)
+        await upload(api_env, file)
     assert exc.value.status_code in {400, 413}
     assert [call.args for call in file.read.await_args_list] == [(chunk,), (chunk,)]
     assert source.tell() == 2 * chunk
     save.assert_not_awaited()
-    assert not list(upload_dir.iterdir()) and not background.tasks
+    assert not list(upload_dir.iterdir())
 
 
 @pytest.mark.parametrize("error", [OSError, asyncio.CancelledError])
@@ -117,29 +117,22 @@ async def test_zip_staging_cleanup_on_persistence_failure(api_env, upload_dir, m
         assert Path(path).read_bytes() == b"upload"
         raise error()
 
-    monkeypatch.setattr(scan, "save_project_zip", fail_save)
-    background = BackgroundTasks()
+    monkeypatch.setattr(projects, "save_project_zip", fail_save)
     with pytest.raises(error):
-        await upload(api_env, UploadFile(BytesIO(b"upload"), filename="upload.zip"), background)
-    assert not list(upload_dir.iterdir()) and not background.tasks
+        await upload(api_env, UploadFile(BytesIO(b"upload"), filename="upload.zip"))
+    assert not list(upload_dir.iterdir())
 
 
-async def test_zip_at_limit_scans_persisted_copy_and_removes_staging(api_env, upload_dir, monkeypatch):
+async def test_zip_at_limit_persists_copy_and_removes_staging(api_env, upload_dir, monkeypatch):
     data = BytesIO()
     with ZipFile(data, "w") as archive:
         archive.writestr("hello.py", "#" + "x" * (64 * 1024))
     data.seek(0)
-    monkeypatch.setattr(scan, "MAX_ARCHIVE_BYTES", len(data.getvalue()))
-    monkeypatch.setattr(scan, "AsyncSessionLocal", api_env["session_factory"])
-    monkeypatch.setattr(scan, "get_analysis_config", lambda _: {"max_analyze_files": 1, "llm_gap_ms": 0})
-    monkeypatch.setattr(scan, "analyze_scan_file", AsyncMock(return_value={"issues": []}))
-    background = BackgroundTasks()
-    result = await upload(api_env, UploadFile(data, filename="upload.zip"), background)
-    assert result["status"] == "queued" and not list(upload_dir.iterdir())
-    await background()
-    async with api_env["session_factory"]() as db:
-        task = await db.get(AuditTask, result["task_id"])
-        assert (task.status, task.scanned_files) == ("completed", 1)
+    monkeypatch.setattr(projects, "MAX_ARCHIVE_BYTES", len(data.getvalue()))
+    result = await upload(api_env, UploadFile(data, filename="upload.zip"))
+    assert result["original_filename"] == "upload.zip"
+    assert result["file_size"] == len(data.getvalue())
+    assert not list(upload_dir.iterdir())
     assert zip_storage.get_project_zip_path(api_env["project"].id).read_bytes() == data.getvalue()
     assert not list(upload_dir.iterdir())
 

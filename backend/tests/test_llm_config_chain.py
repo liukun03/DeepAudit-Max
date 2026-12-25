@@ -9,6 +9,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
+from audit_engine.test_api_v2 import api_env  # noqa: F401 - pytest fixture
+from fastapi import FastAPI
+from pydantic import ValidationError
+
 from app.api.v1.endpoints import config as api
 from app.core.config import Settings, settings
 from app.core.encryption import SENSITIVE_LLM_FIELDS
@@ -18,6 +22,7 @@ from app.services.audit_engine.tools.registry import AuditToolContext, build_too
 from app.services.llm.adapters import LiteLLMAdapter
 from app.services.llm.base_adapter import model_http_client
 from app.services.llm.factory import NATIVE_ONLY_PROVIDERS, LLMFactory
+from app.services.llm.model_discovery import fetch_provider_models
 from app.services.llm.service import LLMService
 from app.services.llm.types import (
     DEFAULT_BASE_URLS,
@@ -28,12 +33,11 @@ from app.services.llm.types import (
     LLMProvider,
     LLMRequest,
     LLMResponse,
+    is_allowlisted_endpoint,
+    normalize_model_base_url,
     trusted_model_endpoint,
     validate_outbound_endpoint_ip,
 )
-from audit_engine.test_api_v2 import api_env  # noqa: F401 - pytest fixture
-from fastapi import FastAPI
-from pydantic import ValidationError
 
 RELAY = "https://relay.example.com/v1"
 USER = SimpleNamespace(id="member")
@@ -430,6 +434,69 @@ async def test_relay_wire_preserves_full_slug_and_headers(provider, monkeypatch)
     assert json.loads(request.content)["model"] == "openai/gpt-oss-120b"
 
 
+async def test_auto_completed_v1_is_used_on_chat_wire(monkeypatch):
+    cfg = resolve(
+        llmProvider="custom",
+        llmBaseUrl="https://relay.example.com/proxy/api/",
+        llmApiKey="user-key",
+        llmModel="model",
+    )
+    adapter = LiteLLMAdapter(cfg)
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [dns_record("8.8.8.8")])
+    captured = []
+
+    async def send(_, request):
+        captured.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "id": "1",
+                "object": "chat.completion",
+                "created": 1,
+                "model": cfg.model,
+                "choices": [
+                    {
+                        "index": 0,
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": "hello"},
+                    }
+                ],
+            },
+        )
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    try:
+        assert (
+            await adapter.complete(LLMRequest([LLMMessage("user", "hello")]))
+        ).content == "hello"
+    finally:
+        await adapter.close()
+
+    (request,) = captured
+    assert request.url.path == "/proxy/api/v1/chat/completions"
+    assert request.headers["host"] == "relay.example.com"
+
+
+async def test_model_discovery_uses_auto_completed_v1(monkeypatch):
+    cfg = resolve(
+        llmProvider="custom",
+        llmBaseUrl="https://relay.example.com/proxy/api",
+        llmApiKey="user-key",
+    )
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [dns_record("8.8.8.8")])
+    captured = []
+
+    async def send(_, request):
+        captured.append(request)
+        return httpx.Response(200, json={"data": [{"id": "model"}]})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    assert await fetch_provider_models(cfg) == ["model"]
+    (request,) = captured
+    assert request.url.path == "/proxy/api/v1/models"
+    assert request.headers["host"] == "relay.example.com"
+
+
 @pytest.mark.parametrize(
     "url",
     [
@@ -483,6 +550,127 @@ def test_allowlist_lockdown_and_wildcard(monkeypatch):
     with pytest.raises(ValueError):
         trusted_model_endpoint(RELAY)
     assert trusted_model_endpoint(DEFAULT_BASE_URLS[LLMProvider.GROQ])
+
+
+@pytest.mark.parametrize(
+    "provider",
+    [
+        LLMProvider.OPENAI,
+        LLMProvider.OPENAI_COMPATIBLE,
+        LLMProvider.OPENROUTER,
+        LLMProvider.XAI,
+        LLMProvider.MISTRAL,
+        LLMProvider.SILICONFLOW,
+        LLMProvider.GROQ,
+        LLMProvider.TOGETHER,
+        LLMProvider.FIREWORKS,
+        LLMProvider.DEEPSEEK,
+        LLMProvider.QWEN,
+        LLMProvider.ZHIPU,
+        LLMProvider.MOONSHOT,
+        LLMProvider.OLLAMA,
+    ],
+)
+def test_openai_compatible_providers_auto_complete_v1(provider):
+    assert (
+        normalize_model_base_url("https://relay.example.com/proxy/api/", provider)
+        == "https://relay.example.com/proxy/api/v1"
+    )
+
+
+@pytest.mark.parametrize(
+    "provider",
+    [
+        LLMProvider.CLAUDE,
+        LLMProvider.GEMINI,
+        LLMProvider.AZURE,
+        LLMProvider.BAIDU,
+        LLMProvider.MINIMAX,
+        LLMProvider.DOUBAO,
+    ],
+)
+def test_non_openai_v1_providers_keep_custom_paths(provider):
+    url = "https://relay.example.com/proxy/api"
+    assert normalize_model_base_url(url, provider) == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://relay.example.com/v1/",
+        "https://relay.example.com/api/v1/",
+        "https://relay.example.com/v1beta/",
+        "https://relay.example.com/api/paas/v4/",
+        "https://relay.example.com/inference/v2/",
+    ],
+)
+def test_existing_version_paths_are_not_duplicated(url):
+    expected = url.rstrip("/")
+    assert normalize_model_base_url(url, LLMProvider.OPENAI_COMPATIBLE) == expected
+
+
+def test_provider_normalization_is_applied_to_config_requests_and_adapters():
+    bare = "https://relay.example.com/proxy/api/"
+    expected = "https://relay.example.com/proxy/api/v1"
+
+    schema = api.LLMConfigSchema(llmProvider="custom", llmBaseUrl=bare)
+    model_request = api.LLMModelsRequest(provider="openai_compatible", baseUrl=bare)
+    test_request = api.LLMTestRequest(provider="openai_compatible", baseUrl=bare)
+    assert schema.llmBaseUrl == expected
+    assert model_request.baseUrl == expected
+    assert test_request.baseUrl == expected
+    assert api.LLMConfigSchema(llmProvider="gemini", llmBaseUrl=bare).llmBaseUrl == bare.rstrip("/")
+
+    config = resolve(llmProvider="custom", llmBaseUrl=bare, llmApiKey="user-key")
+    adapter = LiteLLMAdapter(config)
+    assert config.base_url == expected
+    assert adapter._api_base == expected
+
+
+@pytest.mark.parametrize(
+    ("provider", "url", "expected"),
+    [
+        (LLMProvider.OPENAI, "https://api.openai.com", "https://api.openai.com/v1"),
+        (LLMProvider.DEEPSEEK, "https://api.deepseek.com", "https://api.deepseek.com/v1"),
+        (LLMProvider.OLLAMA, "http://localhost:11434", "http://localhost:11434/v1"),
+        (
+            LLMProvider.OPENAI_COMPATIBLE,
+            "https://relay.example.com/proxy/api",
+            "https://relay.example.com/proxy/api/v1",
+        ),
+    ],
+)
+def test_trusted_endpoint_normalizes_before_allowlist_or_custom_checks(provider, url, expected):
+    assert trusted_model_endpoint(url, provider=provider) == expected
+
+
+@pytest.mark.parametrize("allowlist_suffix", ["", "/v1"])
+def test_v1_completion_keeps_exact_allowlist_semantics(monkeypatch, allowlist_suffix):
+    base = "http://172.172.32.231:8080/proxy/api"
+    expected = base + "/v1"
+    monkeypatch.setattr(settings, "MODEL_ALLOWED_ENDPOINTS", base + allowlist_suffix)
+    monkeypatch.setattr(settings, "ALLOW_CUSTOM_MODEL_ENDPOINTS", False)
+
+    assert api.LLMConfigSchema(llmProvider="custom", llmBaseUrl=base).llmBaseUrl == expected
+    assert trusted_model_endpoint(base, provider=LLMProvider.OPENAI_COMPATIBLE) == expected
+    assert is_allowlisted_endpoint(expected, LLMProvider.OPENAI_COMPATIBLE)
+    with pytest.raises(ValueError):
+        trusted_model_endpoint(base + "/v2", provider=LLMProvider.OPENAI_COMPATIBLE)
+
+
+def test_operator_key_ownership_handles_v1_equivalence(monkeypatch):
+    bare = "https://operator.example.com/proxy/api"
+    versioned = bare + "/v1"
+    monkeypatch.setattr(settings, "LLM_API_KEY", "generic-secret")
+
+    for operator_url, user_url in ((versioned, bare), (bare, versioned)):
+        monkeypatch.setattr(settings, "LLM_BASE_URL", operator_url)
+        config = resolve(llmProvider="openai", llmBaseUrl=user_url)
+        assert config.base_url == versioned
+        assert config.api_key == "generic-secret"
+
+    monkeypatch.setattr(settings, "LLM_BASE_URL", versioned)
+    assert resolve(llmProvider="openai", llmBaseUrl="https://other.example.com").api_key == ""
 
 
 @pytest.mark.parametrize("allowlisted", [False, True])

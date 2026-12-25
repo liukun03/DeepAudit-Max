@@ -10,10 +10,10 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # isort: split
-from app.api.v1.endpoints import agent_tasks, auth, config, scan
-from app.models.audit import AuditTask, source_position
-from app.services import scanner
+from app.api.v1.endpoints import agent_tasks, auth, config
+from app.services import repository_browser as scanner
 from app.services.archive import extract_zip
+from app.services.audit_engine import fast_scan
 from app.services.llm.service import OutputLimitError
 from app.services.llm.types import LLMConfig, LLMProvider, trusted_model_endpoint
 
@@ -23,7 +23,7 @@ from app.services.llm.types import LLMConfig, LLMProvider, trusted_model_endpoin
     [(None, None), ("c5fc", None), ("8", 8), (0, None), (True, None), (2**32, None)],
 )
 def test_optional_positions(value, expected):
-    assert source_position(value) == expected
+    assert fast_scan._source_position(value) == expected
 
 
 async def test_public_registration_disabled_before_database_lookup(monkeypatch):
@@ -107,28 +107,21 @@ async def test_gitea_tree_pages_are_complete(monkeypatch):
     assert "/git/trees/root?" in api.await_args_list[-1].args[0]
 
 
-async def test_truncated_static_analysis_retries_with_same_rules_and_line_offsets():
-    service = AsyncMock()
-    service.analyze_code_with_rules.side_effect = [
-        OutputLimitError(),
-        {"issues": [{"line": 1}], "quality_score": 90},
-        {"issues": [{"line": "2"}], "quality_score": 70},
-    ]
-    db = object()
-    result = await scanner.analyze_scan_file(
-        service,
-        "a\nb\nc\nd",
-        "text",
-        {"rule_set_id": "rules", "prompt_template_id": "template"},
-        db,
+async def test_truncated_static_analysis_retries_with_same_analyzer_and_line_offsets():
+    analyzer = AsyncMock(
+        side_effect=[
+            OutputLimitError(),
+            {"issues": [{"line": 1}], "quality_score": 90},
+            {"issues": [{"line": "2"}], "quality_score": 70},
+        ]
     )
+    pace = AsyncMock()
+    result = await fast_scan._analyze_content(analyzer, "a\nb\nc\nd", "text", pace)
     assert result == {"issues": [{"line": 1}, {"line": 4}], "quality_score": 80}
-    for call in service.analyze_code_with_rules.await_args_list:
-        assert call.kwargs == {
-            "rule_set_id": "rules",
-            "prompt_template_id": "template",
-            "db_session": db,
-        }
+    assert [call.args for call in analyzer.await_args_list[1:]] == [
+        ("a\nb", "text"),
+        ("c\nd", "text"),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -142,39 +135,6 @@ def test_archive_root_preserves_all_files(tmp_path, paths):
     with ZipFile(data) as archive:
         extract_zip(archive, str(tmp_path))
     assert all((tmp_path / path).read_text() == "pass" for path in paths)
-
-
-async def test_zip_failure_keeps_only_committed_counts(tmp_path, monkeypatch):
-    archive = tmp_path / "test.zip"
-    with ZipFile(archive, "w") as z:
-        for name in ["one.py", "two.py"]:
-            z.writestr(name, "pass")
-    task = AuditTask(id="t", project_id="p", created_by="owner", status="pending", scan_config="{}")
-    db = MagicMock(spec=AsyncSession)
-    creator = SimpleNamespace(id="owner", role="member", is_active=True)
-    db.get.side_effect = [task, SimpleNamespace(id="p", owner_id=creator.id), creator]
-    monkeypatch.setattr(scan, "load_project_zip", AsyncMock(return_value=str(archive)))
-    db.commit.side_effect = [None, None, ValueError("write failed"), None, None]
-
-    @asynccontextmanager
-    async def session():
-        yield db
-
-    llm = AsyncMock()
-    llm.analyze_code.return_value = {"issues": [{"line": "c5fc"}], "quality_score": 80}
-    monkeypatch.setattr(scan, "LLMService", lambda **kwargs: llm)
-    monkeypatch.setattr(
-        scan, "get_analysis_config", lambda _: {"max_analyze_files": 0, "llm_gap_ms": 0}
-    )
-    await scan.process_zip_task("t", str(archive), session)
-    db.rollback.assert_awaited_once()
-    assert (task.status, task.scanned_files, task.total_files, task.issues_count) == (
-        "failed",
-        1,
-        2,
-        1,
-    )
-    assert "1 个文件分析失败" in task.scan_config
 
 
 async def test_supervisor_times_out_worker_and_waits_for_cleanup(monkeypatch):
@@ -207,38 +167,6 @@ async def test_supervisor_times_out_worker_and_waits_for_cleanup(monkeypatch):
     db.commit.assert_awaited_once()
     assert stopped.is_set() and "deadline" not in agent_tasks._running_asyncio_tasks
     assert task_row.status == "failed"
-
-
-async def test_explicit_branch_never_scans_default_after_an_error(monkeypatch, public_git_dns):
-    task = AuditTask(
-        id="t",
-        project_id="p",
-        created_by="owner",
-        status="pending",
-        branch_name="release",
-        scan_config='{"branch_name":"release"}',
-    )
-    project = SimpleNamespace(
-        source_type="repository",
-        repository_type="github",
-        repository_url="https://github.com/team/app",
-        default_branch="main",
-    )
-    db = MagicMock(spec=AsyncSession)
-    project.id = task.project_id
-    project.owner_id = task.created_by
-    creator = SimpleNamespace(id=task.created_by, role="member", is_active=True)
-    db.get.side_effect = [task, project, creator]
-
-    @asynccontextmanager
-    async def session():
-        yield db
-
-    api = AsyncMock(side_effect=FileNotFoundError("GitHub API 404"))
-    monkeypatch.setattr(scanner, "get_github_files", api)
-    await scanner.scan_repo_task("t", session)
-    assert task.status == "failed" and task.branch_name == "release"
-    assert api.await_count == 1 and api.await_args.args[1] == "release"
 
 
 @pytest.mark.parametrize(
@@ -301,12 +229,6 @@ async def test_model_requests_stop_on_redirect(monkeypatch, provider, model, str
     finally:
         await adapter.close()
         await shared.close()
-
-
-def test_quick_scan_respects_explicit_zero_settings(monkeypatch):
-    monkeypatch.setattr(scanner.settings, "MAX_ANALYZE_FILES", 50)
-    config = scanner.get_analysis_config({"otherConfig": {"maxAnalyzeFiles": 0, "llmGapMs": 0}})
-    assert (config["max_analyze_files"], config["llm_gap_ms"]) == (0, 0)
 
 
 async def test_file_preparation_joins_worker_on_cancel():

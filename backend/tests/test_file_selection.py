@@ -1,13 +1,4 @@
-"""
-文件选择与排除模式协同功能测试
-
-测试场景：
-1. 获取项目文件列表 - 无排除模式
-2. 获取项目文件列表 - 带排除模式
-3. ZIP 扫描 - 带排除模式
-4. 仓库扫描 - 带排除模式
-5. 排除模式与文件选择的协同
-"""
+"""文件选择与排除模式协同功能测试。"""
 
 import asyncio
 import json
@@ -15,7 +6,6 @@ import os
 import sys
 import tempfile
 import zipfile
-from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -38,7 +28,8 @@ except ImportError:
 
     pytest = MockPytest()
 
-from app.services.scanner import is_text_file, should_exclude
+from app.utils.file_extensions import is_text_file
+from app.utils.file_path_filters import should_exclude
 
 
 class TestShouldExclude:
@@ -257,9 +248,8 @@ class TestAPIEndpoints:
     """API 端点测试（模拟）"""
 
     @pytest.mark.asyncio
-    async def test_zip_project_lists_and_scans_mapper(self, tmp_path, monkeypatch):
-        from app.api.v1.endpoints import projects, scan
-        from app.models.audit import AuditTask
+    async def test_zip_project_lists_mapper_files(self, tmp_path, monkeypatch):
+        from app.api.v1.endpoints import projects
         from app.models.project import Project
         from app.models.user import User
         from app.services import zip_storage
@@ -283,21 +273,6 @@ class TestAPIEndpoints:
             {"path": path, "size": len(source)}
         ]
 
-        @asynccontextmanager
-        async def session():
-            yield db
-
-        task = AuditTask(
-            id="scan-xml", project_id=project.id, created_by=owner.id, status="pending"
-        )
-        db.get.side_effect = [task, project, owner]
-        llm = AsyncMock()
-        llm.analyze_code.return_value = {"issues": []}
-        monkeypatch.setattr(scan, "LLMService", lambda **kwargs: llm)
-        await scan.process_zip_task(task.id, str(upload), session, {"otherConfig": {"llmGapMs": 0}})
-        llm.analyze_code.assert_awaited_once_with(source, "xml")
-        assert (task.status, task.total_files, task.scanned_files) == ("completed", 1, 1)
-
     @pytest.mark.asyncio
     async def test_get_project_files_with_exclude(self):
         """测试获取项目文件 API 带排除模式"""
@@ -308,23 +283,6 @@ class TestAPIEndpoints:
         parsed_patterns = json.loads(exclude_patterns)
         assert isinstance(parsed_patterns, list)
         assert "*.log" in parsed_patterns
-
-    @pytest.mark.asyncio
-    async def test_scan_request_with_exclude(self):
-        """测试扫描请求带排除模式"""
-        scan_config = {
-            "file_paths": ["src/main.py", "src/utils.py"],
-            "exclude_patterns": ["*.test.js", "coverage/**"],
-            "full_scan": False,
-            "rule_set_id": None,
-            "prompt_template_id": None,
-        }
-
-        # 验证配置格式
-        assert "exclude_patterns" in scan_config
-        assert isinstance(scan_config["exclude_patterns"], list)
-        assert scan_config["full_scan"] is False
-
 
 class TestEdgeCases:
     """边界情况测试"""
@@ -414,12 +372,9 @@ def run_tests():
     test_edge.test_deep_nested_paths()
     print("✅ 边界情况测试通过")
 
-    # 测试 API 端点（同步版本）
     print("\n[6/6] 测试 API 端点参数...")
     test_api = TestAPIEndpoints()
-    # 使用 asyncio 运行异步测试
     asyncio.run(test_api.test_get_project_files_with_exclude())
-    asyncio.run(test_api.test_scan_request_with_exclude())
     print("✅ API 端点测试通过")
 
     print("\n" + "=" * 60)

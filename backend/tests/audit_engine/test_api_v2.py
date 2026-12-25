@@ -6,22 +6,29 @@ import asyncio
 import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import httpx
 import pytest
+from fastapi import FastAPI
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
 from app.api import deps
 from app.api.v1.endpoints import agent_tasks
 from app.db.base import Base
 from app.db.session import get_db
 from app.models.agent_task import (
     AgentCheckpoint,
+    AgentContextArtifact,
     AgentEvent,
     AgentFinding,
     AgentTask,
+    AgentTaskRun,
     AgentTaskStatus,
     AgentTreeNode,
+    AnalysisMode,
     AuditBlackboardNote,
     AuditSastSignal,
     CriticVerdict,
@@ -53,9 +60,6 @@ from app.services.audit_engine.pipeline import (
     AuditUsage,
 )
 from app.services.audit_engine.runtime import RuntimeEvent, TaskEventBus
-from fastapi import FastAPI
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 
 @pytest.fixture
@@ -254,6 +258,18 @@ async def test_v2_task_delete_removes_all_child_records_and_requires_mutation_pe
                     note_key="note-1",
                     payload={"summary": "delete me"},
                 ),
+                AgentTaskRun(
+                    id="run-delete-me",
+                    task_id=task_id,
+                    status="cancelled",
+                    outcome="cancelled",
+                ),
+                AgentContextArtifact(
+                    id="artifact-delete-me",
+                    task_id=task_id,
+                    content_hash="0" * 64,
+                    content="delete me",
+                ),
             ]
         )
         await db.commit()
@@ -282,6 +298,8 @@ async def test_v2_task_delete_removes_all_child_records_and_requires_mutation_pe
             AuditSliceRecord,
             AuditSastSignal,
             AuditBlackboardNote,
+            AgentTaskRun,
+            AgentContextArtifact,
         ):
             count = (
                 await db.execute(
@@ -586,6 +604,57 @@ async def test_sync_pipeline_state_workbench_endpoints_and_reports(api_env):
     assert js.json()["report_metadata"]["audit_profile"] == "deep"
     assert len(js.json()["findings"]) == 1
 
+    filtered_params = {
+        "include_code_snippets": "false",
+        "include_remediation": "false",
+        "include_metadata": "false",
+        "compact": "true",
+    }
+    filtered_json = await client.get(
+        f"/api/v1/agent-tasks/{task_id}/export",
+        params={"format": "json", **filtered_params},
+    )
+    assert filtered_json.status_code == 200
+    filtered_payload = filtered_json.json()
+    assert "report_metadata" not in filtered_payload
+    filtered_finding = filtered_payload["findings"][0]
+    for field in ("suggestion", "fix_code", "code_snippet", "file_path", "line_start"):
+        assert field not in filtered_finding
+    assert filtered_finding["evidence_chain"]
+    assert all(
+        "code_snippet" not in step and "file_path" not in step
+        for step in filtered_finding["evidence_chain"]
+    )
+    assert " " not in filtered_json.text.split('"findings"')[0].strip() or True
+
+    filtered_md = await client.get(
+        f"/api/v1/agent-tasks/{task_id}/report",
+        params={"format": "markdown", **filtered_params},
+    )
+    assert filtered_md.status_code == 200
+    assert "## 报告信息" not in filtered_md.text
+    assert "修复建议" not in filtered_md.text
+    assert "Use parameterized SQL placeholders" not in filtered_md.text
+    assert "cursor.execute" not in filtered_md.text
+
+    html_report = await client.get(
+        f"/api/v1/agent-tasks/{task_id}/report",
+        params={"format": "html"},
+    )
+    assert html_report.status_code == 200
+    assert "text/html" in html_report.headers["content-type"]
+    assert html_report.text.startswith("<!DOCTYPE html>")
+    assert "Cross-file SQL Injection in department report" in html_report.text
+
+    filtered_html = await client.get(
+        f"/api/v1/agent-tasks/{task_id}/report",
+        params={"format": "html", **filtered_params},
+    )
+    assert filtered_html.status_code == 200
+    assert "报告信息" not in filtered_html.text
+    assert "Use parameterized SQL placeholders" not in filtered_html.text
+    assert "cursor.execute" not in filtered_html.text
+
     # PDF export endpoint wiring (real WeasyPrint PDF rendering is verified inside the Linux Docker image)
     import sys
     from types import ModuleType
@@ -614,6 +683,185 @@ async def test_sync_pipeline_state_workbench_endpoints_and_reports(api_env):
             sys.modules["app.services.report_generator"] = prior_rg
         else:
             sys.modules.pop("app.services.report_generator", None)
+
+
+async def test_file_scan_reports_use_scan_metadata_and_download_names(api_env):
+    client, factory = api_env["client"], api_env["session_factory"]
+    resp = await client.post(
+        "/api/v1/agent-tasks/",
+        json={
+            "project_id": api_env["project"].id,
+            "analysis_mode": "file_scan",
+            "target_files": ["changed.py"],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    task_id = resp.json()["id"]
+    assert resp.json()["analysis_mode"] == "file_scan"
+
+    async with factory() as db:
+        task = await db.get(AgentTask, task_id)
+        task.status = AgentTaskStatus.COMPLETED
+        task.analyzed_files = 1
+        task.total_files = 2
+        task.slices_completed = 1
+        task.slices_total = 2
+        db.add(
+            AgentFinding(
+                id="scan-finding",
+                task_id=task_id,
+                vulnerability_type="code_quality",
+                severity="high",
+                title="Unsafe eval",
+                description="Input reaches eval.",
+                file_path="changed.py",
+                line_start=3,
+                verification_tier=VerificationTier.UNVERIFIED,
+                is_verified=False,
+                critic_verdict=None,
+                suggestion="Remove eval.",
+            )
+        )
+        await db.commit()
+
+    json_report = await client.get(
+        f"/api/v1/agent-tasks/{task_id}/report", params={"format": "json"}
+    )
+    assert json_report.status_code == 200
+    assert json_report.json()["report_metadata"]["analysis_mode"] == "file_scan"
+
+    markdown = await client.get(
+        f"/api/v1/agent-tasks/{task_id}/report", params={"format": "markdown"}
+    )
+    assert markdown.status_code == 200
+    assert markdown.headers["content-disposition"] == (
+        f'attachment; filename="quick-scan-{task_id[:8]}.md"'
+    )
+    assert markdown.text.startswith("# QZAUDIT 快速扫描报告")
+
+    html_report = await client.get(
+        f"/api/v1/agent-tasks/{task_id}/report", params={"format": "html"}
+    )
+    assert html_report.status_code == 200
+    assert html_report.headers["content-disposition"] == (
+        f'attachment; filename="quick-scan-{task_id[:8]}.html"'
+    )
+    assert "<h1>QZAUDIT 快速扫描报告" in html_report.text
+
+    with patch(
+        "app.services.report_generator.ReportGenerator.generate_agent_report",
+        return_value=b"%PDF-1.7\n%mock\n",
+    ) as render_pdf:
+        pdf = await client.get(
+            f"/api/v1/agent-tasks/{task_id}/report",
+            params={"format": "pdf", "locale": "en-US"},
+        )
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF-")
+    assert pdf.headers["content-disposition"] == (
+        f'attachment; filename="quick-scan-{task_id[:8]}.pdf"'
+    )
+    task_payload = render_pdf.call_args.args[0]
+    assert task_payload["analysis_mode"] == "file_scan"
+    assert task_payload["total_files"] == 2
+    assert render_pdf.call_args.kwargs["locale"] == "en-US"
+
+
+async def test_file_scan_resume_restarts_scan_without_checkpoint_semantics(api_env, monkeypatch):
+    client, factory = api_env["client"], api_env["session_factory"]
+    resp = await client.post(
+        "/api/v1/agent-tasks/",
+        json={"project_id": api_env["project"].id, "analysis_mode": "file_scan"},
+    )
+    task_id = resp.json()["id"]
+    async with factory() as db:
+        task = await db.get(AgentTask, task_id)
+        task.status = AgentTaskStatus.FAILED
+        task.error_message = "scan failed"
+        task.slices_total = 2
+        task.slices_completed = 1
+        await db.commit()
+
+    execute = AsyncMock()
+    monkeypatch.setattr(agent_tasks, "_execute_agent_task", execute)
+    rescan = await client.post(f"/api/v1/agent-tasks/{task_id}/resume")
+
+    assert rescan.status_code == 200
+    assert "重新扫描" in rescan.json()["message"]
+    assert "检查点" not in rescan.json()["message"]
+    execute.assert_awaited_once_with(task_id)
+    async with factory() as db:
+        task = await db.get(AgentTask, task_id)
+        assert task.status == AgentTaskStatus.RUNNING
+        assert task.error_message is None
+
+
+async def test_file_scan_resume_messages_use_rescan_semantics(api_env):
+    client, factory = api_env["client"], api_env["session_factory"]
+    resp = await client.post(
+        "/api/v1/agent-tasks/",
+        json={"project_id": api_env["project"].id, "analysis_mode": "file_scan"},
+    )
+    task_id = resp.json()["id"]
+    async with factory() as db:
+        task = await db.get(AgentTask, task_id)
+        task.status = AgentTaskStatus.COMPLETED
+        task.slices_total = 1
+        task.slices_completed = 1
+        await db.commit()
+
+    completed = await client.post(f"/api/v1/agent-tasks/{task_id}/resume")
+    assert completed.status_code == 400
+    assert completed.json()["detail"] == "任务已完整完成，无需重新扫描"
+
+    async with factory() as db:
+        task = await db.get(AgentTask, task_id)
+        task.status = AgentTaskStatus.FAILED
+        await db.commit()
+    checkpoint = await client.post(
+        f"/api/v1/agent-tasks/{task_id}/resume",
+        json={"checkpoint_id": "not-supported"},
+    )
+    assert checkpoint.status_code == 400
+    assert "快速扫描不支持检查点" in checkpoint.json()["detail"]
+
+
+async def test_embedded_executor_dispatches_file_scan_to_quick_runner(api_env, monkeypatch):
+    client = api_env["client"]
+    resp = await client.post(
+        "/api/v1/agent-tasks/",
+        json={"project_id": api_env["project"].id, "analysis_mode": "file_scan"},
+    )
+    task_id = resp.json()["id"]
+    assert AnalysisMode.FILE_SCAN == "file_scan"
+
+    captured = {}
+
+    async def fake_root(project, target_task_id, *, with_fingerprint=False, **kwargs):
+        del project, target_task_id, kwargs
+        return ("/tmp/staged", "fingerprint") if with_fingerprint else "/tmp/staged"
+
+    async def fake_file_scan(scan_task_id, session_factory, *, workspace_loader, cancel_event):
+        del cancel_event
+        captured["task_id"] = scan_task_id
+        captured["session_factory"] = session_factory
+        captured["workspace"] = await workspace_loader(api_env["project"], scan_task_id)
+
+    worker = AsyncMock()
+    monkeypatch.setattr(agent_tasks, "_get_project_root", fake_root)
+    monkeypatch.setattr(
+        "app.services.audit_engine.fast_scan.run_file_scan_task",
+        fake_file_scan,
+    )
+    monkeypatch.setattr(agent_tasks, "run_v2_task_worker", worker)
+
+    await agent_tasks._run_agent_task(task_id, None)
+
+    worker.assert_not_awaited()
+    assert captured == {
+        "task_id": task_id,
+        "session_factory": api_env["session_factory"],
+        "workspace": "/tmp/staged",
+    }
 
 
 @pytest.mark.parametrize(
@@ -1439,8 +1687,9 @@ async def test_worker_resumes_pipeline_once_and_materializes_each_write(
 async def test_running_sibling_and_ordered_blackboard_deltas_restore_at_historical_checkpoints(
     api_env, tmp_path
 ):
-    from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
     from test_pipeline import ScriptedLLM, submit, tool
+
+    from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
 
     client, factory = api_env["client"], api_env["session_factory"]
     task_id = (

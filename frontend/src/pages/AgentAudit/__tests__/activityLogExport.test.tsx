@@ -13,15 +13,18 @@ import { task, treeNodes } from "./fixtures";
 const audit = task({ id: "abcdef01-2345-6789-abcd-0123456789ab" });
 const tree = treeNodes([{ agent_id: "hunter-1", agent_name: "Hunter" }]);
 
-function Trace({ active = true }: { active?: boolean }) {
+function Trace({ active = true, currentTask = audit, running = false }: {
+  active?: boolean; currentTask?: api.AgentTask; running?: boolean;
+}) {
   const [agent, setAgent] = useState("");
   const [state] = useState(emptyTrace);
   const trace = {
-    journal: { getSnapshot: () => state, subscribe: () => () => {}, append: vi.fn() },
+    journal: { getSnapshot: () => state, subscribe: () => () => {}, append: vi.fn(), prepend: vi.fn().mockResolvedValue([]) },
     rows: state.rows, connection: "history" as const, error: null, retry: vi.fn(),
+    hasEarlierHistory: false, loadingEarlier: false, earlierError: null, loadEarlier: vi.fn().mockResolvedValue(false),
   };
   return <Tabs defaultValue="trace">
-    <TraceSection active={active} tree={tree} task={audit} trace={trace} running={false}
+    <TraceSection active={active} tree={tree} task={currentTask} trace={trace} running={running}
       findingsById={new Map()} agent={agent} onAgent={setAgent} onFinding={vi.fn()}>{null}</TraceSection>
   </Tabs>;
 }
@@ -83,4 +86,23 @@ it("disables export while downloading and allows retry after a failed request", 
   await user.click(exportButton());
   await user.click(screen.getByRole("menuitem", { name: "Markdown" }));
   expect(HTMLAnchorElement.prototype.click).toHaveBeenCalledOnce();
+});
+
+it("shows file progress without Agent filtering or tool and slice metrics for a file scan", () => {
+  const scan = task({
+    analysis_mode: "file_scan",
+    status: "running",
+    current_step: "file_scan",
+    analyzed_files: 2,
+    total_files: 5,
+    slices_completed: 2,
+    slices_total: 5,
+  });
+  render(<Trace currentTask={scan} running />);
+
+  expect(screen.queryByRole("combobox", { name: "按 Agent 筛选" })).toBeNull();
+  expect(screen.queryByText(/切片 \d+\/\d+/)).toBeNull();
+  expect(screen.queryByText(/工具 \d+/)).toBeNull();
+  expect(screen.getAllByText("已扫描 2 / 5 个文件").length).toBeGreaterThan(0);
+  expect(screen.getByText(/Token 用量/)).toBeVisible();
 });

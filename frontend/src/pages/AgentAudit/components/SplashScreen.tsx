@@ -23,7 +23,7 @@ const BOOT_SEQUENCE = [
 const HELP_TEXT = `
 Available commands:
   audit, start, scan  - Start a new Agent security audit
-  tasks               - View all audit tasks
+  tasks               - View all Agent audit tasks
   help                - Show this help message
   clear               - Clear terminal
 
@@ -116,7 +116,7 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
           { input: cmd, output: "Opening audit task history..." },
         ]);
         setTimeout(() => {
-          navigate("/audit-tasks");
+          navigate("/agent-audit");
         }, 250);
         return;
       }
@@ -431,11 +431,11 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
             </div>
             <button
               type="button"
-              onClick={() => navigate("/audit-tasks")}
+              onClick={() => navigate("/agent-audit")}
               className="inline-flex items-center gap-1.5 text-xs font-mono text-muted-foreground hover:text-primary transition-colors"
             >
               <ClipboardList className="w-3.5 h-3.5" />
-              <span>VIEW AUDIT TASKS</span>
+              <span>VIEW AGENT AUDITS</span>
             </button>
           </div>
         </div>

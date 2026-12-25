@@ -131,6 +131,31 @@ export interface RuntimeActiveTask {
   updated_at: string | null;
 }
 
+export interface QueueLeaseOwner {
+  worker_id: string;
+  running_jobs: number;
+}
+
+export interface QueueRunningJob {
+  id: string;
+  kind: string;
+  task_id: string;
+  lease_owner: string | null;
+  lease_expires_at: string | null;
+  attempts: number;
+  priority: number;
+}
+
+export interface QueueOverview {
+  checked_at: string;
+  counts: Record<string, number>;
+  by_kind: Record<string, Record<string, number>>;
+  oldest_queued_at: string | null;
+  oldest_queued_age_seconds: number | null;
+  lease_owners: QueueLeaseOwner[];
+  running_jobs: QueueRunningJob[];
+}
+
 export interface AdminRuntimeSnapshot {
   checked_at: string;
   engine: EngineRuntime;
@@ -139,6 +164,7 @@ export interface AdminRuntimeSnapshot {
   containers: ManagedContainer[];
   services: ManagedContainer[];
   performance_windows: Record<RuntimeWindow, RuntimeWindowPerformance>;
+  queue: QueueOverview;
   active_task_count: number;
   queued_task_count: number;
   active_tasks: RuntimeActiveTask[];

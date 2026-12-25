@@ -10,7 +10,21 @@
 | `BOOTSTRAP_ADMIN_EMAIL`、`BOOTSTRAP_ADMIN_PASSWORD` | 首次启动或升级后没有可用管理员时，用未注册的邮箱创建管理员。密码至少 12 个字符、最多 72 个 UTF-8 字节。 |
 | `PUBLIC_REGISTRATION_ENABLED` | 设为 `false` 关闭公开注册，管理员仍可管理账户。 |
 | `DATABASE_URL` | 完整的异步 PostgreSQL 连接串，优先于 `POSTGRES_SERVER`、`POSTGRES_USER`、`POSTGRES_PASSWORD` 和 `POSTGRES_DB`。本地从源码运行时数据库主机通常为 `localhost`，Compose 内为 `db`。 |
-| `REDIS_URL`、`REDIS_PASSWORD` | 本地通常为 `redis://localhost:6379/0`，Compose 内为 `redis://redis:6379/0`。启用认证时后端和 Redis 使用相同密码。 |
+| `REDIS_URL`、`REDIS_PASSWORD` | 本地通常为 `redis://localhost:6379/0`，Compose 内为 `redis://redis:6379/0`。启用认证时后端、Worker 和 Redis 使用相同密码。`queue` 模式下用于实时事件与取消广播；任务队列和租约在 PostgreSQL。 |
+| `TASK_EXECUTION_MODE` | `embedded`（默认，开发/测试，API 进程内执行任务）或 `queue`（Compose 生产，API 只入队，Worker 消费）。两种模式共用同一套任务创建接口。 |
+| `WORKER_CONCURRENCY` | 每个 Worker 进程同时领取并执行的任务总槽位数，默认 2。 |
+| `WORKER_INTERACTIVE_CONCURRENCY` | 从中预留的交互式槽位数，仅消费即时分析任务，默认 1；总并发为 1 时不会独占，避免 Agent 审计饿死。即时分析、快速扫描和 Agent 审计分别按 20/10/0 优先级排队。 |
+| `WORKER_MAX_ATTEMPTS` | 租约过期任务的最大尝试次数，默认 2。达到上限后任务标记失败（Agent 任务仍需人工断点续跑）。 |
+| `WORKER_RETRY_BACKOFF_SECONDS` | 租约过期后重新入队的退避秒数，默认 5。 |
+| `WORKER_AUTO_RETRY_AGENT` | 租约过期后是否自动以断点续跑语义重新入队 Agent 审计，默认 `true`；设为 `false` 则标记失败等待人工续跑。即时分析自动重试，文件扫描不自动重试以避免重复问题记录。 |
+| `WORKER_LEASE_SECONDS` | Worker 任务租约时长，默认 120 秒；Worker 会周期性续租，崩溃后过期任务由 `recover_expired_jobs` 标记失败/可续跑。 |
+| `WORKER_POLL_INTERVAL_SECONDS` | 无任务时的队列轮询间隔，默认 1 秒。 |
+| `WORKER_SHUTDOWN_TIMEOUT_SECONDS` | Worker 收到 SIGTERM 后等待当前任务收尾的时长，默认 45 秒；超过后取消任务并依赖检查点恢复。 |
+| `CORS_ALLOWED_ORIGINS` | 逗号分隔的跨域来源白名单，默认空。Vite 开发代理和 nginx `/api/` 反向代理均为同源访问，无需配置；前后端分域名部署时才显式设置。Bearer token 认证不需要 credentialed CORS。 |
+| `DB_POOL_SIZE`、`DB_MAX_OVERFLOW`、`DB_POOL_RECYCLE_SECONDS` | 每个 API/Worker 容器的 SQLAlchemy 连接池参数（默认 5/10/1800）。多副本部署时按容器数 × 池大小预留 PostgreSQL `max_connections`。 |
+| `SANDBOX_ORPHAN_CLEANUP_INTERVAL_SECONDS`、`SANDBOX_ORPHAN_MAX_AGE_SECONDS` | Worker 周期性清理超过最大存活时间的托管沙箱容器，默认 3600 秒检查一次、最大存活 86400 秒；数据库中的运行中任务不会被清理。设为 0 可关闭周期清理。 |
+| `TASK_EVENT_RETENTION_DAYS`、`TASK_CHECKPOINT_RETENTION_DAYS` | 已终态任务的历史事件/检查点保留天数，默认 0 关闭自动清理；启用后 Worker 按周期清理超过保留期的终态任务记录，运行中任务始终保留。 |
+| `TASK_RETENTION_INTERVAL_SECONDS` | 保留策略清理周期，默认 3600 秒；设为 0 关闭。 |
 
 升级时应核对正在运行的密钥和管理员状态。[签名密钥与管理员初始化](DEPLOYMENT.md#配置签名密钥)
 
@@ -57,3 +71,5 @@ LLM_MAX_TOKENS=4096
 ## 快速扫描的规则集与提示词
 
 在「审计规则」（`/audit-rules`）管理团队规则集，在「提示词模板」（`/prompts`）维护中英文提示词。创建快速扫描任务时可选择要应用的规则集与模板。Agent 深扫的角色提示在引擎中定义，Hunter 使用的自定义扫描规则随审计记录在共享黑板上。[任务配置界面](../frontend/src/components/audit/CreateTaskDialog.tsx)、[Agent 角色提示](../backend/app/services/audit_engine/agents/prompts.py)
+
+快速扫描任务在创建时使用 `analysis_mode=file_scan`，可选 `rule_set_id`、`prompt_template_id`；它逐文件调用一次 LLM，不复用 Agent 多阶段编排。

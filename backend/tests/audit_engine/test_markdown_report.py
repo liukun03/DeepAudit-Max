@@ -7,6 +7,8 @@ from app.models.agent_task import (
     VerificationTier,
 )
 from app.services.audit_engine.persistence import build_json_report, build_markdown_report
+from app.services.audit_engine.report_html import build_html_report
+from app.services.report_options import ReportOptions, apply_json_report_options
 
 
 def _task(**overrides) -> AgentTask:
@@ -171,6 +173,83 @@ def test_markdown_report_uses_english_labels():
     assert "漏洞明细" not in markdown
 
 
+def test_file_scan_markdown_report_uses_scan_language_without_agent_review():
+    markdown = build_markdown_report(
+        _task(
+            analysis_mode="file_scan",
+            analyzed_files=2,
+            total_files=3,
+            slices_completed=2,
+            slices_total=3,
+        ),
+        "Small Change",
+        [
+            _finding(
+                title="Unsafe eval",
+                description="User input reaches eval.",
+                suggestion="Replace eval with an allowlisted parser.",
+                critic_verdict=None,
+                verification_tier=VerificationTier.UNVERIFIED,
+                is_verified=False,
+            )
+        ],
+    )
+
+    assert markdown.startswith("# QZAUDIT 快速扫描报告 — Small Change\n")
+    assert "| 扫描模式 | 快速扫描 / 全仓快速扫描 |" in markdown
+    assert "| 扫描文件 | 2 / 3 |" in markdown
+    assert "| 扫描发现数 | 1 |" in markdown
+    assert "本次快速扫描发现 **1** 个代码问题。" in markdown
+    assert "## 问题总览" in markdown
+    assert "| # | 严重度 | 问题 | 位置 |" in markdown
+    assert "## 问题明细" in markdown
+    assert "Replace eval with an allowlisted parser." in markdown
+    for forbidden in (
+        "Critic",
+        "验证级别",
+        "切片覆盖率",
+        "SAST 信号处理",
+        "审计结论",
+        "漏洞明细",
+        "跨文件证据链",
+    ):
+        assert forbidden not in markdown
+
+
+def test_file_scan_markdown_report_uses_english_scan_labels():
+    markdown = build_markdown_report(
+        _task(analysis_mode="file_scan", analyzed_files=2, total_files=3),
+        "Payments API",
+        [
+            _finding(
+                title="Unsafe eval",
+                critic_verdict=None,
+                suggestion="Replace eval with a safe parser.",
+            )
+        ],
+        locale="en-US",
+    )
+
+    assert markdown.startswith("# QZAUDIT Quick Scan Report — Payments API\n")
+    assert "| Scan Mode | Quick Scan / Quick Repository Scan |" in markdown
+    assert "| Scanned Files | 2 / 3 |" in markdown
+    assert "| Scan Findings | 1 |" in markdown
+    assert "## Issues Overview" in markdown
+    assert "## Issue Details" in markdown
+    assert "Remediation" in markdown
+    for forbidden in (
+        "Critic Verdict",
+        "Critic Filtered",
+        "Critic Confidence",
+        "Verification Tier",
+        "Slice Coverage",
+        "SAST Signal Triage",
+        "Cross-File Evidence Chain",
+    ):
+        assert forbidden not in markdown
+    assert "快速扫描" not in markdown
+
+
 def test_markdown_report_keeps_complete_structure_without_active_findings():
     markdown = build_markdown_report(
         _task(
@@ -244,3 +323,136 @@ def test_json_report_preserves_task_note_metadata():
 
     report_without_note = build_json_report(_task(error_message=None), "Example", [])
     assert report_without_note["report_metadata"]["task_note"] is None
+
+
+def test_markdown_and_json_report_options_apply_consistently():
+    finding = _finding(
+        title="SQL injection",
+        file_path="src/api.py",
+        line_start=12,
+        description="Detailed explanation.",
+        suggestion="Use parameterized queries.",
+        fix_code="- query(raw)\n+ query('?')",
+        code_snippet="query(raw)",
+        evidence_chain=[
+            {
+                "step": 1,
+                "role": "source",
+                "file_path": "src/api.py",
+                "line_start": 8,
+                "symbol": "req.query",
+                "explanation": "Input enters handler.",
+                "code_snippet": "raw = request.args['q']",
+            }
+        ],
+    )
+    task = _task(error_message="Task note")
+    options = ReportOptions(
+        include_code_snippets=False,
+        include_remediation=False,
+        include_metadata=False,
+        compact=True,
+    )
+    markdown = build_markdown_report(task, "Project", [finding], options=options)
+    assert "## 报告信息" not in markdown
+    assert "任务 ID" not in markdown
+    assert "- **主位置**" not in markdown
+    assert "修复建议" not in markdown
+    assert "修复补丁" not in markdown
+    assert "query(raw)" not in markdown.split("漏洞说明")[1]
+    assert "raw = request.args" not in markdown
+    assert "\n\n\n" not in markdown
+
+    document = apply_json_report_options(build_json_report(task, "Project", [finding]), options)
+    assert "report_metadata" not in document
+    assert set(document["summary"]) <= {
+        "security_score",
+        "total_findings",
+        "verified_findings",
+        "findings_rejected_fp",
+        "slices_total",
+        "slices_completed",
+        "signals_total",
+        "signals_triaged",
+        "severity_distribution",
+    }
+    payload = document["findings"][0]
+    for field in ("id", "file_path", "line_start", "suggestion", "fix_code", "code_snippet"):
+        assert field not in payload
+    assert "code_snippet" not in payload["evidence_chain"][0]
+    assert "file_path" not in payload["evidence_chain"][0]
+    assert payload["evidence_chain"][0]["explanation"] == "Input enters handler."
+
+
+def test_html_report_escapes_untrusted_values_and_applies_options():
+    finding = _finding(
+        title="<script>alert(1)</script> & injection",
+        description="Body <b>bold</b> & <img src=x onerror=alert(1)>",
+        file_path="src/<unsafe>.py",
+        line_start=7,
+        suggestion="<script>fix()</script>",
+        fix_code="<script>patch()</script>",
+        code_snippet="<script>snippet()</script>",
+        evidence_chain=[
+            {
+                "step": 1,
+                "role": "source",
+                "file_path": "src/<unsafe>.py",
+                "line_start": 3,
+                "symbol": "req<query>",
+                "explanation": "explain <b>it</b>",
+                "code_snippet": "<script>chain()</script>",
+            }
+        ],
+    )
+    html = build_html_report(_task(error_message="<script>note</script>"), "Proj <x>", [finding])
+    assert html.startswith("<!DOCTYPE html>")
+    assert "<script" not in html and "<img" not in html
+    assert "&lt;script&gt;alert(1)&lt;/script&gt;" in html
+    assert "&lt;b&gt;bold&lt;/b&gt;" in html
+    assert "Proj &lt;x&gt;" in html
+
+    filtered = build_html_report(
+        _task(),
+        "Proj",
+        [finding],
+        options=ReportOptions(
+            include_code_snippets=False,
+            include_remediation=False,
+            include_metadata=False,
+        ),
+    )
+    assert "报告信息" not in filtered
+    assert "修复建议" not in filtered
+    assert "snippet()" not in filtered
+    assert "chain()" not in filtered
+    assert "fix()" not in filtered
+
+
+def test_file_scan_html_report_uses_scan_language_without_agent_review():
+    html = build_html_report(
+        _task(analysis_mode="file_scan", analyzed_files=2, total_files=3),
+        "Small Change",
+        [
+            _finding(
+                critic_verdict=None,
+                verification_tier=VerificationTier.UNVERIFIED,
+                is_verified=False,
+            )
+        ],
+    )
+
+    assert "<h1>QZAUDIT 快速扫描报告 — Small Change</h1>" in html
+    assert "扫描模式" in html and "快速扫描 / 全仓快速扫描" in html
+    assert "扫描文件" in html and "2 / 3" in html
+    assert "扫描发现数" in html
+    assert "问题总览" in html and "问题明细" in html
+    for forbidden in (
+        "Critic",
+        "验证级别",
+        "切片覆盖率",
+        "SAST 信号处理",
+        "漏洞明细",
+        "跨文件证据链",
+    ):
+        assert forbidden not in html

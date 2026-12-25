@@ -51,18 +51,13 @@ import { getRuleSets, type AuditRuleSet } from "@/shared/api/rules";
 import { getPromptTemplates, type PromptTemplate } from "@/shared/api/prompts";
 import { createAgentTask, type EngineMode } from "@/shared/api/agentTasks";
 
-import { useProjects } from "./hooks/useTaskForm";
+import { useProjects } from "./hooks/useProjects";
 import { useZipFile, formatFileSize } from "./hooks/useZipFile";
 import FileSelectionDialog from "./FileSelectionDialog";
 import AgentModeSelector, { type AuditMode } from "@/components/agent/AgentModeSelector";
 import { AgentEngineOptions, AgentMetadataFields } from "@/components/agent/AgentEngineOptions";
 
-import { runRepositoryAudit } from "@/features/projects/services/repoScan";
-import {
-  scanZipFile,
-  scanStoredZipFile,
-  validateZipFile,
-} from "@/features/projects/services/repoZipScan";
+import { validateZipFile } from "@/shared/utils/zipValidation";
 import { isRepositoryProject, isZipProject } from "@/shared/utils/projectUtils";
 import { useAuth } from "@/shared/context/AuthContext";
 import { getProjectCapabilities } from "@/shared/utils/permissions";
@@ -73,7 +68,6 @@ interface CreateTaskDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onTaskCreated: () => void;
-  onFastScanStarted?: (taskId: string) => void;
   preselectedProjectId?: string;
 }
 
@@ -89,7 +83,6 @@ export default function CreateTaskDialog({
   open,
   onOpenChange,
   onTaskCreated,
-  onFastScanStarted,
   preselectedProjectId,
 }: CreateTaskDialogProps) {
   const { t: translate } = useTranslation();
@@ -189,8 +182,17 @@ export default function CreateTaskDialog({
         console.error("Could not load rule sets and prompts:", error);
       }
     };
-    loadRulesAndPrompts();
+    void loadRulesAndPrompts();
   }, []);
+
+  useEffect(() => {
+    if (open) {
+      const defaultRuleSet = ruleSets.find(r => r.is_default);
+      setSelectedRuleSetId(defaultRuleSet?.id || ruleSets[0]?.id || "");
+      const defaultPrompt = promptTemplates.find(p => p.is_default);
+      setSelectedPromptTemplateId(defaultPrompt?.id || promptTemplates[0]?.id || "");
+    }
+  }, [open, ruleSets, promptTemplates]);
 
   useEffect(() => {
     if (!open) return;
@@ -226,15 +228,6 @@ export default function CreateTaskDialog({
     }
   }, [open, preselectedProjectId, loadProjects]);
 
-  useEffect(() => {
-    if (open) {
-      const defaultRuleSet = ruleSets.find(r => r.is_default);
-      setSelectedRuleSetId(defaultRuleSet?.id || ruleSets[0]?.id || "");
-      const defaultPrompt = promptTemplates.find(p => p.is_default);
-      setSelectedPromptTemplateId(defaultPrompt?.id || promptTemplates[0]?.id || "");
-    }
-  }, [open, ruleSets, promptTemplates]);
-
   const excludePatternsRef = useRef(excludePatterns);
   useEffect(() => {
     if (excludePatternsRef.current !== excludePatterns && selectedFiles) {
@@ -253,12 +246,11 @@ export default function CreateTaskDialog({
 
     try {
       setCreating(true);
-      let taskId: string;
-
-      if (auditMode === "agent") {
+      if (auditMode === "agent" || auditMode === "fast") {
         if (canManageSource && isZipProject(selectedProject) && !zipState.useStoredZip && zipState.zipFile) {
           await zipState.uploadSelectedFile();
         }
+        const isQuick = auditMode === "fast";
         const vulnerabilities = [
           ...new Set(
             targetVulnerabilities
@@ -272,9 +264,14 @@ export default function CreateTaskDialog({
         const parsedTimeout = Math.min(86400, Math.max(0, Number(timeoutSeconds) || 0));
         const agentTask = await createAgentTask({
           project_id: selectedProject.id,
-          name: taskName.trim() || translate("agent:whiteBoxAudit", { name: selectedProject.name }),
+          name: taskName.trim() || translate(isQuick ? "agent:quickAuditName" : "agent:whiteBoxAudit", { name: selectedProject.name }),
           description: taskDescription.trim() || undefined,
-          engine_mode: engineMode,
+          engine_mode: isQuick ? "standard" : engineMode,
+          ...(isQuick ? {
+            analysis_mode: "file_scan" as const,
+            rule_set_id: selectedRuleSetId || undefined,
+            prompt_template_id: selectedPromptTemplateId || undefined,
+          } : {}),
           max_concurrency: parsedConcurrency,
           token_budget: parsedBudget,
           timeout_seconds: parsedTimeout,
@@ -287,7 +284,7 @@ export default function CreateTaskDialog({
 
         onOpenChange(false);
         onTaskCreated();
-        toast.success(translate("audit:agentAuditTaskCreated"));
+        toast.success(translate(isQuick ? "audit:scanStarted" : "audit:agentAuditTaskCreated"));
         navigate(`/agent-audit/${agentTask.id}`);
 
         setSelectedProjectId("");
@@ -296,54 +293,8 @@ export default function CreateTaskDialog({
         return;
       }
 
-      if (isZipProject(selectedProject)) {
-        if (zipState.useStoredZip && zipState.storedZipInfo?.has_file) {
-          taskId = await scanStoredZipFile({
-            projectId: selectedProject.id,
-            excludePatterns,
-            createdBy: user?.id,
-            filePaths: selectedFiles,
-            ruleSetId: selectedRuleSetId || undefined,
-            promptTemplateId: selectedPromptTemplateId || undefined,
-            llmConfigId: selectedLLMConfigId || undefined,
-          });
-        } else if (canManageSource && zipState.zipFile) {
-          taskId = await scanZipFile({
-            projectId: selectedProject.id,
-            zipFile: zipState.zipFile,
-            excludePatterns,
-            createdBy: user?.id,
-            ruleSetId: selectedRuleSetId || undefined,
-            promptTemplateId: selectedPromptTemplateId || undefined,
-            llmConfigId: selectedLLMConfigId || undefined,
-          });
-        } else {
-          toast.error(translate("audit:uploadAZipFile"));
-          return;
-        }
-      } else {
-        if (!selectedProject.repository_url) {
-          toast.error(translate("audit:repositoryUrlIsEmpty"));
-          return;
-        }
-        taskId = await runRepositoryAudit({
-          projectId: selectedProject.id,
-          repoUrl: selectedProject.repository_url,
-          branch,
-          exclude: excludePatterns,
-          createdBy: user?.id,
-          filePaths: selectedFiles,
-          ruleSetId: selectedRuleSetId || undefined,
-          promptTemplateId: selectedPromptTemplateId || undefined,
-          llmConfigId: selectedLLMConfigId || undefined,
-        });
-      }
-
       onOpenChange(false);
       onTaskCreated();
-      if (onFastScanStarted) {
-        onFastScanStarted(taskId);
-      }
       toast.success(translate("audit:scanStarted"));
 
       setSelectedProjectId("");
@@ -538,13 +489,14 @@ export default function CreateTaskDialog({
                   />
                 )}
 
-                {/* 规则集和提示词选择 - 仅快速扫描模式显示 */}
+                {/* 文件级快速扫描：规则集和提示词模板 */}
                 {auditMode !== "agent" && (
                   <div className="p-3 border border-border rounded bg-violet-50 dark:bg-violet-950/20 space-y-3">
                     <div className="flex items-center gap-2 mb-2">
                       <FileCode2 className="w-4 h-4 text-violet-600 dark:text-violet-400" />
                       <span className="font-mono text-sm font-bold text-violet-700 dark:text-violet-300 uppercase">{translate("audit:auditSettings")}</span>
                     </div>
+                    <p className="text-xs text-muted-foreground font-mono">{translate("audit:fastRuleBasedCodeScanningForLargeBatches")}</p>
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label className="block text-xs font-mono font-bold text-muted-foreground mb-1 uppercase">{translate("audit:ruleSet")}</label>

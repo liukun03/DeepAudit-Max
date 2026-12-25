@@ -1,15 +1,14 @@
 """Exercise project roles at the HTTP boundary and again when queued work starts."""
 
 import io
-import json
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 from zipfile import ZipFile
 
 import pytest
-from sqlalchemy import delete, event, select, update
+from sqlalchemy import delete, event, update
 
 # isort: split
-from app.api.v1.endpoints import agent_tasks, projects, scan, tasks
+from app.api.v1.endpoints import agent_tasks, projects
 from app.core.permissions import (
     ProjectPermission,
     compute_project_capabilities,
@@ -20,14 +19,12 @@ from app.models import (
     AgentCheckpoint,
     AgentFinding,
     AgentTask,
-    AuditIssue,
-    AuditTask,
     Project,
     ProjectMember,
     User,
     UserConfig,
 )
-from app.services import scanner, zip_storage
+from app.services import zip_storage
 from app.services.audit_engine import persistence
 from app.utils import repo_utils
 
@@ -201,18 +198,12 @@ async def test_delete_restore_permanent_only_for_owner_and_system_admin(actor, r
     assert [item["id"] for item in recycle] == ([] if actor in DELETE else ["deleted"])
 
 
-async def test_project_source_and_scan_permissions(
-    actor, rbac_client, rbac_sessions, monkeypatch, public_git_dns
-):
+async def test_project_source_permissions(actor, rbac_client, monkeypatch, public_git_dns):
     monkeypatch.setattr(repo_utils.settings, "GITHUB_TOKEN", "operator")
     branches = AsyncMock(return_value=["main"])
     listing = AsyncMock(return_value=[{"path": "file.py"}])
-    repo_worker = AsyncMock()
-    zip_worker = AsyncMock()
     monkeypatch.setattr(projects, "get_github_branches", branches)
     monkeypatch.setattr(projects, "get_github_files", listing)
-    monkeypatch.setattr(projects, "scan_repo_task", repo_worker)
-    monkeypatch.setattr(scan, "process_zip_task", zip_worker)
 
     for path in ("repo/branches", "repo/files", "zip/files", "zip/zip"):
         result = await rbac_client.get(f"/projects/{path}")
@@ -228,25 +219,13 @@ async def test_project_source_and_scan_permissions(
         branches.assert_not_called()
         listing.assert_not_called()
 
-    started = await rbac_client.post("/projects/repo/scan")
-    _assert_access(started, actor in SCAN)
-    assert repo_worker.await_count == int(actor in SCAN)
-    stored = await rbac_client.post("/scan/scan-stored-zip?project_id=zip")
-    _assert_access(stored, actor in SCAN)
-    assert zip_worker.await_count == int(actor in SCAN)
     file = {"file": ("replacement.zip", _zip(), "application/zip")}
     _assert_access(await rbac_client.post("/projects/zip/zip", files=file), actor in MANAGE)
-    upload = await rbac_client.post("/scan/upload-zip", data={"project_id": "zip"}, files=file)
-    _assert_access(upload, actor in MANAGE)
-    assert zip_worker.await_count == int(actor in SCAN) + int(actor in MANAGE)
     meta = await zip_storage.get_project_zip_meta("zip", "owner")
     assert meta["original_filename"] == ("replacement.zip" if actor in MANAGE else "source.zip")
     assert meta["owner_id"] == "owner"
     _assert_access(await rbac_client.delete("/projects/zip/zip"), actor in MANAGE)
     assert await zip_storage.has_project_zip("zip", "owner") == (actor not in MANAGE)
-    async with rbac_sessions() as db:
-        creators = (await db.scalars(select(AuditTask.created_by))).all()
-        assert creators == [actor] * (repo_worker.await_count + zip_worker.await_count)
 
 
 async def test_member_permissions_and_candidates(actor, rbac_client):
@@ -333,15 +312,6 @@ async def work(team, rbac_sessions):
         for creator in ("owner", "member", "viewer", "system_admin"):
             project_id = "private" if creator == "system_admin" else "repo"
             db.add(
-                AuditTask(
-                    id=creator,
-                    project_id=project_id,
-                    created_by=creator,
-                    status="pending",
-                    task_type="repository",
-                )
-            )
-            db.add(
                 AgentTask(
                     id=creator,
                     project_id=project_id,
@@ -352,29 +322,59 @@ async def work(team, rbac_sessions):
             )
         db.add_all(
             [
-                AgentTask(id="done", project_id="repo", created_by="owner", status="completed"),
-                AgentTask(id="paused", project_id="repo", created_by="owner", status="paused"),
+                AgentTask(
+                    id="done",
+                    project_id="repo",
+                    created_by="owner",
+                    status="completed",
+                    quality_score=60,
+                    engine_version="v2",
+                ),
+                AgentTask(
+                    id="paused",
+                    project_id="repo",
+                    created_by="owner",
+                    status="paused",
+                    quality_score=50,
+                    engine_version="v2",
+                ),
             ]
         )
         await db.flush()
-        for creator in ("owner", "member", "system_admin"):
-            db.add(
-                AuditIssue(
-                    id=creator,
-                    task_id=creator,
-                    file_path="main.py",
+        db.add_all(
+            [
+                AgentFinding(
+                    id="finding-owner",
+                    task_id="owner",
+                    vulnerability_type="bug",
                     severity="high",
-                    issue_type="private" if creator == "system_admin" else "bug",
-                )
-            )
-        db.add(
-            AgentFinding(
-                id="finding",
-                task_id="done",
-                vulnerability_type="test",
-                severity="medium",
-                title="Example",
-            )
+                    title="Owner",
+                    status="fixed",
+                ),
+                AgentFinding(
+                    id="finding-member",
+                    task_id="member",
+                    vulnerability_type="bug",
+                    severity="high",
+                    title="Member",
+                    status="new",
+                ),
+                AgentFinding(
+                    id="finding-system-admin",
+                    task_id="system_admin",
+                    vulnerability_type="private",
+                    severity="high",
+                    title="Private",
+                    status="new",
+                ),
+                AgentFinding(
+                    id="finding",
+                    task_id="done",
+                    vulnerability_type="test",
+                    severity="medium",
+                    title="Example",
+                ),
+            ]
         )
         db.add(
             AgentCheckpoint(
@@ -392,7 +392,6 @@ async def work(team, rbac_sessions):
 
 async def test_task_list_and_statistics_follow_project_access(actor, work, rbac_client):
     visible_projects = {"owner", "member", "viewer"} if actor in VIEW else set()
-    created_tasks = {"owner", "member", "viewer", "system_admin"}
     for scope in ("all", "mine"):
         project_expected = visible_projects
         if actor == "system_admin":
@@ -400,37 +399,37 @@ async def test_task_list_and_statistics_follow_project_access(actor, work, rbac_
                 {"system_admin"} if scope == "mine" else visible_projects | {"system_admin"}
             )
         if actor == "system_admin":
-            task_expected = {"system_admin"} if scope == "mine" else created_tasks
-            agent_expected = set(task_expected)
-            if scope == "all":
-                agent_expected.update(("paused", "done"))
+            agent_expected = (
+                {"system_admin"}
+                if scope == "mine"
+                else {"owner", "member", "viewer", "system_admin", "paused", "done"}
+            )
         elif actor in VIEW:
-            task_expected = {"owner", "member", "viewer"}
             agent_expected = {"owner", "member", "viewer", "paused", "done"}
         else:
-            task_expected = set()
             agent_expected = set()
-        for path, expected in (("/tasks/", task_expected), ("/agent-tasks/", agent_expected)):
-            response = await rbac_client.get(path, params={"scope": scope})
-            assert len(response.json()) == len(expected)
-            assert {task["id"] for task in response.json()} == expected
-            filtered = await rbac_client.get(path, params={"scope": scope, "project_id": "private"})
-            assert [task["id"] for task in filtered.json()] == (
-                ["system_admin"] if actor == "system_admin" else []
-            )
+        response = await rbac_client.get("/agent-tasks/", params={"scope": scope})
+        assert len(response.json()) == len(agent_expected)
+        assert {task["id"] for task in response.json()} == agent_expected
+        filtered = await rbac_client.get(
+            "/agent-tasks/", params={"scope": scope, "project_id": "private"}
+        )
+        assert [task["id"] for task in filtered.json()] == (
+            ["system_admin"] if actor == "system_admin" else []
+        )
         stats = (await rbac_client.get("/projects/stats", params={"scope": scope})).json()
-        assert stats["total_tasks"] == (8 if "owner" in project_expected else 0) + (
-            2 if "system_admin" in project_expected else 0
+        assert stats["total_tasks"] == (5 if "owner" in project_expected else 0) + (
+            1 if "system_admin" in project_expected else 0
         )
         assert stats["total_issues"] == (3 if "owner" in project_expected else 0) + (
             1 if "system_admin" in project_expected else 0
         )
-    expected_issues = {}
-    if actor == "system_admin":
-        expected_issues = {"bug": 2, "private": 1}
-    elif actor in VIEW:
-        expected_issues = {"bug": 2}
-    assert (await rbac_client.get("/tasks/stats")).json()["issues_by_type"] == expected_issues
+        expected_types: dict[str, int] = {}
+        if "owner" in project_expected:
+            expected_types.update({"bug": 2, "test": 1})
+        if "system_admin" in project_expected:
+            expected_types["private"] = 1
+        assert stats["issues_by_type"] == expected_types
 
 
 async def test_combined_statistics_count_scores_and_resolutions_only_in_scope(
@@ -438,26 +437,25 @@ async def test_combined_statistics_count_scores_and_resolutions_only_in_scope(
 ):
     async with rbac_sessions() as db:
         await db.execute(
-            update(AuditTask)
-            .where(AuditTask.id == "owner")
+            update(AgentTask)
+            .where(AgentTask.id == "owner")
             .values(status="completed", quality_score=80)
         )
         await db.execute(
-            update(AuditTask)
-            .where(AuditTask.id == "member")
+            update(AgentTask)
+            .where(AgentTask.id == "member")
             .values(status="completed", quality_score=0)
         )
         await db.execute(
-            update(AuditTask)
-            .where(AuditTask.id == "system_admin")
+            update(AgentTask)
+            .where(AgentTask.id == "system_admin")
             .values(status="completed", quality_score=100)
         )
-        await db.execute(update(AgentTask).where(AgentTask.id == "done").values(quality_score=60))
-        await db.execute(update(AgentTask).where(AgentTask.id == "paused").values(quality_score=50))
         await db.execute(
-            update(AuditIssue).where(AuditIssue.id == "owner").values(status="resolved")
+            update(AgentFinding)
+            .where(AgentFinding.task_id.in_(("owner", "member")))
+            .values(status="fixed")
         )
-        await db.execute(update(AgentFinding).values(status="fixed"))
         await db.commit()
     for actor, count, average in (("member", 3, 70), ("system_admin", 4, 80)):
         _login(rbac_client, actor)
@@ -465,45 +463,11 @@ async def test_combined_statistics_count_scores_and_resolutions_only_in_scope(
         assert stats["resolved_issues"] == 2
         assert stats["completed_tasks"] == count
         assert stats["avg_quality_score"] == average
-
-
-async def test_task_read_triage_report_and_cancel(
-    actor, work, rbac_client, monkeypatch, rbac_sessions
-):
-    render = Mock(return_value=b"pdf")
-    monkeypatch.setattr(tasks.ReportGenerator, "generate_task_report", render)
-    readable = actor in VIEW
-    for who in ("owner", "member", "viewer"):
-        for suffix in ("", "/issues", "/report/markdown", "/report/pdf"):
-            response = await rbac_client.get(f"/tasks/{who}{suffix}")
-            _assert_access(response, readable)
-            if readable and suffix == "/issues":
-                assert [entry["id"] for entry in response.json()] == (
-                    [] if who == "viewer" else [who]
-                )
-    expected_renders = 3 if readable else 0
-    assert render.call_count == expected_renders
-    response = await rbac_client.patch("/tasks/owner/issues/owner", json={"status": "resolved"})
-    _assert_access(response, actor in SCAN)
-    if actor in SCAN:
-        assert response.json()["resolved_by"] == actor
-    mismatch = await rbac_client.patch("/tasks/owner/issues/member", json={"status": "resolved"})
-    assert mismatch.status_code == 404
-    for creator in ("owner", "member", "viewer"):
-        allowed = actor in MANAGE or (creator == actor and actor in SCAN)
-        _assert_access(await rbac_client.post(f"/tasks/{creator}/cancel"), allowed)
-        async with rbac_sessions() as db:
-            task = await db.get(AuditTask, creator)
-            assert task.status == ("cancelled" if allowed else "pending")
-    for creator in ("owner", "member", "viewer"):
-        allowed = actor in MANAGE or (creator == actor and actor in SCAN)
-        _assert_access(await rbac_client.delete(f"/tasks/{creator}"), allowed)
-        async with rbac_sessions() as db:
-            task = await db.get(AuditTask, creator)
-            assert (task is None) == allowed
-            if creator != "viewer":
-                issue = await db.get(AuditIssue, creator)
-                assert (issue is None) == allowed
+        assert stats["issues_by_type"] == (
+            {"bug": 2, "test": 1, "private": 1}
+            if actor == "system_admin"
+            else {"bug": 2, "test": 1}
+        )
 
 
 async def test_agent_read_endpoints_and_triage(actor, work, rbac_client):
@@ -582,13 +546,11 @@ async def test_agent_create_start_resume_cancel_delete(
 
 
 @pytest.mark.parametrize("change", ["unchanged", "removed", "viewer", "disabled", "invalid"])
-async def test_queued_work_rechecks_creator_before_accessing_source(
-    change, team, rbac_sessions, monkeypatch, public_git_dns, tmp_path
+async def test_queued_agent_work_rechecks_creator_before_loading_source(
+    change, team, rbac_sessions, monkeypatch, tmp_path
 ):
     from fastapi import BackgroundTasks
 
-    monkeypatch.setattr(projects, "AsyncSessionLocal", rbac_sessions)
-    monkeypatch.setattr(scan, "AsyncSessionLocal", rbac_sessions)
     monkeypatch.setattr(repo_utils.settings, "GITHUB_TOKEN", "operator")
     monkeypatch.setattr(repo_utils.settings, "GITLAB_TOKEN", "operator")
     # Use a real queue and real DB sessions. Pause between scheduling and starting each worker.
@@ -598,12 +560,10 @@ async def test_queued_work_rechecks_creator_before_accessing_source(
         creator.is_superuser = True  # A stale compatibility flag must not expose operator tokens.
         db.add(UserConfig(user_id="member", other_config='{"gitlabToken":"personal"}'))
         await db.commit()
-        zipped = await scan.scan_stored_zip("zip", queue, db=db, current_user=creator)
-        repo = await projects.scan_project("repo", queue, db=db, current_user=creator)
         agent = await agent_tasks.create_agent_task(
             agent_tasks.AgentTaskCreate(project_id="repo"), queue, db, creator
         )
-        assert len(queue.tasks) == 3
+        assert len(queue.tasks) == 1
         if change == "removed":
             await db.execute(delete(ProjectMember).where(ProjectMember.user_id == "member"))
         if change in ("viewer", "invalid"):
@@ -614,43 +574,26 @@ async def test_queued_work_rechecks_creator_before_accessing_source(
             creator.is_active = False
         await db.commit()
 
-    read_zip = AsyncMock(wraps=scan.load_project_zip)
-    listing = AsyncMock(return_value=[{"path": "file.py", "url": "file"}])
-    fetch = AsyncMock(return_value="pass")
-    service = AsyncMock()
-    service.analyze_code.return_value = {"issues": [], "quality_score": 90}
     loader = AsyncMock(return_value=(str(tmp_path), "a" * 64))
     audit = AsyncMock()
-    monkeypatch.setattr(scan, "load_project_zip", read_zip)
-    monkeypatch.setattr(scanner, "get_github_files", listing)
-    monkeypatch.setattr(scanner, "fetch_file_content", fetch)
-    monkeypatch.setattr(scan, "LLMService", lambda **kwargs: service)
-    monkeypatch.setattr(scanner, "LLMService", lambda **kwargs: service)
     monkeypatch.setattr(agent_tasks, "_get_project_root", loader)
     monkeypatch.setattr(persistence, "run_standalone_audit", audit)
     await queue()
 
     async with rbac_sessions() as db:
-        zip_row = await db.get(AuditTask, zipped["task_id"])
-        repo_row = await db.get(AuditTask, repo["task_id"])
         agent_row = await db.get(AgentTask, agent.id)
         if change == "unchanged":
-            read_zip.assert_awaited_once_with("zip", owner_id="owner")
-            assert zip_row.status == repo_row.status == "completed"
-            assert service.analyze_code.await_count == 2
-            assert listing.await_args.args[2] is None
-            fetch.assert_awaited_once_with("file", {})
             loader.assert_awaited_once()
+            assert loader.await_args.args[0].id == "repo"
+            assert loader.await_args.args[1] == agent.id
             assert loader.await_args.kwargs["github_token"] is None
             assert loader.await_args.kwargs["gitlab_token"] == "personal"
             audit.assert_awaited_once()
         else:
-            assert zip_row.status == repo_row.status == agent_row.status == "failed"
-            assert json.loads(zip_row.scan_config)["failure"] == "无权读取此项目的 ZIP 文件"
-            assert json.loads(repo_row.scan_config)["failure"] == "无权扫描此项目"
+            assert agent_row.status == "failed"
             assert agent_row.error_message == "无权审计此项目"
-            for operation in (read_zip, listing, fetch, service.analyze_code, loader, audit):
-                operation.assert_not_called()
+            loader.assert_not_awaited()
+            audit.assert_not_awaited()
 
 
 async def test_worker_rejects_missing_account_and_inactive_owner_or_admin(team, rbac_sessions):

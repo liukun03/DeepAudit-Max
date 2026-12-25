@@ -17,7 +17,8 @@ export type LogType =
   | 'error'
   | 'user'
   | 'dispatch'
-  | 'progress';
+  | 'progress'
+  | 'scan';
 
 export type ToolStatus = 'running' | 'completed' | 'failed';
 
@@ -57,6 +58,7 @@ export interface LogEntryProps {
   finding?: AgentFinding;
   agentId: string;
   agentName: string;
+  fileScan?: boolean;
   onAgent: (id: string) => void;
   onFinding: (id: string) => void;
 }

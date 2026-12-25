@@ -10,6 +10,7 @@
 		"lint:fix": "biome check --apply .",
 		"type-check": "tsc --noEmit",
 		"format": "biome format --write .",
+		"generate:api-types": "python3 ../backend/scripts/export_openapi_types.py",
 		"clean": "rm -rf dist node_modules/.vite",
 		"analyze": "vite build --mode analyze",
 		"test": "vitest run",

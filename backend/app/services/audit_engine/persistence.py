@@ -6,9 +6,8 @@ import asyncio
 import json
 import logging
 import os
-import re
 from collections import defaultdict, deque
-from collections.abc import AsyncIterator, Callable
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from functools import partial
@@ -16,10 +15,11 @@ from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from sqlalchemy import and_, delete, func, insert, literal, or_, select, update
+from sqlalchemy import delete, func, insert, literal, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 # isort: split
+from app.core.config import is_queue_execution_mode
 from app.core.encryption import decrypt_sensitive_data
 from app.core.permissions import ProjectPermission, user_has_project_permission_by_id
 from app.models.agent_task import (
@@ -27,6 +27,7 @@ from app.models.agent_task import (
     AgentEvent,
     AgentFinding,
     AgentTask,
+    AgentTaskRun,
     AgentTaskStatus,
     AgentTreeNode,
     AuditBlackboardNote,
@@ -46,13 +47,15 @@ from app.services.llm.config_profiles import (
 )
 from app.services.llm.factory import LLMFactory
 from app.services.llm.types import FatalLLMError
-from app.services.report_locale import ReportLocale
-from app.utils.redaction import redact_log_value
+from app.services.realtime import TaskEventPublisher, get_broker
 from app.utils.repo_utils import repository_token
 
+from .activity_log import stream_activity_log as _stream_activity_log
 from .agents.budget import AuditTokenBudget
 from .blackboard import models as board_models
 from .blackboard.store import apply_blackboard_delta
+from .context_artifacts import externalize_context_artifacts, rehydrate_context_artifacts
+from .event_journal import TaskEventJournal
 from .pipeline import (
     AgentTreeNodeRecord,
     AuditPipelineConfig,
@@ -60,8 +63,11 @@ from .pipeline import (
     _compact_agent_checkpoint,
     run_standalone_audit,
 )
+from .reports import build_json_report as build_json_report
+from .reports import build_markdown_report as build_markdown_report
 from .runtime import RuntimeEvent, TaskEventBus
 from .runtime.gateway import is_recoverable_error
+from .runtime.sse import runtime_event_to_sse_dict
 from .workspace_loader import cleanup_workspace, load_project_workspace, workspace_fingerprint
 
 logger = logging.getLogger(__name__)
@@ -104,9 +110,23 @@ async def worker_presence(db):
             await connection.commit()
 
 
+_EVENT_EXPORT_BATCH_SIZE = 250
 _LIVE_ONLY_EVENTS = {"thinking_delta", "reasoning_delta"}
 _LIVE_CHECKPOINT_TYPES = ("start", "turn", "tool_result", "write_intent")
 _TERMINAL_EVENTS = {"task_complete", "task_cancel", "task_error", "task_end"}
+
+
+async def stream_activity_log(
+    db: AsyncSession,
+    task: AgentTask,
+    format: Literal["json", "markdown"],
+    agent_id: str | None,
+):
+    async for chunk in _stream_activity_log(
+        db, task, format, agent_id, batch_size=_EVENT_EXPORT_BATCH_SIZE
+    ):
+        yield chunk
+
 
 _STATUS_MAP = {
     "running": AgentTaskStatus.RUNNING,
@@ -196,70 +216,6 @@ async def _checkpoint_task(db, task_id, run_id, status):
     return task
 
 
-def runtime_event_to_sse_dict(event: RuntimeEvent) -> dict[str, Any]:
-    """Serialize a live RuntimeEvent into the exact JSON frame expected by frontend useAgentAuditState."""
-    payload = dict(event.payload or {})
-    artifact = payload.get("artifact") if isinstance(payload.get("artifact"), dict) else {}
-    event_type = event.event_type
-    message = event.message
-    if event_type == "progress" and event.message in {
-        "baseline",
-        "architect",
-        "hunting",
-        "critic",
-        "verification",
-        "reporting",
-    }:
-        sse_type = "phase_start"
-    elif event_type == "artifact_submitted":
-        art = payload.get("artifact_type") or artifact.get("artifact_type") or ""
-        if art == "candidate_finding":
-            sse_type = "finding_new"
-            message = payload.get("title") or artifact.get("title") or message
-        elif art == "slice_complete":
-            sse_type = "slice_complete"
-            message = artifact.get("summary") or message
-        elif art == "critic_review":
-            verdict = payload.get("verdict") or artifact.get("verdict") or ""
-            sse_type = "finding_rejected_fp" if verdict == "rejected_fp" else "finding_update"
-            fid = payload.get("finding_id") or artifact.get("finding_id") or ""
-            message = f"{verdict.upper()} · {fid}" if verdict else message
-        elif art == "verification_record":
-            sse_type = "finding_verified"
-            tier = payload.get("verification_tier") or artifact.get("verification_tier") or ""
-            status = payload.get("verification_status") or artifact.get("verification_status") or ""
-            fid = payload.get("finding_id") or artifact.get("finding_id") or ""
-            message = f"{status.upper()} ({tier}) · {fid}" if (status or tier) else message
-        else:
-            sse_type = event_type
-    else:
-        sse_type = event_type
-
-    finding_id = payload.get("finding_id") or artifact.get("finding_id")
-    return {
-        "id": f"{event.task_id}-{event.sequence}",
-        "task_id": event.task_id,
-        "event_type": sse_type,
-        "type": sse_type,
-        "agent_id": event.agent_id,
-        "agent_role": event.agent_role,
-        "phase": event.phase,
-        "message": message,
-        "payload": payload,
-        "tool_name": payload.get("tool_name") or payload.get("name"),
-        "tool_input": payload.get("arguments") or payload.get("input"),
-        "tool_output": payload.get("output") or payload.get("preview"),
-        "tool_duration_ms": payload.get("duration_ms"),
-        "finding_id": finding_id,
-        "tokens_used": payload.get("tokens_used") or 0,
-        "metadata": payload,
-        "sequence": event.sequence,
-        "timestamp": event.timestamp.isoformat()
-        if event.timestamp
-        else datetime.now(UTC).isoformat(),
-    }
-
-
 def _clean_pg_value(value: Any) -> Any:
     """Recursively strip NUL bytes which PostgreSQL TEXT/JSON reject."""
     if isinstance(value, str):
@@ -333,6 +289,8 @@ async def _add_checkpoint(db, task: AgentTask, record: dict) -> None:
             .order_by(AgentCheckpoint.created_at.desc(), AgentCheckpoint.id.desc())
             .limit(1)
         )
+    stored_state = _clean_pg_value(state)
+    await externalize_context_artifacts(db, task.id, stored_state)
     values = {
         "iteration": record.get("iteration", 0),
         "status": _clamp(record["status"], 30),
@@ -341,7 +299,7 @@ async def _add_checkpoint(db, task: AgentTask, record: dict) -> None:
         "findings_count": record.get("findings_count", 0),
         "checkpoint_type": kind,
         "checkpoint_name": _clamp(record.get("checkpoint_name"), 255),
-        "state_data": json.dumps(_clean_pg_value(state), ensure_ascii=False, allow_nan=False),
+        "state_data": json.dumps(stored_state, ensure_ascii=False, allow_nan=False),
         "checkpoint_metadata": _clean_pg_value(metadata),
         "created_at": datetime.now(UTC),
     }
@@ -404,7 +362,7 @@ def _write_slice(db, task_id, s: board_models.AuditSlice, row):
     return row
 
 
-def _write_node(db, task_id, node: AgentTreeNodeRecord, row, slice_id):
+async def _write_node(db, task_id, node: AgentTreeNodeRecord, row, slice_id):
     if row is None:
         row = AgentTreeNode(task_id=task_id, agent_id=_clamp(node.agent_id, 50))
         db.add(row)
@@ -423,7 +381,9 @@ def _write_node(db, task_id, node: AgentTreeNodeRecord, row, slice_id):
     state = node.checkpoint_state
     if node.status == "completed" and node.agent_id != "orchestrator":
         state = _compact_agent_checkpoint(state)
-    row.checkpoint_state = _clean_pg_value(state)
+    stored_state = _clean_pg_value(state)
+    await externalize_context_artifacts(db, task_id, stored_state)
+    row.checkpoint_state = stored_state
 
 
 def _checkpoint_node(record: dict) -> AgentTreeNodeRecord:
@@ -503,7 +463,7 @@ async def persist_checkpoint(
             )
             if slice_row and node.status == "running" and slice_row.status != "completed":
                 slice_row.status, slice_row.assigned_agent_id = "running", node.agent_id
-            _write_node(db, task_id, node, row, slice_row.id if slice_row else None)
+            await _write_node(db, task_id, node, row, slice_row.id if slice_row else None)
             if usage := record.get("task_usage"):
                 task.tokens_used, task.tokens_prompt = usage["total_tokens"], usage["prompt_tokens"]
                 task.tokens_completion, task.tokens_cached = (
@@ -513,15 +473,19 @@ async def persist_checkpoint(
         await db.commit()
 
 
-async def persist_runtime_event(
-    session_factory: Callable, event: RuntimeEvent, *, run_id=None
+async def persist_runtime_events(
+    session_factory: Callable,
+    events: list[RuntimeEvent],
+    *,
+    run_id=None,
 ) -> None:
-    """Persist durable runtime events to agent_events (skipping high-volume token deltas)."""
-    if event.event_type in _LIVE_ONLY_EVENTS:
+    """Persist a batch of durable runtime events in one transaction."""
+    durable = [event for event in events if event.event_type not in _LIVE_ONLY_EVENTS]
+    if not durable:
         return
-    frame = runtime_event_to_sse_dict(event)
-    try:
-        async with session_factory() as db:
+    async with session_factory() as db:
+        for event in durable:
+            frame = runtime_event_to_sse_dict(event)
             values = {
                 "id": str(uuid4()),
                 "task_id": event.task_id,
@@ -566,7 +530,17 @@ async def persist_runtime_event(
                 )
                 if written is None and not terminal:
                     raise _InactiveRun
-            await db.commit()
+        await db.commit()
+
+
+async def persist_runtime_event(
+    session_factory: Callable, event: RuntimeEvent, *, run_id=None
+) -> None:
+    """Persist one durable runtime event (single-event compatibility helper)."""
+    if event.event_type in _LIVE_ONLY_EVENTS:
+        return
+    try:
+        await persist_runtime_events(session_factory, [event], run_id=run_id)
     except Exception:
         logger.exception(
             "Failed to persist runtime event %s for task %s", event.event_type, event.task_id
@@ -660,6 +634,20 @@ async def sync_pipeline_state(
         if task is None:
             return
 
+        # Incremental blackboard writes carry only changed record IDs and fields; use
+        # them to avoid rewriting every unchanged finding/signal/slice row on each sync.
+        raw_delta = ((checkpoint or {}).get("metadata") or {}).get("blackboard_delta")
+        delta = raw_delta if isinstance(raw_delta, dict) else None
+        delta_slices = (
+            delta.get("slices") if delta and isinstance(delta.get("slices"), dict) else None
+        )
+        delta_signals = (
+            delta.get("signals") if delta and isinstance(delta.get("signals"), dict) else None
+        )
+        delta_findings = (
+            delta.get("findings") if delta and isinstance(delta.get("findings"), dict) else None
+        )
+
         # 1. Upsert slices and maintain slice_key -> DB UUID map
         existing_slices = {
             row.slice_key: row
@@ -670,7 +658,11 @@ async def sync_pipeline_state(
         slice_id_map: dict[str, str] = {}
         for s in snapshot.slices:
             key = _clamp(s.slice_id, 255)
-            row = _write_slice(db, task_id, s, existing_slices.get(key))
+            existing = existing_slices.get(key)
+            if delta_slices is not None and existing is not None and s.slice_id not in delta_slices:
+                row = existing
+            else:
+                row = _write_slice(db, task_id, s, existing)
             existing_slices[key] = row
             slice_id_map[s.slice_id] = row.id
         # The planner can merge provisional Architect slices after their first durable write.
@@ -707,6 +699,9 @@ async def sync_pipeline_state(
                 )
                 db.add(row)
                 existing_signals[sig.signal_id] = row
+            elif delta_signals is not None and sig.signal_id not in delta_signals:
+                signal_id_map[sig.signal_id] = row.id
+                continue
             row.cwe_id = _clamp(sig.cwe_id, 32)
             row.severity = _clamp(sig.severity, 20) or "medium"
             row.line_start = sig.line_start
@@ -744,6 +739,9 @@ async def sync_pipeline_state(
                 )
                 db.add(row)
                 existing_findings[cand.finding_id] = row
+            elif delta_findings is not None and cand.finding_id not in delta_findings:
+                finding_id_map[cand.finding_id] = row.id
+                continue
 
             chain_dicts = _clean_pg_value([step.model_dump() for step in cand.evidence_chain])
             primary_snippet = chain_dicts[-1].get("code_snippet") if chain_dicts else None
@@ -822,7 +820,6 @@ async def sync_pipeline_state(
         # 4. Sync blackboard notes
         notes = snapshot.blackboard_notes or {}
         defenses_map = notes.get("defense_primitives") or notes.get("defenses") or {}
-        delta = ((checkpoint or {}).get("metadata") or {}).get("blackboard_delta")
         await _sync_notes(db, task_id, notes, delta)
 
         # 5. Upsert AgentTreeNodes
@@ -836,7 +833,9 @@ async def sync_pipeline_state(
         }
         for node in snapshot.agent_nodes:
             aid = _clamp(node.agent_id, 50) or node.agent_id[:50]
-            _write_node(db, task_id, node, existing_nodes.get(aid), slice_id_map.get(node.slice_id))
+            await _write_node(
+                db, task_id, node, existing_nodes.get(aid), slice_id_map.get(node.slice_id)
+            )
             if node.agent_id == "orchestrator":
                 plan = task.audit_plan or {}
                 task.audit_plan = {
@@ -928,6 +927,20 @@ async def sync_pipeline_state(
         ):
             task.completed_at = datetime.now(UTC)
 
+        current_run_id = (task.audit_plan or {}).get("run_id")
+        if current_run_id:
+            run_row = await db.get(AgentTaskRun, current_run_id)
+            if run_row is not None:
+                run_row.status = snapshot.status
+                run_row.outcome = None if snapshot.status == "running" else snapshot.status
+                run_row.source_fingerprint = (task.audit_plan or {}).get("source_fingerprint")
+                run_row.source_revision = (task.audit_plan or {}).get("source_revision")
+                run_row.active_duration_ms = max(
+                    int(run_row.active_duration_ms or 0),
+                    int((task.audit_plan or {}).get("active_duration_ms") or 0),
+                )
+                if snapshot.status != "running":
+                    run_row.finished_at = run_row.finished_at or datetime.now(UTC)
         if checkpoint is not None:
             await _add_checkpoint(db, task, checkpoint)
         await db.commit()
@@ -1205,6 +1218,7 @@ async def load_resume_state(
                 elapsed = max(elapsed, int((task.audit_plan or {}).get("active_duration_ms") or 0))
             root_node["duration_ms"] = max(root_node.get("duration_ms") or 0, elapsed)
         state["budget"] = budget.snapshot()
+        await rehydrate_context_artifacts(db, task_id, state)
         return state
 
 
@@ -1319,14 +1333,41 @@ async def _claim_run(session_factory, task_id, run_id, *, resume, scheduled):
                     AgentTreeNode.task_id == task_id, AgentTreeNode.agent_id == "orchestrator"
                 )
             )
-        task.audit_plan = {
+        identity = worker_identity()
+        plan_values = {
             **plan,
-            **worker_identity(),
+            **identity,
             "run_id": run_id,
             "auto_retry_count": plan.get("auto_retry_count", 0),
             "run_started_at": now.isoformat(),
             "active_duration_ms": int(active or 0),
         }
+        task.audit_plan = plan_values
+        existing_run = await db.get(AgentTaskRun, run_id)
+        if existing_run is None:
+            db.add(
+                AgentTaskRun(
+                    id=run_id,
+                    task_id=task_id,
+                    worker_instance=identity["worker_instance"],
+                    worker_pid=identity["worker_pid"],
+                    status="running",
+                    outcome=None,
+                    source_fingerprint=plan_values.get("source_fingerprint"),
+                    source_revision=plan_values.get("source_revision"),
+                    resume_requested=bool(resume),
+                    auto_retry_count=int(plan_values.get("auto_retry_count") or 0),
+                    active_duration_ms=int(active or 0),
+                    started_at=now,
+                )
+            )
+        else:
+            existing_run.status = "running"
+            existing_run.outcome = None
+            existing_run.finished_at = None
+            existing_run.worker_instance = identity["worker_instance"]
+            existing_run.worker_pid = identity["worker_pid"]
+            existing_run.resume_requested = bool(resume)
         if not resume:
             task.current_phase = "baseline"
         last_sequence = await db.scalar(
@@ -1347,6 +1388,9 @@ async def _pin_source(session_factory, task_id, run_id, fingerprint, resume_stat
             return resume_state, None
         previous = plan.get("source_fingerprint") or (resume_state or {}).get("source_fingerprint")
         task.audit_plan = {**plan, "source_fingerprint": fingerprint}
+        run_row = await db.get(AgentTaskRun, run_id)
+        if run_row is not None:
+            run_row.source_fingerprint = fingerprint
         warning = None
         board = (resume_state or {}).get("blackboard", {})
         unpinned = (
@@ -1409,6 +1453,8 @@ async def _pin_source(session_factory, task_id, run_id, fingerprint, resume_stat
             revision = str(uuid4())
             resume_state.update(source_fingerprint=fingerprint, source_revision=revision)
             task.audit_plan = {**task.audit_plan, "source_revision": revision}
+            if run_row is not None:
+                run_row.source_revision = revision
             await _add_checkpoint(
                 db,
                 task,
@@ -1440,6 +1486,28 @@ async def _authorized_worker_project(
     return project, is_admin
 
 
+async def event_write_is_owned(
+    session_factory: Callable,
+    task_id: str,
+    run_id: str | None,
+    event: RuntimeEvent,
+) -> bool:
+    """Cheap fencing check before buffering an event in the batch journal."""
+    if not run_id or event.event_type in _LIVE_ONLY_EVENTS:
+        return True
+    outcome = (event.payload or {}).get("status")
+    terminal = event.event_type in ("task_complete", "error") and outcome in _STATUS_MAP
+    async with session_factory() as db:
+        status = await db.scalar(
+            select(AgentTask.status).where(*_run_match(task_id, run_id, (AgentTask.status,)))
+        )
+        if status is None:
+            return False
+        if status == AgentTaskStatus.RUNNING:
+            return True
+        return bool(terminal and status == _STATUS_MAP.get(outcome))
+
+
 async def run_v2_task_worker(
     task_id: str,
     session_factory: Callable,
@@ -1465,13 +1533,28 @@ async def run_v2_task_worker(
     # Only the database owner may receive local cancellation or release this slot.
     worker = _running_asyncio_tasks[task_id] = asyncio.current_task()
     cancel_event = _cancel_events[task_id] = asyncio.Event()
+    realtime_publisher = (
+        TaskEventPublisher(get_broker(), task_id) if is_queue_execution_mode() else None
+    )
+
+    async def flush_events(events: list[RuntimeEvent]) -> None:
+        await persist_runtime_events(session_factory, events, run_id=run_id)
+
+    journal = TaskEventJournal(flush_events, on_inactive=cancel_event.set)
 
     async def sink(event: RuntimeEvent) -> None:
-        try:
-            await persist_runtime_event(session_factory, event, run_id=run_id)
-        except _InactiveRun:
+        if journal.failed:
             cancel_event.set()
-            raise
+            raise _InactiveRun
+        if not await event_write_is_owned(session_factory, task_id, run_id, event):
+            cancel_event.set()
+            raise _InactiveRun
+        await journal.add(event)
+        if realtime_publisher is not None:
+            realtime_publisher.enqueue(runtime_event_to_sse_dict(event))
+        if journal.failed:
+            cancel_event.set()
+            raise _InactiveRun
 
     bus = TaskEventBus(task_id, sink=sink, initial_sequence=last_sequence)
     _task_buses[task_id] = bus
@@ -1535,6 +1618,9 @@ async def run_v2_task_worker(
                 # Only the worker knows whether another attempt will be scheduled.
                 snapshot = snapshot.model_copy(update={"status": "running"})
             try:
+                await journal.flush()
+                if journal.failed:
+                    raise _InactiveRun
                 await persist_checkpoint(
                     session_factory, task_id, record, snapshot=snapshot, run_id=run_id
                 )
@@ -1655,11 +1741,20 @@ async def run_v2_task_worker(
                 )
                 resume_state = await load_resume_state(session_factory, task_id)
     except asyncio.CancelledError:
+        try:
+            await journal.flush()
+        except BaseException:
+            pass
         async with session_factory() as db:
             task = await locked_run_task(db, task_id, run_id)
             if task is not None:
                 task.status = AgentTaskStatus.CANCELLED
                 task.completed_at = datetime.now(UTC)
+                run_row = await db.get(AgentTaskRun, run_id)
+                if run_row is not None:
+                    run_row.status = "cancelled"
+                    run_row.outcome = "cancelled"
+                    run_row.finished_at = task.completed_at
                 await db.commit()
         await bus.publish(
             RuntimeEvent(
@@ -1675,6 +1770,10 @@ async def run_v2_task_worker(
         raise
     except Exception as exc:
         logger.exception("v2 audit task %s failed: %s", task_id, exc)
+        try:
+            await journal.flush()
+        except BaseException:
+            pass
         state = await load_resume_state(session_factory, task_id)
         async with session_factory() as db:
             task = await locked_run_task(db, task_id, run_id)
@@ -1683,6 +1782,11 @@ async def run_v2_task_worker(
             task.status = AgentTaskStatus.FAILED
             task.error_message = _clean_pg_value(str(exc)) or type(exc).__name__
             task.completed_at = datetime.now(UTC)
+            run_row = await db.get(AgentTaskRun, run_id)
+            if run_row is not None:
+                run_row.status = "failed"
+                run_row.outcome = "failed"
+                run_row.finished_at = task.completed_at
             if state is not None:
                 state.update(status="failed", error=str(exc) or type(exc).__name__)
                 state["nodes"] = {
@@ -1716,6 +1820,15 @@ async def run_v2_task_worker(
         )
     finally:
         try:
+            await journal.close()
+        except Exception:
+            logger.warning("Could not close event journal for task %s", task_id, exc_info=True)
+        try:
+            if realtime_publisher is not None:
+                await realtime_publisher.close()
+        except Exception:
+            logger.warning("Could not close realtime publisher for task %s", task_id, exc_info=True)
+        try:
             if owned_adapter is not None:
                 await owned_adapter.close()
         except Exception:
@@ -1730,516 +1843,3 @@ async def run_v2_task_worker(
                 _cancel_events.pop(task_id)
             if _running_asyncio_tasks.get(task_id) is worker:
                 _running_asyncio_tasks.pop(task_id)
-
-
-_EVENT_EXPORT_BATCH_SIZE = 250
-
-
-def _activity_log_query(task_id: str, agent_id: str | None):
-    def recorded(key: str):
-        return func.coalesce(
-            func.nullif(AgentEvent.payload[key].as_string(), ""),
-            func.nullif(AgentEvent.event_metadata[key].as_string(), ""),
-        )
-
-    stored_id = func.coalesce(func.nullif(AgentEvent.agent_id, ""), recorded("agent_id"))
-    stored_name = func.coalesce(recorded("agent_name"), recorded("agent"))
-    actor = func.coalesce(stored_id, stored_name)
-    # LiveTrace maps a legacy name to a tree ID only if that name identifies one agent.
-    unique_names = (
-        select(AgentTreeNode.agent_name, func.min(AgentTreeNode.agent_id).label("agent_id"))
-        .where(AgentTreeNode.task_id == task_id)
-        .group_by(AgentTreeNode.agent_name)
-        .having(func.count() == 1)
-        .subquery()
-    )
-    resolved_id = func.coalesce(AgentTreeNode.agent_id, unique_names.c.agent_id, stored_id)
-    query = (
-        select(
-            AgentEvent.sequence,
-            AgentEvent.created_at.label("timestamp"),
-            AgentEvent.event_type,
-            AgentEvent.phase,
-            resolved_id.label("agent_id"),
-            func.coalesce(stored_name, AgentTreeNode.agent_name, unique_names.c.agent_name).label(
-                "agent_name"
-            ),
-            AgentEvent.message,
-            AgentEvent.tool_name,
-            AgentEvent.tool_input,
-            AgentEvent.tool_output,
-            AgentEvent.tool_duration_ms,
-            AgentEvent.tokens_used,
-            AgentEvent.event_metadata.label("metadata"),
-        )
-        .select_from(AgentEvent)
-        .outerjoin(
-            AgentTreeNode, and_(AgentTreeNode.task_id == task_id, AgentTreeNode.agent_id == actor)
-        )
-        .outerjoin(unique_names, unique_names.c.agent_name == actor)
-        .where(AgentEvent.task_id == task_id)
-    )
-    if agent_id is not None:
-        query = query.where(func.coalesce(resolved_id, stored_name) == agent_id)
-    # The count and cursor see the same rows even when a running audit appends events.
-    total = query.with_only_columns(func.count()).correlate(None).scalar_subquery()
-    return query.add_columns(total.label("total_events")).order_by(
-        AgentEvent.sequence.asc(), AgentEvent.id.asc()
-    )
-
-
-def _backticks(text: str, minimum: int) -> str:
-    longest = max((len(match[0]) for match in re.finditer(r"`+", text)), default=0)
-    return "`" * max(minimum, longest + 1)
-
-
-def _log_inline(value: Any) -> str:
-    if value is None or value == "":
-        return "—"
-    text = " ".join(str(value).splitlines())
-    fence = _backticks(text, 1)
-    pad = " " if text.startswith("`") or text.endswith("`") else ""
-    return f"{fence}{pad}{text}{pad}{fence}"
-
-
-def _markdown_log_event(event: dict[str, Any]) -> str:
-    agent = _log_inline(event["agent_name"] or event["agent_id"])
-    if event["agent_id"] and event["agent_name"] and event["agent_name"] != event["agent_id"]:
-        agent += f" ({_log_inline(event['agent_id'])})"
-    lines = [
-        f"\n## Event #{event['sequence']} — {_log_inline(event['event_type'])}\n",
-        f"- Timestamp: {_log_inline(event['timestamp'])}",
-        f"- Phase: {_log_inline(event['phase'])}",
-        f"- Agent: {agent}",
-    ]
-    if event["tool_name"] is not None:
-        lines.append(f"- Tool: {_log_inline(event['tool_name'])}")
-    if event["tool_duration_ms"] is not None:
-        lines.append(f"- Duration: {event['tool_duration_ms']} ms")
-    if event["tokens_used"] is not None:
-        lines.append(f"- Tokens used: {event['tokens_used']}")
-    for field, label in (
-        ("message", "Message"),
-        ("tool_input", "Tool input"),
-        ("tool_output", "Tool output"),
-        ("metadata", "Metadata"),
-    ):
-        value = event[field]
-        if value is not None:
-            is_text = isinstance(value, str)
-            content = value if is_text else json.dumps(value, ensure_ascii=False, indent=2)
-            fence = _backticks(content, 3)
-            lines.extend(
-                ["", f"**{label}**", "", fence + ("text" if is_text else "json"), content, fence]
-            )
-    return "\n".join(lines) + "\n"
-
-
-async def stream_activity_log(
-    db: AsyncSession,
-    task: AgentTask,
-    format: Literal["json", "markdown"],
-    agent_id: str | None,
-) -> AsyncIterator[str]:
-    query = _activity_log_query(task.id, agent_id).execution_options(
-        yield_per=_EVENT_EXPORT_BATCH_SIZE
-    )
-    rows = (await db.stream(query)).mappings()
-    try:
-        row = await anext(rows, None)
-        metadata = redact_log_value(
-            {
-                "task_id": task.id,
-                "task_status": task.status,
-                "exported_at": datetime.now(UTC).isoformat(),
-                "filter_agent_id": agent_id,
-                "total_events": row["total_events"] if row else 0,
-            }
-        )
-        if format == "json":
-            yield '{"metadata": ' + json.dumps(metadata, ensure_ascii=False) + ', "events": ['
-        else:
-            yield (
-                "# QZAUDIT Activity Log\n\n"
-                f"- Task ID: {_log_inline(metadata['task_id'])}\n"
-                f"- Status: {_log_inline(metadata['task_status'])}\n"
-                f"- Exported at: {_log_inline(metadata['exported_at'])}\n"
-                f"- Agent filter: {_log_inline(metadata['filter_agent_id']) if agent_id is not None else 'All agents'}\n"
-                f"- Total events: {metadata['total_events']}\n"
-            )
-        separator = "\n"
-        while row is not None:
-            event = dict(row)
-            del event["total_events"]
-            timestamp = event["timestamp"]
-            if timestamp is not None:
-                event["timestamp"] = (
-                    timestamp if timestamp.tzinfo else timestamp.replace(tzinfo=UTC)
-                ).isoformat()
-            event = redact_log_value(event)
-            if format == "json":
-                yield separator + json.dumps(event, ensure_ascii=False)
-                separator = ",\n"
-            else:
-                yield _markdown_log_event(event)
-            row = await anext(rows, None)
-        if format == "json":
-            yield "\n]}\n"
-    finally:
-        await rows.close()
-
-
-def build_json_report(
-    task: AgentTask, project_name: str, findings: list[AgentFinding]
-) -> dict[str, Any]:
-    """Build structured JSON audit report covering both v2 evidence chains and legacy v1 rows."""
-    active = [f for f in findings if f.critic_verdict != CriticVerdict.REJECTED_FP]
-    rejected = [f for f in findings if f.critic_verdict == CriticVerdict.REJECTED_FP]
-    duration = (
-        int((task.completed_at - task.started_at).total_seconds())
-        if task.completed_at and task.started_at
-        else None
-    )
-
-    def norm_sev(sev: str | None) -> str:
-        return (sev or "").strip().lower()
-
-    return {
-        "report_metadata": {
-            "task_id": task.id,
-            "project_id": task.project_id,
-            "project_name": project_name,
-            "engine_version": task.engine_version or "v1",
-            "engine_mode": task.engine_mode or "standard",
-            "audit_profile": task.audit_profile or "standard",
-            "generated_at": datetime.now(UTC).isoformat(),
-            "task_status": task.status,
-            "task_note": task.error_message,
-            "duration_seconds": duration,
-        },
-        "summary": {
-            "security_score": task.security_score,
-            "total_files_analyzed": task.analyzed_files or 0,
-            "total_findings": len(active),
-            "verified_findings": sum(1 for f in active if f.is_verified),
-            "findings_rejected_fp": len(rejected),
-            "slices_total": task.slices_total or 0,
-            "slices_completed": task.slices_completed or 0,
-            "signals_total": task.signals_total or 0,
-            "signals_triaged": task.signals_triaged or 0,
-            "severity_distribution": {
-                "critical": sum(1 for f in active if norm_sev(f.severity) == "critical"),
-                "high": sum(1 for f in active if norm_sev(f.severity) == "high"),
-                "medium": sum(1 for f in active if norm_sev(f.severity) == "medium"),
-                "low": sum(1 for f in active if norm_sev(f.severity) == "low"),
-            },
-            "agent_metrics": {
-                "total_iterations": task.total_iterations or 0,
-                "tool_calls": task.tool_calls_count or 0,
-                "tokens_used": task.tokens_used or 0,
-                "tokens_prompt": task.tokens_prompt or 0,
-                "tokens_completion": task.tokens_completion or 0,
-                "tokens_cached": task.tokens_cached or 0,
-                "estimated_cost_usd": task.estimated_cost_usd,
-            },
-        },
-        "findings": [
-            {
-                "id": f.id,
-                "title": f.title,
-                "severity": f.severity,
-                "original_severity": f.original_severity,
-                "vulnerability_type": f.vulnerability_type,
-                "cwe_id": f.cwe_id,
-                "description": f.description,
-                "file_path": f.file_path,
-                "line_start": f.line_start,
-                "line_end": f.line_end,
-                "code_snippet": f.code_snippet,
-                "status": f.status,
-                "is_verified": bool(f.is_verified),
-                "verification_tier": f.verification_tier,
-                "hard_gate_passed": f.hard_gate_passed,
-                "critic_verdict": f.critic_verdict,
-                "critic_confidence": f.critic_confidence,
-                "critic_reasoning": f.critic_reasoning,
-                "evidence_chain": f.evidence_chain or [],
-                "attack_preconditions": f.attack_preconditions,
-                "suggestion": f.suggestion,
-                "fix_code": f.fix_code,
-            }
-            for f in active
-        ],
-    }
-
-
-def _markdown_cell(value: object) -> str:
-    """Keep values inside a GFM table row without breaking columns or line structure."""
-    text = "" if value is None else str(value)
-    text = re.sub(r"\s*\r?\n\s*", " ", text).strip()
-    return text.replace("\\", "\\\\").replace("|", "\\|")
-
-
-def _markdown_line(value: object) -> str:
-    """Keep headings and metadata labels on a single readable line."""
-    return re.sub(r"\s+", " ", "" if value is None else str(value)).strip()
-
-
-def _markdown_inline_code(value: object, *, in_table: bool = False) -> str:
-    """Wrap inline code safely, including values containing pipes or backticks."""
-    text = _markdown_line(value)
-    if in_table:
-        text = text.replace("|", "\\|")
-    longest_run = max((len(match.group(0)) for match in re.finditer(r"`+", text)), default=0)
-    fence = "`" * max(1, longest_run + 1)
-    padding = " " if text.startswith("`") or text.endswith("`") else ""
-    return f"{fence}{padding}{text}{padding}{fence}"
-
-
-def _markdown_code(value: object, language: str = "") -> str:
-    """Choose a fence longer than any backtick run in the code sample."""
-    code = "" if value is None else str(value)
-    longest_run = max((len(match.group(0)) for match in re.finditer(r"`+", code)), default=0)
-    fence = "`" * max(3, longest_run + 1)
-    return f"{fence}{language}\n{code}\n{fence}"
-
-
-def _markdown_ratio(value: int, total: int) -> str:
-    if total <= 0:
-        return f"{value}/{total}"
-    return f"{value}/{total} ({round(value * 100 / total)}%)"
-
-
-def build_markdown_report(
-    task: AgentTask, project_name: str, findings: list[AgentFinding], *, locale: str = "zh"
-) -> str:
-    """Build a presentation-friendly Markdown audit report with evidence chains."""
-    t = ReportLocale(locale)
-    scope = (
-        t("定向深扫", "Targeted Scan")
-        if task.target_files
-        else t("全仓深扫", "Full Repository Scan")
-    )
-    active = [f for f in findings if f.critic_verdict != CriticVerdict.REJECTED_FP]
-    rejected_count = sum(1 for f in findings if f.critic_verdict == CriticVerdict.REJECTED_FP)
-    verified_count = sum(1 for f in active if f.is_verified)
-    severity_order = ("critical", "high", "medium", "low")
-    severity_counts = {
-        severity: sum(1 for finding in active if (finding.severity or "").lower() == severity)
-        for severity in severity_order
-    }
-    other_findings = len(active) - sum(severity_counts.values())
-    total = len(active)
-    score = (
-        f"{task.security_score:g}" if task.security_score is not None else t("未评分", "Not scored")
-    )
-    generated_at = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
-    engine_mode = task.engine_mode or "standard"
-    severity_labels = {
-        "critical": t("严重", "Critical"),
-        "high": t("高危", "High"),
-        "medium": t("中危", "Medium"),
-        "low": t("低危", "Low"),
-        "info": t("提示", "Info"),
-    }
-    verdict_labels = {
-        CriticVerdict.ACCEPTED: t("接受", "Accepted"),
-        CriticVerdict.DOWNGRADED: t("降级", "Downgraded"),
-        CriticVerdict.REJECTED_FP: t("已拦截", "Filtered"),
-    }
-
-    if total:
-        conclusion = t(
-            "本次审计识别出 **{total}** 个有效漏洞，其中 **{verified}** 个已完成验证；"
-            "Critic 在候选阶段拦截了 **{rejected}** 个不可复现项。",
-            "This audit identified **{total}** active findings, with **{verified}** verified; "
-            "the Critic filtered **{rejected}** candidates before they became findings.",
-        ).format(total=total, verified=verified_count, rejected=rejected_count)
-    elif (task.slices_completed or 0) == 0 and (task.slices_total or 0) > 0:
-        conclusion = t(
-            "本次审计未能完成任何切片，请检查 Token 预算或任务提示；当前不能据此作出漏洞结论。",
-            "No slices were completed. Check the token budget or task note; "
-            "the current run does not support a vulnerability conclusion.",
-        )
-    else:
-        conclusion = t(
-            "本次审计未发现有效安全漏洞。",
-            "No active security findings were identified in this audit.",
-        )
-
-    lines = [
-        f"# QZAUDIT {t('安全审计报告', 'Security Audit Report')} — {_markdown_line(project_name)}",
-        "",
-        f"## {t('报告信息', 'Report Information')}",
-        "",
-        f"| {t('字段', 'Field')} | {t('内容', 'Value')} |",
-        "| --- | --- |",
-        f"| {t('任务 ID', 'Task ID')} | {_markdown_inline_code(task.id, in_table=True)} |",
-        f"| {t('引擎版本', 'Engine Version')} | {_markdown_inline_code(task.engine_version or 'v1', in_table=True)} |",
-        f"| {t('审计模式', 'Audit Mode')} | {_markdown_inline_code(f'{engine_mode} / {scope}', in_table=True)} |",
-        f"| {t('任务状态', 'Task Status')} | {_markdown_inline_code(task.status, in_table=True)} |",
-        f"| {t('分析文件', 'Files Analyzed')} | {task.analyzed_files or 0} / {task.total_files or 0} |",
-        f"| {t('报告生成时间', 'Report Generated')} | {generated_at} |",
-    ]
-    if task.error_message:
-        lines.append(f"| {t('任务提示', 'Task Note')} | {_markdown_cell(task.error_message)} |")
-
-    lines.extend(
-        [
-            "",
-            f"## {t('执行摘要', 'Execution Summary')}",
-            "",
-            f"> **{t('审计结论', 'Audit Conclusion')}**: {conclusion}",
-            "",
-            f"| {t('指标', 'Metric')} | {t('结果', 'Result')} |",
-            "| --- | --- |",
-            f"| {t('安全评分', 'Security Score')} | {score} |",
-            f"| {t('有效漏洞数', 'Active Findings')} | {total} |",
-            f"| {t('已验证漏洞', 'Verified Findings')} | {_markdown_ratio(verified_count, total)} |",
-            f"| {t('Critic 拦截项', 'Critic Filtered')} | {rejected_count} |",
-            f"| {t('切片覆盖率', 'Slice Coverage')} | {_markdown_ratio(task.slices_completed or 0, task.slices_total or 0)} |",
-            f"| {t('SAST 信号处理', 'SAST Signal Triage')} | {_markdown_ratio(task.signals_triaged or 0, task.signals_total or 0)} |",
-            "",
-            f"## {t('严重程度分布', 'Severity Distribution')}",
-            "",
-            f"| {t('严重程度', 'Severity')} | {t('数量', 'Count')} |",
-            "| --- | ---: |",
-            f"| {severity_labels['critical']} | {severity_counts['critical']} |",
-            f"| {severity_labels['high']} | {severity_counts['high']} |",
-            f"| {severity_labels['medium']} | {severity_counts['medium']} |",
-            f"| {severity_labels['low']} | {severity_counts['low']} |",
-        ]
-    )
-    if other_findings:
-        lines.append(f"| {t('其他', 'Other')} | {other_findings} |")
-
-    if active:
-        lines.extend(["", f"## {t('发现总览', 'Findings Overview')}", ""])
-        lines.extend(
-            [
-                f"| # | {t('严重度', 'Severity')} | {t('发现', 'Finding')} | {t('主位置', 'Primary Location')} | {t('验证级别', 'Verification Tier')} | {t('Critic 裁决', 'Critic Verdict')} |",
-                "| ---: | --- | --- | --- | --- | --- |",
-            ]
-        )
-        for idx, finding in enumerate(active, start=1):
-            severity = (finding.severity or "low").lower()
-            severity_label = severity_labels.get(severity, severity.upper())
-            location = (
-                f"{finding.file_path}:{finding.line_start}"
-                if finding.file_path and finding.line_start
-                else (finding.file_path or "N/A")
-            )
-            verdict = finding.critic_verdict or "N/A"
-            verdict_label = verdict_labels.get(verdict)
-            if verdict_label is None:
-                verdict_label = (
-                    _markdown_inline_code(verdict, in_table=True) if verdict != "N/A" else verdict
-                )
-            lines.append(
-                "| {idx} | {severity} | {title} | {location} | {tier} | {verdict} |".format(
-                    idx=idx,
-                    severity=severity_label,
-                    title=_markdown_cell(finding.title),
-                    location=_markdown_inline_code(location, in_table=True),
-                    tier=_markdown_inline_code(
-                        finding.verification_tier or "unverified", in_table=True
-                    ),
-                    verdict=verdict_label,
-                )
-            )
-        lines.append("")
-
-    lines.extend([f"## {t('漏洞明细', 'Finding Details')}", ""])
-    if not active:
-        lines.append(
-            t(
-                "本次报告没有需要展开的有效漏洞。",
-                "No active findings require detail in this report.",
-            )
-        )
-        return "\n".join(lines) + "\n"
-
-    for idx, finding in enumerate(active, start=1):
-        if idx > 1:
-            lines.extend(["---", ""])
-        severity = (finding.severity or "low").lower()
-        severity_label = severity_labels.get(severity, severity.upper())
-        severity_token = f"[{severity.upper()}]"
-        location = (
-            f"{finding.file_path}:{finding.line_start}"
-            if finding.file_path and finding.line_start
-            else (finding.file_path or "N/A")
-        )
-        verdict = finding.critic_verdict or "N/A"
-        verdict_label = verdict_labels.get(verdict)
-        if verdict_label:
-            verdict_display = f"{verdict_label} ({_markdown_inline_code(verdict)})"
-        elif verdict != "N/A":
-            verdict_display = _markdown_inline_code(verdict)
-        else:
-            verdict_display = verdict
-        lines.extend(
-            [
-                f"### {idx}. {severity_token} {_markdown_line(finding.title)}",
-                "",
-                f"- **{t('严重程度', 'Severity')}**: {severity_label}",
-                f"- **{t('类型 / CWE', 'Type / CWE')}**: "
-                f"{_markdown_inline_code(finding.vulnerability_type)}"
-                + (f" ({_markdown_inline_code(finding.cwe_id)})" if finding.cwe_id else ""),
-                f"- **{t('主位置', 'Primary Location')}**: {_markdown_inline_code(location)}",
-                f"- **{t('验证级别', 'Verification Tier')}**: "
-                f"{_markdown_inline_code(finding.verification_tier or 'unverified')}",
-                f"- **{t('Critic 裁决', 'Critic Verdict')}**: {verdict_display}",
-            ]
-        )
-        if finding.critic_confidence is not None:
-            confidence = max(0.0, min(1.0, finding.critic_confidence))
-            lines.append(f"- **{t('Critic 置信度', 'Critic Confidence')}**: {confidence:.0%}")
-        lines.append("")
-
-        if finding.description:
-            lines.extend([f"#### {t('漏洞说明', 'Description')}", "", str(finding.description), ""])
-        if finding.critic_reasoning:
-            lines.extend(
-                [
-                    f"#### {t('红蓝对抗审查结论', 'Adversarial Review')}",
-                    "",
-                    str(finding.critic_reasoning),
-                    "",
-                ]
-            )
-        chain = finding.evidence_chain or []
-        if chain:
-            lines.extend([f"#### {t('跨文件证据链', 'Cross-File Evidence Chain')}", ""])
-            for step in chain:
-                step_num = step.get("step", "")
-                role = _markdown_line(step.get("role", "propagator"))
-                spath = _markdown_line(step.get("file_path", ""))
-                sline = _markdown_line(step.get("line_start", ""))
-                location = f"{spath}:{sline}" if sline else spath
-                symbol = _markdown_inline_code(step["symbol"]) if step.get("symbol") else ""
-                sym = f" · {symbol}" if symbol else ""
-                explanation = _markdown_line(step.get("explanation", ""))
-                detail = f" — {explanation}" if explanation else ""
-                lines.append(
-                    f"{step_num}. **[{role}]** {_markdown_inline_code(location)}{sym}{detail}"
-                )
-                if step.get("code_snippet"):
-                    lines.extend(["", _markdown_code(step["code_snippet"]), ""])
-            if lines[-1] != "":
-                lines.append("")
-        elif finding.code_snippet:
-            lines.extend([_markdown_code(finding.code_snippet), ""])
-        if finding.suggestion:
-            lines.extend([f"#### {t('修复建议', 'Remediation')}", "", str(finding.suggestion), ""])
-        if finding.fix_code:
-            lines.extend(
-                [
-                    f"#### {t('修复补丁', 'Patch')}",
-                    "",
-                    _markdown_code(finding.fix_code, "diff"),
-                    "",
-                ]
-            )
-
-    return "\n".join(lines).rstrip() + "\n"

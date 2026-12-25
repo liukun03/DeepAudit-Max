@@ -4,7 +4,7 @@ import { ArrowRight, Check, Clock3, Coins, Layers3, ListChecks, ShieldCheck } fr
 import { uiLocale } from "@/i18n";
 import type { AgentFinding, AgentTask } from "@/shared/api/agentTasks";
 import { cn, formatCny, formatNumber, formatTokenCount } from "@/shared/utils/utils";
-import { auditTokens, elapsedTime, findingGroup, isV2Task, percent, phaseLabel, phases, severityLabels } from "../workbench";
+import { auditTokens, elapsedTime, findingGroup, isFileScanTask, isV2Task, percent, phaseLabel, phases, severityLabels } from "../workbench";
 import { isTaskRunning } from "../utils";
 import { SEVERITY_COLORS } from "../constants";
 
@@ -29,6 +29,7 @@ export function StatsPanel({ task, findings, onFindings }: { task: AgentTask; fi
   const locale = uiLocale();
   const [now, setNow] = useState(Date.now);
   const v2 = isV2Task(task);
+  const fileScan = isFileScanTask(task);
   const running = v2 && isTaskRunning(task.status);
   useEffect(() => {
     if (!running) return;
@@ -68,12 +69,13 @@ export function StatsPanel({ task, findings, onFindings }: { task: AgentTask; fi
       </div>
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-1">
-          <span className="truncate text-xs font-semibold">{index >= 0 ? translate(phases[index][1]) : phaseLabel(task.current_phase) || translate("common:auditProgress")}</span>
+          <span className="truncate text-xs font-semibold">{fileScan ? translate("agent:fileScanProgress") : index >= 0 ? translate(phases[index][1]) : phaseLabel(task.current_phase) || translate("common:auditProgress")}</span>
           {task.security_score != null && <span className="inline-flex shrink-0 items-center gap-1 rounded border border-primary/30 bg-primary/10 px-1.5 text-[10px] text-primary">
             <ShieldCheck className="size-3" />{translate("common:securityScore")} {task.security_score}
           </span>}
         </div>
-        {v2 && <>
+        {fileScan && <span className="block text-[10px] text-muted-foreground">{translate("agent:fileScanFilesScanned", { scanned: task.analyzed_files ?? 0, total: task.total_files ?? 0 })}</span>}
+        {v2 && !fileScan && <>
           <ol aria-label={translate("agent:auditPhase")} className="my-1 flex items-center gap-1">
             {phases.map(([key, labelKey], position) => {
               const done = task.status === "completed" || position < index;
@@ -90,10 +92,13 @@ export function StatsPanel({ task, findings, onFindings }: { task: AgentTask; fi
       </div>
     </div>
     <div className="grid grid-cols-2 gap-1.5">
-      {v2 && <>
+      {v2 && !fileScan && <>
         <Metric icon={<Layers3 size={12} />} label={translate("agent:sliceCoverage")} value={percent(task.slices_completed, task.slices_total)}>{task.slices_completed} / {task.slices_total}</Metric>
         <Metric icon={<ListChecks size={12} />} label={translate("agent:sastSignalTriageRate")} value={percent(task.signals_triaged, task.signals_total)}>{task.signals_triaged} / {task.signals_total}</Metric>
       </>}
+      {fileScan && <Metric icon={<Layers3 size={12} />} label={translate("agent:fileScanFiles")}>
+        {task.analyzed_files ?? 0} / {task.total_files ?? 0}
+      </Metric>}
       <Metric icon={<Coins size={12} />} label={translate("agent:tokenUsage")}>
         <span title={tokenTitle}>{formatTokenCount(tokenCount, locale)}</span>
       </Metric>
@@ -101,9 +106,9 @@ export function StatsPanel({ task, findings, onFindings }: { task: AgentTask; fi
     </div>
     <button type="button" onClick={onFindings} aria-label={translate("agent:viewVulnerabilitiesAndEvidenceChainsBySeverity")} className="block w-full space-y-1.5 rounded-lg border border-rose-500/25 bg-rose-500/5 p-2 text-left font-mono hover:border-rose-500/50">
       <span className="flex items-center justify-between gap-1 text-[11px]">
-        <strong>{translate("agent:findings")} {task.findings_count}</strong>
-        <span className="text-muted-foreground">{v2 ? translate("agent:confirmed") : translate("agent:verifiedInLegacyAudit")} {confirmed ?? task.verified_count}</span>
-        {v2 && <span className="text-cyan-700 dark:text-cyan-300">{translate("agent:criticRejectedFalsePositives")} {task.findings_rejected_fp}</span>}<ArrowRight className="size-3" />
+        <strong>{fileScan ? translate("agent:scanFindingsCount", { count: task.findings_count }) : <>{translate("agent:findings")} {task.findings_count}</>}</strong>
+        {!fileScan && <span className="text-muted-foreground">{v2 ? translate("agent:confirmed") : translate("agent:verifiedInLegacyAudit")} {confirmed ?? task.verified_count}</span>}
+        {v2 && !fileScan && <span className="text-cyan-700 dark:text-cyan-300">{translate("agent:criticRejectedFalsePositives")} {task.findings_rejected_fp}</span>}<ArrowRight className="size-3" />
       </span>
       <span aria-hidden="true" className="flex h-1 overflow-hidden rounded-full bg-muted">
         {severities.filter(s => s.count > 0).map(s => <span key={s.key} className={s.color} style={{ flex: s.count }} />)}

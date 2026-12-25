@@ -281,6 +281,7 @@ async def test_prompt_template(
     from app.services.llm.service import LLMService
 
     start_time = time.time()
+    llm_service = None
 
     try:
         # 指定配置时使用对应配置，否则回退到默认配置或旧版单配置
@@ -316,6 +317,12 @@ async def test_prompt_template(
             error=str(e),
             execution_time=round(execution_time, 2),
         )
+    finally:
+        if llm_service is not None:
+            try:
+                await llm_service.close()
+            except Exception:
+                pass
 
 
 @router.post("/{template_id}/set-default")

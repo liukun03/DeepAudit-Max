@@ -16,10 +16,9 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { formatTitle } from "../utils";
-import { compactMarkdown, DEFAULT_EXPORT_OPTIONS, filteredReportMarkdown, serializeReportJson, type ExportOptions } from "../reportExport";
+import { DEFAULT_EXPORT_OPTIONS, type ExportOptions } from "../reportExport";
 import {
   countHtmlReportMatches,
-  generateHtmlReport,
   highlightHtmlReport,
 } from "../reportHtml";
 import ReportMarkdownPreview from "./ReportMarkdownPreview";
@@ -577,7 +576,6 @@ export const ReportExportDialog = memo(function ReportExportDialog({
 
   // 预览缓存
   const previewCache = useRef<Map<string, string>>(new Map());
-  const reportSources = useRef(new Map<string, unknown>());
   const previewRequest = useRef(0);
   const cacheKey = JSON.stringify([task?.id, activeFormat, uiLocale(), exportOptions]);
   const preview = loadedPreview.key === cacheKey ? loadedPreview : { content: "", loading: true, error: null };
@@ -597,7 +595,6 @@ export const ReportExportDialog = memo(function ReportExportDialog({
     if (!task) return;
     const request = ++previewRequest.current;
     if (forceRefresh) {
-      reportSources.current.clear();
       previewCache.current.clear();
     }
     const cached = previewCache.current.get(cacheKey);
@@ -608,29 +605,31 @@ export const ReportExportDialog = memo(function ReportExportDialog({
 
     setPreview({ key: cacheKey, content: "", loading: true, error: null });
     try {
-      const filtered = !exportOptions.includeCodeSnippets || !exportOptions.includeMetadata || !exportOptions.includeRemediation;
-      const format = activeFormat === "json" || filtered ? "json" : "markdown";
-      const sourceKey = JSON.stringify([task.id, format, uiLocale()]);
-      let data = reportSources.current.get(sourceKey);
-      if (data === undefined) {
-        const response = await apiClient.get(`/agent-tasks/${task.id}/report`, {
-          params: { format, locale: uiLocale() }, responseType: format === "json" ? "json" : "text",
-        });
-        if (request !== previewRequest.current) return;
-        data = response.data;
-        reportSources.current.set(sourceKey, data);
-      }
-      const source = format === "json" ? serializeReportJson(data, exportOptions) : data;
-      if (typeof source !== "string") throw new Error("Invalid report content");
-      let content = source;
-      if (activeFormat !== "json") {
-        if (filtered) content = filteredReportMarkdown(content);
-        if (exportOptions.compactMode) content = compactMarkdown(content);
-        if (activeFormat === "html") {
-          content = generateHtmlReport(content, task, exportOptions, translate, uiLocale());
-        }
-      }
+      // The backend renders every format from the same canonical report document and
+      // applies the selected export options consistently (code/remediation/metadata/compact).
+      const params = {
+        format: activeFormat,
+        locale: uiLocale(),
+        include_code_snippets: exportOptions.includeCodeSnippets,
+        include_remediation: exportOptions.includeRemediation,
+        include_metadata: exportOptions.includeMetadata,
+        compact: exportOptions.compactMode,
+      };
+      const response = await apiClient.get(`/agent-tasks/${task.id}/report`, {
+        params,
+        responseType: activeFormat === "json" ? "json" : "text",
+      });
       if (request !== previewRequest.current) return;
+      const data = response.data;
+      let content: string;
+      if (activeFormat === "json") {
+        content = typeof data === "string"
+          ? data
+          : JSON.stringify(data, null, exportOptions.compactMode ? undefined : 2);
+      } else {
+        content = typeof data === "string" ? data : String(data ?? "");
+      }
+      if (!content) throw new Error("Invalid report content");
       previewCache.current.set(cacheKey, content);
       setPreview({ key: cacheKey, content, loading: false, error: null });
     } catch {
@@ -651,7 +650,6 @@ export const ReportExportDialog = memo(function ReportExportDialog({
   // 清除缓存当对话框关闭时
   useEffect(() => {
     if (!open) {
-      reportSources.current.clear();
       previewCache.current.clear();
       setPreview({ key: "", content: "", loading: false, error: null });
       setSearchQuery("");

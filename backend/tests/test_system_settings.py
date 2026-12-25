@@ -5,7 +5,7 @@ import json
 import pytest
 from app.core import security
 from app.core.security import create_access_token
-from app.models import AuditTask, InstantAnalysis, Project, SystemSetting, User
+from app.models import AgentTask, InstantAnalysis, Project, SystemSetting, User
 from app.services.llm import types
 from app.services.llm.types import trusted_model_endpoint
 from app.services.system_settings import (
@@ -358,11 +358,10 @@ async def test_database_health_is_admin_only_and_global_while_personal_data_stay
             [
                 Project(id="member-project", name="Member", owner_id="member"),
                 Project(id="owner-project", name="Owner", owner_id="owner"),
-                AuditTask(
+                AgentTask(
                     id="member-task",
                     project_id="member-project",
                     created_by="member",
-                    task_type="repository",
                 ),
                 InstantAnalysis(user_id="owner", language="python"),
             ]

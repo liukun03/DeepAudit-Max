@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } 
 import userEvent from "@testing-library/user-event";
 import { Suspense } from "react";
 import { MemoryRouter, Route, Routes, useRoutes } from "react-router-dom";
+import { toast } from "sonner";
 import routes from "@/app/routes";
 import i18n from "@/i18n";
 import * as api from "@/shared/api/agentTasks";
@@ -153,6 +154,21 @@ const renderTask = () => render(<MemoryRouter initialEntries={["/agent-audit/tas
   <Routes><Route path="/agent-audit/:taskId" element={<AgentAuditPage />} /></Routes>
 </MemoryRouter>);
 
+const fileScanTask = (overrides: Partial<api.AgentTask> = {}) => task({
+  analysis_mode: "file_scan",
+  task_type: "file_scan",
+  slices_total: 3,
+  slices_completed: 2,
+  signals_total: 0,
+  signals_triaged: 0,
+  findings_rejected_fp: 0,
+  analyzed_files: 2,
+  total_files: 3,
+  findings_count: 1,
+  verified_count: 0,
+  ...overrides,
+});
+
 function recorded(sequence: number, message: string, fields: Partial<api.AgentEvent> = {}): api.AgentEvent {
   return { id: String(sequence), task_id: "task", event_type: "info", phase: null, sequence, message,
     tool_name: null, tool_duration_ms: null, finding_id: null, timestamp: "2026-01-01T00:00:00Z", ...fields };
@@ -183,6 +199,131 @@ describe("workbench route", () => {
     renderTask();
 
     expect(await screen.findByText(/¥0\.072/)).toBeVisible();
+  });
+
+  it("shows file scan progress as files and only loads file scan resources", async () => {
+    vi.mocked(api.getAgentTask).mockResolvedValue(fileScanTask());
+    vi.mocked(api.getAgentSlices).mockResolvedValue([
+      { id: "a", task_id: "task", slice_key: "src/a.ts", slice_type: "file_scan", title: "src/a.ts", priority: "P0",
+        target_files: ["src/a.ts"], entry_points: [], signal_ids: [], status: "completed", assigned_agent_id: null,
+        findings_count: 2, duration_ms: 100 },
+      { id: "b", task_id: "task", slice_key: "src/b.ts", slice_type: "file_scan", title: "src/b.ts", priority: "P1",
+        target_files: ["src/b.ts"], entry_points: [], signal_ids: [], status: "running", assigned_agent_id: null,
+        findings_count: 0, duration_ms: null },
+    ]);
+    renderTask();
+
+    expect(await screen.findByRole("heading", { name: "文件与扫描进度" })).toBeVisible();
+    expect(await screen.findByText("src/a.ts")).toBeVisible();
+    expect(screen.getByText("src/b.ts")).toBeVisible();
+    expect(screen.getAllByText("已完成").length).toBeGreaterThan(0);
+    expect(screen.getByText("2 发现")).toBeVisible();
+    expect(screen.queryByText("P0")).toBeNull();
+    expect(screen.queryByRole("tab", { name: "审计切片" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "Agent 执行树" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "攻击面与安全黑板" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "SAST 信号消化池" })).toBeNull();
+    expect(api.getAgentTree).not.toHaveBeenCalled();
+    expect(api.getAgentSignals).not.toHaveBeenCalled();
+    expect(api.getAgentBlackboard).not.toHaveBeenCalled();
+  });
+
+  it("shows a file-specific empty state before any file slice exists", async () => {
+    vi.mocked(api.getAgentTask).mockResolvedValue(fileScanTask({ slices_total: 0, slices_completed: 0, analyzed_files: 0 }));
+    renderTask();
+
+    expect(await screen.findByText("暂无已扫描文件")).toBeVisible();
+  });
+
+  it("presents file scan findings as scan findings with remediation instead of Critic verification", async () => {
+    vi.mocked(api.getAgentTask).mockResolvedValue(fileScanTask());
+    vi.mocked(api.getAgentFindings).mockResolvedValue([finding({
+      verification_tier: "unverified",
+      critic_verdict: null,
+      description: "缺少边界检查",
+      fix_description: "补充输入校验",
+      fix_code: "+if (!input) return;",
+    })]);
+    renderTask();
+
+    await userEvent.click(await screen.findByRole("tab", { name: "漏洞与证据链" }));
+    expect(await screen.findByRole("button", { name: /扫描发现.*1/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("缺少边界检查")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "修复建议与人工处置" })).toBeVisible();
+    expect(screen.getByText("补充输入校验")).toBeVisible();
+    expect(screen.queryByText("待验证")).toBeNull();
+    expect(screen.queryByText("待审查")).toBeNull();
+    expect(screen.queryByText("验证与修复")).toBeNull();
+    expect(screen.queryByText("Critic 审查")).toBeNull();
+    expect(screen.getByRole("button", { name: "确认漏洞" })).toBeEnabled();
+    expect(screen.getByText("扫描发现 1")).toBeVisible();
+    expect(screen.queryByText("已确证 0")).toBeNull();
+  });
+
+  it.each([
+    ["success", "已重新开始扫描"],
+    ["failure", "重新扫描失败"],
+  ] as const)("reports file scan rescan %s feedback", async (outcome, message) => {
+    vi.mocked(api.getAgentTask).mockResolvedValue(fileScanTask({ status: "failed", error_message: "last failure" }));
+    const notify = outcome === "success"
+      ? vi.spyOn(toast, "success").mockReturnValue("rescan-ok")
+      : vi.spyOn(toast, "error").mockReturnValue("rescan-error");
+    vi.mocked(api.resumeAgentTask).mockImplementation(async () => {
+      if (outcome === "failure") throw new Error("offline");
+      return { message: "ok", task_id: "task" };
+    });
+    renderTask();
+
+    await userEvent.click(await screen.findByRole("button", { name: "重新扫描" }));
+    await waitFor(() => expect(notify).toHaveBeenCalledWith(message));
+    expect(api.resumeAgentTask).toHaveBeenCalledWith("task");
+  });
+
+  it("refreshes file scan slices and findings when per-file progress arrives", async () => {
+    vi.mocked(api.getAgentTask).mockResolvedValue(fileScanTask({ status: "running", completed_at: null }));
+    vi.mocked(api.streamAgentEvents).mockImplementation(async function* (_id, _after, signal, onOpen) {
+      onOpen?.();
+      yield recorded(1, "Scanned src/a.ts: 2 issue(s)", {
+        event_type: "progress", agent_id: "orchestrator", payload: { file: "src/a.ts", issues: 2 },
+      });
+      await new Promise(resolve => signal?.addEventListener("abort", resolve, { once: true }));
+    });
+    renderHook(() => useAgentAuditState("task"));
+
+    await waitFor(() => {
+      expect(api.getAgentTask).toHaveBeenCalledTimes(2);
+      expect(api.getAgentSlices).toHaveBeenCalledTimes(2);
+      expect(api.getAgentFindings).toHaveBeenCalledTimes(2);
+    }, { timeout: 2_000 });
+    expect(api.getAgentTree).not.toHaveBeenCalled();
+    expect(api.getAgentSignals).not.toHaveBeenCalled();
+    expect(api.getAgentBlackboard).not.toHaveBeenCalled();
+  });
+
+  it("polls task, slices, and findings while a file scan is running", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(api.getAgentTask).mockResolvedValue(fileScanTask({ status: "running", completed_at: null }));
+      vi.mocked(api.streamAgentEvents).mockImplementation(async function* (_id, _after, signal, onOpen) {
+        onOpen?.();
+        await new Promise(resolve => signal?.addEventListener("abort", resolve, { once: true }));
+      });
+      renderHook(() => useAgentAuditState("task"));
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      const initial = {
+        task: vi.mocked(api.getAgentTask).mock.calls.length,
+        slices: vi.mocked(api.getAgentSlices).mock.calls.length,
+        findings: vi.mocked(api.getAgentFindings).mock.calls.length,
+      };
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(api.getAgentTask).toHaveBeenCalledTimes(initial.task + 1);
+      expect(api.getAgentSlices).toHaveBeenCalledTimes(initial.slices + 1);
+      expect(api.getAgentFindings).toHaveBeenCalledTimes(initial.findings + 1);
+      expect(api.getAgentTree).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each(["viewer", "unavailable"])("keeps a failed audit readable without mutation controls for %s", async access => {

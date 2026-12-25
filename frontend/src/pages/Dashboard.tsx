@@ -19,7 +19,6 @@ import {
   MessageSquare, Bot, Cpu, Terminal
 } from "lucide-react";
 import { api } from "@/shared/config/database";
-import type { AuditTask, UnifiedTask } from "@/shared/types";
 import { Link } from "react-router-dom";
 import { getRuleSets } from "@/shared/api/rules";
 import { getPromptTemplates } from "@/shared/api/prompts";
@@ -34,6 +33,9 @@ const issueTypes: Record<string, { name: string; color: string }> = {
 };
 
 const tooltipClassName = "bg-popover text-popover-foreground border border-border rounded-md px-3 py-2 shadow-md font-mono text-xs";
+const activeTaskStatuses = new Set([
+  "running", "initializing", "planning", "indexing", "analyzing", "verifying", "reporting",
+]);
 
 interface IssueSlice {
   name: string;
@@ -80,18 +82,13 @@ function QualityTrendTooltip({ active, payload }: ChartTooltipProps<{ date: stri
 }
 
 async function loadTaskActivity() {
-  const [tasks, agents] = await Promise.all([
-    api.getAuditTasks().catch(() => []),
-    getAgentTasks({ limit: 10 }).catch(() => []),
-  ]);
-  const unified: UnifiedTask[] = [
-    ...(Array.isArray(tasks) ? tasks : []).map(task => ({ kind: "audit" as const, task })),
-    ...(Array.isArray(agents) ? agents : []).map(task => ({ kind: "agent" as const, task })),
-  ];
-  const qualityTrendData = unified.flatMap(({ task }) =>
+  const tasks = await getAgentTasks({ limit: 10 }).catch(() => []);
+  const recentTasks = (Array.isArray(tasks) ? tasks : [])
+    .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))
+    .slice(0, 10);
+  const qualityTrendData = recentTasks.flatMap((task) =>
     task.completed_at && task.quality_score > 0 ? [{ date: task.completed_at, score: task.quality_score }] : []
   ).sort((a, b) => Date.parse(a.date) - Date.parse(b.date)).slice(-6);
-  const recentTasks = unified.sort((a, b) => Date.parse(b.task.created_at) - Date.parse(a.task.created_at)).slice(0, 10);
   return { recentTasks, qualityTrendData };
 }
 
@@ -100,7 +97,6 @@ export default function Dashboard() {
   const { data: stats, loading: loadingStats } = useAsync(api.getProjectStats);
   const { data: projects, loading: loadingProjects } = useAsync(api.getProjects);
   const { data: activity, loading: loadingActivity } = useAsync(loadTaskActivity);
-  const { data: distribution, loading: loadingDistribution } = useAsync(api.getTaskStats);
   const { data: ruleStats, loading: loadingRules } = useAsync(async () => {
     const { items } = await getRuleSets();
     return {
@@ -121,7 +117,7 @@ export default function Dashboard() {
     dateCounts.set(day, occurrence);
     return { ...point, axisLabel: occurrence === 1 ? day : `${day} #${occurrence}` };
   });
-  const issueCounts = Object.entries(distribution?.issues_by_type ?? {}).filter(([, value]) => value > 0);
+  const issueCounts = Object.entries(stats?.issues_by_type ?? {}).filter(([, value]) => value > 0);
   const totalIssues = issueCounts.reduce((sum, [, value]) => sum + value, 0);
   const issueTypeData = issueCounts.map(([type, value]) => ({
     type,
@@ -131,6 +127,11 @@ export default function Dashboard() {
     percentage: Math.round(value * 100 / totalIssues),
   }));
   const pendingStat = loadingStats ? "—" : 0;
+  const getModeLabel = (task: AgentTask) => (
+    task.analysis_mode === "file_scan"
+      ? translate("agent:quickScanMode")
+      : translate("common:agentAuditMode")
+  );
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -316,7 +317,7 @@ export default function Dashboard() {
               ) : (
                 <div className="empty-state h-[220px]">
                   <BarChart3 className="empty-state-icon" />
-                  <p className="empty-state-description">{translate(loadingDistribution ? "common:uiLoading" : "dashboard:noIssueDistributionDataYet")}</p>
+                  <p className="empty-state-description">{translate(loadingStats ? "common:uiLoading" : "dashboard:noIssueDistributionDataYet")}</p>
                 </div>
               )}
             </div>
@@ -380,7 +381,7 @@ export default function Dashboard() {
             <div className="section-header">
               <Clock className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
               <h3 className="section-title">{translate("dashboard:recentTasks")}</h3>
-              <Link to="/audit-tasks" className="ml-auto">
+              <Link to="/agent-audit" className="ml-auto">
                 <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground">
                   {translate("dashboard:viewAll")} <ArrowUpRight className="w-3 h-3 ml-1" />
                 </Button>
@@ -388,22 +389,16 @@ export default function Dashboard() {
             </div>
             <div className="space-y-2">
               {recentTasks.length > 0 ? (
-                recentTasks.slice(0, 6).map((unified) => {
-                  const isAgent = unified.kind === 'agent';
-                  const task = unified.task;
-                  const taskLink = isAgent ? `/agent-audit/${task.id}` : `/tasks/${task.id}`;
-                  const taskName = isAgent
-                    ? ((task as AgentTask).name || translate("common:unknownProject"))
-                    : ((task as AuditTask).project?.name || translate("common:unknownProject"));
+                recentTasks.slice(0, 6).map((task) => {
+                  const taskLink = `/agent-audit/${task.id}`;
+                  const taskName = task.name || task.project_name || translate("common:unknownProject");
                   const score = task.quality_score?.toFixed(1) || '0.0';
-                  const isRunning = isAgent
-                    ? ['running', 'initializing', 'planning', 'indexing', 'analyzing', 'verifying', 'reporting'].includes(task.status)
-                    : task.status === 'running';
+                  const isRunning = activeTaskStatuses.has(task.status);
                   const isCompleted = task.status === 'completed';
 
                   return (
                     <Link
-                      key={`${unified.kind}-${task.id}`}
+                      key={task.id}
                       to={taskLink}
                       className="flex items-center justify-between p-3 rounded-lg transition-all group"
                       style={{
@@ -422,7 +417,8 @@ export default function Dashboard() {
                           isRunning ? 'bg-sky-500/20 text-sky-700 dark:text-sky-400' :
                           'bg-rose-500/20 text-rose-600 dark:text-rose-400'
                         }`}>
-                          {isAgent ? <Bot className="w-4 h-4" /> :
+                          {task.analysis_mode === "file_scan" ? <Zap className="w-4 h-4" /> :
+                           task.analysis_mode === "agent_audit" ? <Bot className="w-4 h-4" /> :
                            isCompleted ? <Activity className="w-4 h-4" /> :
                            isRunning ? <Clock className="w-4 h-4" /> :
                            <AlertTriangle className="w-4 h-4" />}
@@ -430,7 +426,9 @@ export default function Dashboard() {
                         <div>
                           <p className="text-base font-medium text-foreground group-hover:text-primary transition-colors">
                             {taskName}
-                            {isAgent && <span className="ml-2 text-xs text-violet-600 dark:text-violet-400 font-mono">Agent</span>}
+                            <span className="ml-2 text-xs text-violet-600 dark:text-violet-400 font-mono">
+                              {getModeLabel(task)}
+                            </span>
                           </p>
                           <p className="text-sm text-muted-foreground">
                             {translate("dashboard:qualityScore")} <span className="text-foreground">{score}</span>
@@ -478,7 +476,7 @@ export default function Dashboard() {
                   <span className="truncate">{translate("dashboard:createProject")}</span>
                 </Button>
               </Link>
-              <Link to="/audit-tasks" className="block">
+              <Link to="/agent-audit" className="block">
                 <Button variant="outline" className="w-full justify-start cyber-btn-outline h-10 px-3 text-xs overflow-hidden">
                   <Shield className="w-4 h-4 mr-2 shrink-0" />
                   <span className="truncate">{translate("dashboard:startAuditTask")}</span>
@@ -508,8 +506,7 @@ export default function Dashboard() {
                 <span className="text-base text-muted-foreground">{translate("dashboard:runningTasks")}</span>
                 <span className="text-base font-bold text-sky-700 dark:text-sky-400">
                   {loadingActivity ? "—" : recentTasks.filter(u => {
-                    const s = u.task.status;
-                    return s === 'running' || s === 'initializing' || s === 'planning' || s === 'indexing' || s === 'analyzing' || s === 'verifying' || s === 'reporting';
+                    return activeTaskStatuses.has(u.status);
                   }).length}
                 </span>
               </div>
@@ -548,13 +545,9 @@ export default function Dashboard() {
             </div>
             <div className="space-y-2">
               {recentTasks.length > 0 ? (
-                recentTasks.slice(0, 3).map((unified) => {
-                  const isAgent = unified.kind === 'agent';
-                  const task = unified.task;
-                  const taskLink = isAgent ? `/agent-audit/${task.id}` : `/tasks/${task.id}`;
-                  const isRunning = isAgent
-                    ? ['running', 'initializing', 'planning', 'indexing', 'analyzing', 'verifying', 'reporting'].includes(task.status)
-                    : task.status === 'running';
+                recentTasks.slice(0, 3).map((task) => {
+                  const taskLink = `/agent-audit/${task.id}`;
+                  const isRunning = activeTaskStatuses.has(task.status);
                   const isCompleted = task.status === 'completed';
                   const isFailed = task.status === 'failed';
 
@@ -571,24 +564,15 @@ export default function Dashboard() {
                     return translate("dashboard:daysAgo", { diffDays });
                   })();
 
-                  const statusText = isAgent
-                    ? (isCompleted ? translate("dashboard:agentTaskCompleted") :
-                       isRunning ? translate("dashboard:agentTaskRunning") :
-                       isFailed ? translate("dashboard:agentTaskFailed") : translate("dashboard:agentTaskPending"))
-                    : (isCompleted ? translate("dashboard:taskCompleted") :
-                       isRunning ? translate("dashboard:taskRunning") :
-                       isFailed ? translate("common:taskFailed") : translate("dashboard:taskPending"));
-
-                  const taskName = isAgent
-                    ? ((task as AgentTask).name || translate("common:unknownProject"))
-                    : ((task as AuditTask).project?.name || translate("common:unknownProject"));
-                  const issuesCount = isAgent
-                    ? (task as AgentTask).findings_count
-                    : (task as AuditTask).issues_count;
+                  const statusText = isCompleted ? translate("dashboard:agentTaskCompleted") :
+                    isRunning ? translate("dashboard:agentTaskRunning") :
+                    isFailed ? translate("dashboard:agentTaskFailed") : translate("dashboard:agentTaskPending");
+                  const taskName = task.name || task.project_name || translate("common:unknownProject");
+                  const issuesCount = task.findings_count;
 
                   return (
                     <Link
-                      key={`${unified.kind}-${task.id}`}
+                      key={task.id}
                       to={taskLink}
                       className={`block p-3 rounded-lg border transition-all ${
                         isCompleted ? 'bg-emerald-500/5 border-emerald-500/20 hover:border-emerald-500/40' :
@@ -597,7 +581,12 @@ export default function Dashboard() {
                         'bg-muted/30 border-border hover:border-border'
                       }`}
                     >
-                      <p className="text-base font-medium text-foreground">{statusText}</p>
+                      <p className="text-base font-medium text-foreground">
+                        {statusText}
+                        <span className="ml-2 text-xs text-violet-600 dark:text-violet-400 font-mono">
+                          {getModeLabel(task)}
+                        </span>
+                      </p>
                       <p className="text-sm text-muted-foreground mt-1 line-clamp-1">
                         {translate("dashboard:project")}{taskName}"
                         {isCompleted && issuesCount > 0 &&
