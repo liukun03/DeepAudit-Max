@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { api } from "@/shared/api/database";
+import { SettingsHelpPopover } from "./SettingsHelpPopover";
 
 export function RegistrationSettings() {
   const { t: translate } = useTranslation();
@@ -61,26 +62,38 @@ export function RegistrationSettings() {
   }
 
   return (
-    <div className="cyber-card p-6 space-y-5">
-      <div className="flex items-start justify-between gap-4 flex-wrap">
-        <div className="flex items-center gap-3">
-          <div className={`flex size-11 items-center justify-center rounded-xl border ${
+    <div className="cyber-card overflow-hidden">
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border bg-muted/20 px-6 py-5">
+        <div className="flex min-w-0 items-start gap-3">
+          <div className={`flex size-11 shrink-0 items-center justify-center rounded-lg border ${
             enabled
               ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400"
               : "border-border bg-muted text-muted-foreground"
           }`}>
             <UserPlus className="size-5" />
           </div>
-          <div>
-            <h3 className="text-base font-bold uppercase tracking-wider text-foreground">
-              {translate("system:publicRegistration")}
-            </h3>
-            <p className="text-xs text-muted-foreground">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-bold uppercase tracking-wider text-foreground">
+                {translate("system:publicRegistration")}
+              </h3>
+              <SettingsHelpPopover label={translate("system:publicRegistrationHelp")}>
+                <p className="flex items-start gap-2 text-xs text-muted-foreground">
+                  <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span>{translate("system:registrationOpenHint")}</span>
+                </p>
+                <p className="flex items-start gap-2 text-xs text-muted-foreground">
+                  <Info className="mt-0.5 size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                  <span>{translate("system:registrationClosedHint")}</span>
+                </p>
+              </SettingsHelpPopover>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
               {translate(enabled ? "system:registrationEnabledHint" : "system:registrationDisabledHint")}
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex shrink-0 items-center gap-3">
           <Badge className={enabled ? "cyber-badge-success" : "cyber-badge-muted"}>
             {translate(enabled ? "system:registrationEnabledStatus" : "system:registrationDisabledStatus")}
           </Badge>
@@ -94,7 +107,7 @@ export function RegistrationSettings() {
       </div>
 
       {loadError ? (
-        <div role="alert" className="flex items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm">
+        <div role="alert" className="m-6 flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm">
           <AlertCircle className="size-4 shrink-0 text-destructive" />
           <span>{translate("system:registrationSettingLoadFailed")}</span>
           <Button onClick={loadSettings} size="sm" variant="outline" type="button">
@@ -102,18 +115,8 @@ export function RegistrationSettings() {
           </Button>
         </div>
       ) : (
-        <>
-          <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-4 text-xs text-muted-foreground">
-            <p className="flex items-start gap-2">
-              {enabled
-                ? <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                : <Info className="mt-0.5 size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />}
-              <span>{translate("system:registrationOpenHint")}</span>
-            </p>
-            <p className="pl-5">{translate("system:registrationClosedHint")}</p>
-          </div>
-
-          <div className="flex flex-col gap-4 rounded-lg border border-border p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="p-6">
+          <div className="flex flex-col gap-4 rounded-lg border border-border bg-muted/20 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 items-start gap-3">
               <UserCheck className={`mt-0.5 size-5 shrink-0 ${
                 approvalRequired ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"
@@ -141,7 +144,7 @@ export function RegistrationSettings() {
               />
             </div>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

@@ -284,6 +284,7 @@ export default {
   "modelsFetchFailed": "Could not fetch model list: {{message}}",
   "noModelsReturned": "No models returned",
   "registrationSettings": "Registration settings",
+  "publicRegistrationHelp": "View registration settings help",
   "publicRegistration": "Public registration",
   "registrationEnabledHint": "Visitors can create accounts from the sign-in page",
   "registrationDisabledHint": "Self-registration is disabled; only administrators can create users",
@@ -299,6 +300,7 @@ export default {
   "registrationSettingSaveFailed": "Could not save registration settings: {{value1}}",
   "registrationSettingLoadFailed": "Could not load registration settings",
   "modelEndpointAllowlist": "Model endpoint allowlist",
+  "modelEndpointAllowlistHelp": "View model endpoint allowlist help",
   "modelEndpointAllowlistDescription": "Administrator-only; changes take effect immediately without restarting the backend",
   "modelEndpointAllowlistHint": "An origin such as http://192.168.1.20:8080 authorizes every path on that scheme, host, and port. An entry with a path authorizes only that exact URL. Trailing slashes are removed automatically.",
   "modelEndpointAllowlistSecurityHint": "Origin entries never authorize another scheme, host, or port; path entries remain exact-path matches. Deployment-level environment entries remain active.",
@@ -312,6 +314,7 @@ export default {
   "modelEndpointUnsavedCount": "{{count}} endpoints entered",
   "queueAndConcurrency": "Queue & concurrency",
   "instantAnalysisConcurrency": "Instant analysis concurrency",
+  "instantAnalysisConcurrencyHelp": "View queue and concurrency help",
   "instantAnalysisConcurrencyDescription": "Administrator-only; limits concurrent instant analyses per user and model configuration",
   "instantAnalysisConcurrencyHint": "Each user can run at most this many instant analyses at once per model configuration. Extra tasks wait in the queue; other model configurations and users are not blocked.",
   "instantAnalysisConcurrencyScopeHint": "This limit applies to both the durable task queue and the in-process instant analysis queue. Changes take effect immediately without restarting the backend.",
@@ -323,6 +326,5 @@ export default {
   "instantAnalysisConcurrencySaveFailed": "Could not save instant analysis concurrency: {{message}}",
   "instantAnalysisConcurrencySaveFailedUnknown": "Check the concurrency value and try again",
   "instantAnalysisConcurrencyBadge": "{{count}} concurrent",
-  "instantAnalysisConcurrencyCurrent": "Current concurrency per user and model configuration: {{count}}",
   "unsavedChanges": "Unsaved changes"
 };

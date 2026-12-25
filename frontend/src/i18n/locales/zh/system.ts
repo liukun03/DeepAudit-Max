@@ -284,6 +284,7 @@ export default {
   "modelsFetchFailed": "获取模型列表失败: {{message}}",
   "noModelsReturned": "未获取到可用模型",
   "registrationSettings": "注册设置",
+  "publicRegistrationHelp": "查看注册设置说明",
   "publicRegistration": "开放注册",
   "registrationEnabledHint": "访客可通过登录页自行注册账号",
   "registrationDisabledHint": "当前已关闭自助注册，仅管理员可在用户管理中创建账号",
@@ -299,6 +300,7 @@ export default {
   "registrationSettingSaveFailed": "保存注册设置失败: {{value1}}",
   "registrationSettingLoadFailed": "加载注册设置失败",
   "modelEndpointAllowlist": "模型地址白名单",
+  "modelEndpointAllowlistHelp": "查看模型地址白名单说明",
   "modelEndpointAllowlistDescription": "仅管理员可配置；保存后立即生效，无需重启后端",
   "modelEndpointAllowlistHint": "仅填写服务器根地址（如 http://192.168.1.20:8080）时，会放行该协议、主机和端口下的全部路径；填写带路径的地址时，只精确放行该地址。地址末尾的斜杠会自动去除。",
   "modelEndpointAllowlistSecurityHint": "根地址不会放行其他协议、主机或端口；带路径地址仍按完整路径精确匹配。环境变量中的部署级白名单仍会保留。",
@@ -312,6 +314,7 @@ export default {
   "modelEndpointUnsavedCount": "当前填写 {{count}} 个地址",
   "queueAndConcurrency": "队列与并发",
   "instantAnalysisConcurrency": "即时分析并发数",
+  "instantAnalysisConcurrencyHelp": "查看队列与并发说明",
   "instantAnalysisConcurrencyDescription": "仅管理员可配置；按用户与模型配置限制即时分析的同时运行数量",
   "instantAnalysisConcurrencyHint": "同一用户使用同一模型配置时最多同时运行的即时分析任务数，超出部分会排队等待；不同模型配置或其他用户不会互相阻塞。",
   "instantAnalysisConcurrencyScopeHint": "该限制同时作用于数据库任务队列和进程内即时分析队列，保存后立即生效，无需重启后端。",
@@ -323,6 +326,5 @@ export default {
   "instantAnalysisConcurrencySaveFailed": "保存即时分析并发设置失败：{{message}}",
   "instantAnalysisConcurrencySaveFailedUnknown": "请检查并发数后重试",
   "instantAnalysisConcurrencyBadge": "当前并发 {{count}}",
-  "instantAnalysisConcurrencyCurrent": "当前每用户每模型配置并发：{{count}}",
   "unsavedChanges": "有未保存更改"
 };

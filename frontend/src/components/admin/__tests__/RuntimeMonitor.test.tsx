@@ -57,6 +57,21 @@ async function openTab(name: string | RegExp) {
   await user.click(await screen.findByRole("tab", { name }));
 }
 
+it("places the refresh controls in the runtime monitoring header", async () => {
+  mockSnapshot();
+  render(<RuntimeMonitor />);
+
+  const heading = await screen.findByRole("heading", { name: "Runtime Monitoring" });
+  const header = heading.closest("header");
+  expect(header).not.toBeNull();
+
+  const headerScope = within(header as HTMLElement);
+  expect(headerScope.getByText("Last updated", { exact: false })).toBeVisible();
+  expect(headerScope.getByRole("switch", { name: "Auto-refresh every 15s" })).toBeVisible();
+  expect(headerScope.getByRole("button", { name: "Refresh" })).toBeVisible();
+  expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+});
+
 it("groups runtime data into operational tabs and exposes status counts", async () => {
   const get = mockSnapshot();
   render(<RuntimeMonitor />);

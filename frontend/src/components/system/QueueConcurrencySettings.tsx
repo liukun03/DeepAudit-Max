@@ -19,6 +19,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/shared/api/database";
+import { SettingsHelpPopover } from "./SettingsHelpPopover";
 
 const MIN_CONCURRENCY = 1;
 const MAX_CONCURRENCY = 20;
@@ -126,16 +127,28 @@ export function QueueConcurrencySettings() {
   }
 
   return (
-    <div className="cyber-card space-y-5 p-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-center gap-3">
-          <div className="flex size-11 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400">
+    <div className="cyber-card overflow-hidden">
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border bg-muted/20 px-6 py-5">
+        <div className="flex min-w-0 items-start gap-3">
+          <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-400">
             <Gauge className="size-5" />
           </div>
-          <div>
-            <h3 className="text-base font-bold uppercase tracking-wider text-foreground">
-              {translate("system:instantAnalysisConcurrency")}
-            </h3>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-bold uppercase tracking-wider text-foreground">
+                {translate("system:instantAnalysisConcurrency")}
+              </h3>
+              <SettingsHelpPopover label={translate("system:instantAnalysisConcurrencyHelp")}>
+                <p className="flex items-start gap-2 text-xs text-muted-foreground">
+                  <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span>{translate("system:instantAnalysisConcurrencyHint")}</span>
+                </p>
+                <p className="flex items-start gap-2 text-xs text-muted-foreground">
+                  <Users className="mt-0.5 size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                  <span>{translate("system:instantAnalysisConcurrencyScopeHint")}</span>
+                </p>
+              </SettingsHelpPopover>
+            </div>
             <p className="mt-1 text-xs text-muted-foreground">
               {translate("system:instantAnalysisConcurrencyDescription")}
             </p>
@@ -149,7 +162,7 @@ export function QueueConcurrencySettings() {
       {loadError ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
+          className="m-6 flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
         >
           <AlertCircle className="size-4 shrink-0 text-destructive" />
           <span>{translate("system:instantAnalysisConcurrencyLoadFailed")}</span>
@@ -158,31 +171,28 @@ export function QueueConcurrencySettings() {
           </Button>
         </div>
       ) : (
-        <>
-          <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-4 text-xs text-muted-foreground">
-            <p className="flex items-start gap-2">
-              <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span>{translate("system:instantAnalysisConcurrencyHint")}</span>
-            </p>
-            <p className="flex items-start gap-2">
-              <Users className="mt-0.5 size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
-              <span>{translate("system:instantAnalysisConcurrencyScopeHint")}</span>
-            </p>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between gap-3">
-              <label
-                htmlFor="instant-analysis-concurrency"
-                className="text-xs font-bold uppercase text-muted-foreground"
+        <div className="space-y-5 p-6">
+          <div className="grid gap-4 rounded-lg border border-border bg-muted/20 p-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <label
+                  htmlFor="instant-analysis-concurrency"
+                  className="text-sm font-semibold text-foreground"
+                >
+                  {translate("system:instantAnalysisConcurrencyLabel")}
+                </label>
+                {dirty && !loading && (
+                  <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                    {translate("system:unsavedChanges")}
+                  </span>
+                )}
+              </div>
+              <p
+                id="instant-analysis-concurrency-hint"
+                className="text-xs leading-5 text-muted-foreground"
               >
-                {translate("system:instantAnalysisConcurrencyLabel")}
-              </label>
-              {dirty && !loading && (
-                <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
-                  {translate("system:unsavedChanges")}
-                </span>
-              )}
+                {translate("system:instantAnalysisConcurrencyRangeHint")}
+              </p>
             </div>
             <Input
               id="instant-analysis-concurrency"
@@ -193,7 +203,7 @@ export function QueueConcurrencySettings() {
                   ? "instant-analysis-concurrency-error"
                   : "instant-analysis-concurrency-hint"
               }
-              className="cyber-input max-w-48 text-sm"
+              className="cyber-input h-10 w-28 text-center font-mono text-base font-semibold md:justify-self-end"
               type="number"
               inputMode="numeric"
               min={MIN_CONCURRENCY}
@@ -203,27 +213,19 @@ export function QueueConcurrencySettings() {
               value={draft}
               onChange={event => updateDraft(event.target.value)}
             />
-            <p id="instant-analysis-concurrency-hint" className="text-xs text-muted-foreground">
-              {translate("system:instantAnalysisConcurrencyRangeHint")}
-            </p>
-            {saveError && (
-              <p
-                id="instant-analysis-concurrency-error"
-                role="alert"
-                className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
-              >
-                <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
-                <span>{saveError}</span>
-              </p>
-            )}
           </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-dashed border-border pt-4">
-            <p className="text-xs text-muted-foreground">
-              {loading
-                ? translate("common:loading")
-                : translate("system:instantAnalysisConcurrencyCurrent", { count: saved })}
+          {saveError && (
+            <p
+              id="instant-analysis-concurrency-error"
+              role="alert"
+              className="flex items-start gap-2 rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+            >
+              <AlertCircle className="mt-0.5 size-3.5 shrink-0" />
+              <span>{saveError}</span>
             </p>
+          )}
+
+          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-dashed border-border pt-4">
             <div className="flex items-center gap-2">
               <Button
                 type="button"
@@ -246,7 +248,7 @@ export function QueueConcurrencySettings() {
               </Button>
             </div>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

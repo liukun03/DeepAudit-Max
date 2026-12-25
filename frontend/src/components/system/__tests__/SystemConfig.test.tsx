@@ -377,6 +377,8 @@ it("saves, validates, and resets instant analysis concurrency in the queue tab",
   );
   expect(input).toHaveValue(1);
   expect(screen.getByText("1 concurrent")).toBeVisible();
+  expect(screen.queryByText(/Current concurrency per user and model configuration/))
+    .not.toBeInTheDocument();
 
   fireEvent.change(input, { target: { value: "2" } });
   expect(screen.getByText("Unsaved changes")).toBeVisible();
@@ -398,4 +400,54 @@ it("saves, validates, and resets instant analysis concurrency in the queue tab",
   );
   await waitFor(() => expect(input).toHaveValue(3));
   expect(screen.getByText("3 concurrent")).toBeVisible();
+});
+
+it("opens page-specific help popovers from the title row", async () => {
+  vi.spyOn(api, "getSystemSettings").mockResolvedValue({
+    publicRegistrationEnabled: false,
+    registrationApprovalRequired: false,
+    modelAllowedEndpoints: [],
+    instantAnalysisMaxConcurrentPerProfile: 1,
+  });
+  const user = await openSettings();
+
+  await user.click(screen.getByRole("tab", { name: "Model endpoint allowlist" }));
+  expect(screen.queryByText(/authorizes every path on that scheme/)).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "View model endpoint allowlist help" }));
+  expect(await screen.findByText(/authorizes every path on that scheme/)).toBeVisible();
+  expect(screen.getByText(/Origin entries never authorize another scheme/)).toBeVisible();
+  await user.keyboard("{Escape}");
+  await waitFor(() =>
+    expect(screen.queryByText(/authorizes every path on that scheme/)).not.toBeInTheDocument(),
+  );
+
+  await user.click(screen.getByRole("tab", { name: "Registration settings" }));
+  await user.click(screen.getByRole("button", { name: "View registration settings help" }));
+  expect(await screen.findByText(/the sign-in page shows a registration link/)).toBeVisible();
+  expect(screen.getByText(/registration links are hidden/)).toBeVisible();
+
+  await user.click(screen.getByRole("tab", { name: "Queue & concurrency" }));
+  await user.click(screen.getByRole("button", { name: "View queue and concurrency help" }));
+  expect(await screen.findByText(/Extra tasks wait in the queue/)).toBeVisible();
+  expect(screen.getByText(/applies to both the durable task queue/)).toBeVisible();
+});
+
+it("shows the exact model endpoint allowlist rule in the Chinese help popover", async () => {
+  vi.spyOn(api, "getSystemSettings").mockResolvedValue({
+    publicRegistrationEnabled: true,
+    registrationApprovalRequired: false,
+    modelAllowedEndpoints: [],
+    instantAnalysisMaxConcurrentPerProfile: 1,
+  });
+  const user = await openSettings();
+  await i18n.changeLanguage("zh-CN");
+
+  await user.click(screen.getByRole("tab", { name: "模型地址白名单" }));
+  await user.click(screen.getByRole("button", { name: "查看模型地址白名单说明" }));
+  expect(await screen.findByText(
+    "仅填写服务器根地址（如 http://192.168.1.20:8080）时，会放行该协议、主机和端口下的全部路径；填写带路径的地址时，只精确放行该地址。地址末尾的斜杠会自动去除。",
+  )).toBeVisible();
+  expect(screen.getByText(
+    "根地址不会放行其他协议、主机或端口；带路径地址仍按完整路径精确匹配。环境变量中的部署级白名单仍会保留。",
+  )).toBeVisible();
 });

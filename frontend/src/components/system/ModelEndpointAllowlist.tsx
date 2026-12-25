@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/shared/api/database";
+import { SettingsHelpPopover } from "./SettingsHelpPopover";
 
 function parseEndpointLines(value: string): string[] {
   return value
@@ -96,16 +97,28 @@ export function ModelEndpointAllowlist() {
   }
 
   return (
-    <div className="cyber-card space-y-5 p-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-center gap-3">
+    <div className="cyber-card overflow-hidden">
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-border bg-muted/20 px-6 py-5">
+        <div className="flex min-w-0 items-start gap-3">
           <div className="flex size-11 items-center justify-center rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-600 dark:text-sky-400">
             <ShieldCheck className="size-5" />
           </div>
-          <div>
-            <h3 className="text-base font-bold uppercase tracking-wider text-foreground">
-              {translate("system:modelEndpointAllowlist")}
-            </h3>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-base font-bold uppercase tracking-wider text-foreground">
+                {translate("system:modelEndpointAllowlist")}
+              </h3>
+              <SettingsHelpPopover label={translate("system:modelEndpointAllowlistHelp")}>
+                <p className="flex items-start gap-2 text-xs text-muted-foreground">
+                  <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span>{translate("system:modelEndpointAllowlistHint")}</span>
+                </p>
+                <p className="flex items-start gap-2 text-xs text-muted-foreground">
+                  <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                  <span>{translate("system:modelEndpointAllowlistSecurityHint")}</span>
+                </p>
+              </SettingsHelpPopover>
+            </div>
             <p className="mt-1 text-xs text-muted-foreground">
               {translate("system:modelEndpointAllowlistDescription")}
             </p>
@@ -119,7 +132,7 @@ export function ModelEndpointAllowlist() {
       {loadError ? (
         <div
           role="alert"
-          className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
+          className="m-6 flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-sm"
         >
           <AlertCircle className="size-4 shrink-0 text-destructive" />
           <span>{translate("system:modelEndpointAllowlistLoadFailed")}</span>
@@ -128,18 +141,7 @@ export function ModelEndpointAllowlist() {
           </Button>
         </div>
       ) : (
-        <>
-          <div className="space-y-2 rounded-lg border border-border bg-muted/40 p-4 text-xs text-muted-foreground">
-            <p className="flex items-start gap-2">
-              <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-              <span>{translate("system:modelEndpointAllowlistHint")}</span>
-            </p>
-            <p className="flex items-start gap-2">
-              <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
-              <span>{translate("system:modelEndpointAllowlistSecurityHint")}</span>
-            </p>
-          </div>
-
+        <div className="space-y-5 p-6">
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-3">
               <label
@@ -159,7 +161,7 @@ export function ModelEndpointAllowlist() {
               aria-label={translate("system:allowedModelEndpoints")}
               aria-invalid={Boolean(saveError)}
               aria-describedby={saveError ? "model-endpoint-allowlist-error" : "model-endpoint-allowlist-hint"}
-              className="cyber-input min-h-48 resize-y font-mono text-sm leading-6"
+              className="cyber-input min-h-44 w-full resize-y font-mono text-sm leading-6"
               disabled={loading || saving}
               spellCheck={false}
               autoCapitalize="none"
@@ -211,7 +213,7 @@ export function ModelEndpointAllowlist() {
               </Button>
             </div>
           </div>
-        </>
+        </div>
       )}
     </div>
   );

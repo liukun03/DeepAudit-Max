@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { AxiosError } from "axios";
 import {
+  Activity,
   Boxes,
   CircleAlert,
   Gauge,
@@ -58,6 +59,69 @@ interface ActionTarget {
 }
 
 const refreshIntervalMs = 15_000;
+
+interface RuntimeMonitorHeaderProps {
+  checkedAt?: string;
+  autoRefresh: boolean;
+  refreshing: boolean;
+  onAutoRefreshChange: (checked: boolean) => void;
+  onRefresh: () => void;
+}
+
+function RuntimeMonitorHeader({
+  checkedAt,
+  autoRefresh,
+  refreshing,
+  onAutoRefreshChange,
+  onRefresh,
+}: RuntimeMonitorHeaderProps) {
+  const { t } = useTranslation();
+  const locale = uiLocale();
+  const autoRefreshId = useId();
+
+  return (
+    <header className="flex flex-col gap-3 border-b border-border pb-4 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex min-w-0 items-center gap-2 max-md:pl-12">
+        <Activity className="size-5 shrink-0 text-primary" aria-hidden="true" />
+        <h1 className="min-w-0 text-xl font-bold uppercase tracking-wider sm:text-2xl">
+          {t("admin:runtimeMonitor")}
+        </h1>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3 lg:justify-end">
+        {checkedAt && (
+          <p className="whitespace-nowrap text-xs text-muted-foreground">
+            {t("admin:runtime.lastUpdated")}{" "}
+            <time dateTime={checkedAt}>{formatDateTime(checkedAt, locale)}</time>
+          </p>
+        )}
+        <label
+          htmlFor={autoRefreshId}
+          className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground"
+        >
+          <Switch
+            id={autoRefreshId}
+            checked={autoRefresh}
+            onCheckedChange={onAutoRefreshChange}
+          />
+          {t("admin:runtime.autoRefresh")}
+        </label>
+        <Button
+          variant="outline"
+          size="sm"
+          className="cyber-btn-outline"
+          disabled={refreshing}
+          onClick={onRefresh}
+        >
+          <RefreshCw
+            className={refreshing ? "motion-safe:animate-spin" : undefined}
+            aria-hidden="true"
+          />
+          {refreshing ? t("admin:runtime.refreshing") : t("admin:runtime.refresh")}
+        </Button>
+      </div>
+    </header>
+  );
+}
 
 function errorMessage(error: unknown, fallback: string) {
   const response = (error as AxiosError<{ detail?: unknown }>).response;
@@ -217,20 +281,43 @@ export function RuntimeMonitor() {
     void refreshAll();
   };
 
-  if (loading && !snapshot) return <RuntimeSkeleton label={t("admin:runtime.loading")} />;
+  const header = (
+    <RuntimeMonitorHeader
+      checkedAt={snapshot?.checked_at}
+      autoRefresh={autoRefresh}
+      refreshing={refreshing}
+      onAutoRefreshChange={setAutoRefresh}
+      onRefresh={() => void refreshAll()}
+    />
+  );
+
+  if (loading && !snapshot) {
+    return (
+      <div className="space-y-5">
+        {header}
+        <RuntimeSkeleton label={t("admin:runtime.loading")} />
+      </div>
+    );
+  }
 
   if (!snapshot) {
     return (
-      <div role="alert" className="cyber-card flex flex-col items-center gap-4 p-10 text-center">
-        <CircleAlert className="size-9 text-destructive" aria-hidden="true" />
-        <div>
-          <h2 className="text-lg font-bold">{t("admin:runtime.loadFailed")}</h2>
-          {error && <p className="mt-1 text-sm text-muted-foreground">{error}</p>}
+      <div className="space-y-5">
+        {header}
+        <div role="alert" className="cyber-card flex flex-col items-center gap-4 p-10 text-center">
+          <CircleAlert className="size-9 text-destructive" aria-hidden="true" />
+          <div>
+            <h2 className="text-lg font-bold">{t("admin:runtime.loadFailed")}</h2>
+            {error && <p className="mt-1 text-sm text-muted-foreground">{error}</p>}
+          </div>
+          <Button className="cyber-btn-primary" onClick={() => void load()} disabled={refreshing}>
+            <RefreshCw
+              className={refreshing ? "motion-safe:animate-spin" : undefined}
+              aria-hidden="true"
+            />
+            {refreshing ? t("admin:runtime.refreshing") : t("common:retry")}
+          </Button>
         </div>
-        <Button className="cyber-btn-primary" onClick={() => void load()} disabled={refreshing}>
-          <RefreshCw className={refreshing ? "motion-safe:animate-spin" : undefined} aria-hidden="true" />
-          {refreshing ? t("admin:runtime.refreshing") : t("common:retry")}
-        </Button>
       </div>
     );
   }
@@ -269,37 +356,7 @@ export function RuntimeMonitor() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="min-w-0">
-          <p className="text-xs text-muted-foreground">
-            {t("admin:runtime.lastUpdated")}{" "}
-            <time dateTime={snapshot.checked_at}>{formatDateTime(snapshot.checked_at, locale)}</time>
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <label
-            htmlFor="runtime-auto-refresh"
-            className="flex cursor-pointer items-center gap-2 text-sm text-muted-foreground"
-          >
-            <Switch
-              id="runtime-auto-refresh"
-              checked={autoRefresh}
-              onCheckedChange={setAutoRefresh}
-            />
-            {t("admin:runtime.autoRefresh")}
-          </label>
-          <Button
-            variant="outline"
-            size="sm"
-            className="cyber-btn-outline"
-            disabled={refreshing}
-            onClick={() => void refreshAll()}
-          >
-            <RefreshCw className={refreshing ? "motion-safe:animate-spin" : undefined} aria-hidden="true" />
-            {refreshing ? t("admin:runtime.refreshing") : t("admin:runtime.refresh")}
-          </Button>
-        </div>
-      </div>
+      {header}
 
       {error && (
         <div
@@ -501,12 +558,9 @@ function TabCount({
 function RuntimeSkeleton({ label }: { label: string }) {
   return (
     <div role="status" aria-busy="true" aria-label={label} className="space-y-4">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <LoaderCircle className="size-5 motion-safe:animate-spin" aria-hidden="true" />
-          {label}
-        </div>
-        <div className="h-9 w-24 rounded-sm bg-muted motion-safe:animate-pulse" aria-hidden="true" />
+      <div className="flex items-center gap-2 text-sm text-muted-foreground">
+        <LoaderCircle className="size-5 motion-safe:animate-spin" aria-hidden="true" />
+        {label}
       </div>
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2" aria-hidden="true">
         {[0, 1].map(index => (
