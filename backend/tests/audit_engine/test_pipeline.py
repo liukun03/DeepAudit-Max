@@ -134,6 +134,9 @@ class ScanSandbox:
             )
         elif cmd[0] == "find":
             status = 1
+        elif cmd[0] == "sh":
+            # No Opengrep in this in-memory sandbox: runner falls back to semgrep.
+            status = 1
         elif cmd[0] == "bandit":
             results = []
             target = self.root / DB
