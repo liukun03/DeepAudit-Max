@@ -6,7 +6,7 @@
  */
 
 import {
-  Brain, Wrench, Target, Bug, Zap, Terminal,
+  Brain, Wrench, Target, Bug, Zap, Terminal, FileSearch,
   AlertTriangle, CircleAlert, Layers3, ClipboardList, MessageSquare, Shield, ShieldCheck
 } from "lucide-react";
 
@@ -33,6 +33,7 @@ export const LOG_TYPE_CONFIG = {
   VERIFY: { icon: ShieldCheck,   card: "border-emerald-500/30 border-l-emerald-500 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300" },
   SLICE:  { icon: Layers3,       card: "border-indigo-500/25 border-l-indigo-500 bg-indigo-500/5 text-indigo-700 dark:text-indigo-300" },
   BOARD:  { icon: ClipboardList, card: "border-teal-500/25 border-l-teal-500 bg-teal-500/5 text-teal-700 dark:text-teal-300" },
+  SCAN:   { icon: FileSearch,    card: "border-sky-500/25 border-l-sky-500 bg-sky-500/5 text-sky-700 dark:text-sky-300" },
   INFO:   { icon: Terminal,      card: "border-border border-l-muted-foreground bg-card text-muted-foreground" },
   WARN:   { icon: AlertTriangle, card: "border-amber-500/30 border-l-amber-500 bg-amber-500/10 text-amber-700 dark:text-amber-300" },
   ERROR:  { icon: CircleAlert,   card: "border-red-500/35 border-l-red-500 bg-red-500/10 text-red-700 dark:text-red-300" },

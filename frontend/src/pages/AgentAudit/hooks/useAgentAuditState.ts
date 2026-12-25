@@ -8,7 +8,7 @@ import {
 } from "@/shared/api/agentTasks";
 import { buildAgentTree, isTaskRunning } from "../utils";
 import { emptyTrace, prependTrace, reduceTrace, type TraceEvent } from "../trace";
-import { isV2Task } from "../workbench";
+import { isFileScanTask, isV2Task } from "../workbench";
 
 export interface AuditResource<T> {
   data: T | null;
@@ -259,21 +259,31 @@ export function useAgentAuditState(taskId: string) {
   const task = useResource(useCallback(() => getAgentTask(taskId), [taskId]), true);
   const ready = !!task.data;
   const v2 = !!task.data && isV2Task(task.data);
+  const fileScan = isFileScanTask(task.data);
   const running = v2 && isTaskRunning(task.data?.status);
   const findings = useResource(useCallback((signal: AbortSignal) => readPages(
     (skip, limit) => getAgentFindings(taskId, { ...(v2 && { include_rejected: true }), skip, limit }), signal,
   ), [taskId, v2]), ready);
-  const tree = useResource(useCallback(() => getAgentTree(taskId, !v2), [taskId, v2]), ready);
+  const tree = useResource(useCallback(() => getAgentTree(taskId, !v2), [taskId, v2]), ready && !fileScan);
   const slices = useResource(useCallback(() => getAgentSlices(taskId), [taskId]), v2);
   const signals = useResource(useCallback((signal: AbortSignal) => readPages(
     (skip, limit) => getAgentSignals(taskId, { skip, limit }), signal,
-  ), [taskId]), v2);
-  const blackboard = useResource(useCallback(() => getAgentBlackboard(taskId), [taskId]), v2);
+  ), [taskId]), v2 && !fileScan);
+  const blackboard = useResource(useCallback(() => getAgentBlackboard(taskId), [taskId]), v2 && !fileScan);
   const treeNodes = useMemo(() => buildAgentTree(tree.data?.nodes ?? []), [tree.data]);
   const refreshTask = task.refresh, refreshTree = tree.refresh, refreshFindings = findings.refresh;
   const refreshSlices = slices.refresh, refreshSignals = signals.refresh, refreshNotes = blackboard.refresh;
 
   const onChanges = useCallback((types: Set<string>) => {
+    if (fileScan) {
+      const refreshable = [...types].some(type => !["heartbeat", "reasoning_delta", "thinking_delta", "thinking_token"].includes(type));
+      if (refreshable) {
+        refreshFindings();
+        refreshSlices();
+        refreshTask();
+      }
+      return;
+    }
     // Slice and review checkpoints also update their materialized workbench data.
     const snapshot = types.has("phase_start") || [...types].some(type => terminalEvents.has(type));
     const finding = [...types].some(type => type.startsWith("finding"));
@@ -284,14 +294,22 @@ export function useAgentAuditState(taskId: string) {
     if (snapshot || types.has("note_recorded")) refreshNotes();
     if (snapshot || finding || slicesChanged) refreshTask();
     if (snapshot || [...types].some(type => /^(agent_|node_|dispatch)/.test(type))) refreshTree();
-  }, [refreshTask, refreshTree, refreshFindings, refreshSlices, refreshSignals, refreshNotes]);
+  }, [fileScan, refreshTask, refreshTree, refreshFindings, refreshSlices, refreshSignals, refreshNotes]);
 
   const trace = useTrace(taskId, !ready ? "loading" : running ? "live" : "history", onChanges);
   useEffect(() => {
     if (!running) return;
-    const timer = setInterval(() => { refreshTask(); refreshTree(); }, 5000);
+    const timer = setInterval(() => {
+      refreshTask();
+      if (fileScan) {
+        refreshSlices();
+        refreshFindings();
+      } else {
+        refreshTree();
+      }
+    }, 5000);
     return () => clearInterval(timer);
-  }, [running, refreshTask, refreshTree]);
+  }, [fileScan, running, refreshTask, refreshTree, refreshSlices, refreshFindings]);
 
   // A final REST read also covers tasks that finish while the stream is disconnected.
   const wasRunning = useRef(false);

@@ -1,6 +1,6 @@
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { LogEntry } from "../components/LogEntry";
 import { emptyTrace, reduceTrace } from "../trace";
 
@@ -100,4 +100,29 @@ it("keeps a streaming thought expanded until the user collapses it", async () =>
   expect(screen.getByText("正在定位危险汇点")).toBeVisible();
   await user.click(screen.getByRole("button", { name: "收起 推理记录" }));
   expect(screen.queryByText("正在定位危险汇点")).not.toBeInTheDocument();
+});
+
+it("localizes file scan events without presenting Agent identity or verification semantics", () => {
+  const { rows } = reduceTrace(emptyTrace(), [
+    { event_type: "agent_start", agent_id: "orchestrator", message: "File scan started for 3 file(s)" },
+    { event_type: "progress", agent_id: "orchestrator", message: "Scanned src/a.ts: 2 issue(s)", payload: { file: "src/a.ts", issues: 2 } },
+    { event_type: "warning", agent_id: "orchestrator", message: "File scan failed for src/b.ts: timeout" },
+    { event_type: "agent_complete", agent_id: "orchestrator", message: "File scan completed: 2 finding(s)" },
+    { event_type: "error", agent_id: "orchestrator", message: "File scan failed" },
+    { event_type: "error", agent_id: "orchestrator", message: "File scan cancelled" },
+    { event_type: "task_complete", agent_id: "orchestrator", message: "File scan partial", payload: { status: "partial" } },
+  ]);
+  const props = { agentId: "orchestrator", agentName: "File Scan", fileScan: true, onAgent: vi.fn(), onFinding: vi.fn() };
+  render(<ol>{rows.map(row => <LogEntry key={row.key} {...props} row={row} />)}</ol>);
+
+  expect(screen.getByText("文件扫描已开始：3 个文件")).toBeVisible();
+  expect(screen.getByText("已扫描 src/a.ts：2 个问题")).toBeVisible();
+  expect(screen.getByText("文件扫描失败（src/b.ts）：timeout")).toBeVisible();
+  expect(screen.getByText("文件扫描完成：共 2 个发现")).toBeVisible();
+  expect(screen.getByText("文件扫描失败")).toBeVisible();
+  expect(screen.getByText("文件扫描已取消")).toBeVisible();
+  expect(screen.getByText("文件扫描部分完成")).toBeVisible();
+  expect(screen.getAllByText("扫描").length).toBeGreaterThan(0);
+  expect(screen.queryByText("智能体")).toBeNull();
+  expect(screen.queryByRole("button", { name: /筛选 Agent File Scan/ })).toBeNull();
 });

@@ -70,6 +70,10 @@ export function isV2Task(task: { engine_version?: AgentTask["engine_version"] | 
   return task.engine_version === "v2";
 }
 
+export function isFileScanTask(task: Pick<AgentTask, "analysis_mode"> | null | undefined) {
+  return task?.analysis_mode === "file_scan";
+}
+
 export function percent(numerator: number, denominator: number): number | null {
   return denominator > 0 ? Math.min(100, Math.max(0, Math.round(100 * numerator / denominator))) : null;
 }

@@ -23,7 +23,7 @@ const tagLabelKeys: Record<string, string> = {
   THINK: "agent:tagThink", OUTPUT: "agent:tagOutput", TOOL: "agent:tagTool", PHASE: "agent:tagPhase",
   AGENT: "agent:tagAgent", VULN: "agent:tagVuln", CRITIC: "agent:tagCritic", VERIFY: "agent:tagVerify",
   SLICE: "agent:tagSlice", BOARD: "agent:tagBoard", INFO: "agent:tagInfo", WARN: "agent:tagWarn",
-  ERROR: "agent:tagError",
+  ERROR: "agent:tagError", SCAN: "agent:tagScan",
 };
 
 const toolLabelKeys: Record<string, string> = {
@@ -78,14 +78,16 @@ function LogContent({ text, className }: { text: string; className?: string }) {
   </div>;
 }
 
-export const LogEntry = memo(function LogEntry({ row, call, agentId, agentName, finding, onAgent, onFinding }: LogEntryProps) {
+export const LogEntry = memo(function LogEntry({ row, call, agentId, agentName, finding, fileScan = false, onAgent, onFinding }: LogEntryProps) {
   const { t: translate } = useTranslation();
   const [open, setOpen] = useState(row.kind === "reasoning" && !!row.streaming);
   const detailId = useId();
   const event = row.kind === "event" ? row : undefined;
   const thought = row.kind === "reasoning" ? row : undefined;
   const eventType = row.eventType === "artifact_submitted" && event?.artifactType ? event.artifactType : row.eventType;
-  const tag = call ? "TOOL" : thought ? (thought.channel === "thinking" ? "OUTPUT" : "THINK") : eventTags[eventType] ?? "INFO";
+  const tag = fileScan
+    ? call ? "TOOL" : thought ? (thought.channel === "thinking" ? "OUTPUT" : "THINK") : eventType.startsWith("finding") ? "VULN" : "SCAN"
+    : call ? "TOOL" : thought ? (thought.channel === "thinking" ? "OUTPUT" : "THINK") : eventTags[eventType] ?? "INFO";
   const { icon: Icon, card } = LOG_TYPE_CONFIG[tag];
   const label = traceLabels[eventType] ?? traceLabels[row.eventType] ?? formatTitle(eventType);
   const localizedToken = (value?: string) => {
@@ -101,6 +103,22 @@ export const LogEntry = memo(function LogEntry({ row, call, agentId, agentName, 
   const rawEventText = event?.text === "submit_artifact" ? "" : event?.text ?? "";
   function localizeEventText(value: string): string {
     if (!value) return "";
+    if (fileScan) {
+      const started = value.match(/^File scan started for (\d+) file\(s\)$/);
+      if (started) return translate("agent:fileScanStarted", { count: Number(started[1]) });
+      const scanned = value.match(/^Scanned (.+): (\d+) issue\(s\)$/);
+      if (scanned) return translate("agent:fileScanFileScanned", { file: scanned[1], count: Number(scanned[2]) });
+      const failedFile = value.match(/^File scan failed for (.+): (.+)$/);
+      if (failedFile) return translate("agent:fileScanFileFailed", { file: failedFile[1], error: failedFile[2] });
+      const completed = value.match(/^File scan completed: (\d+) finding\(s\)$/);
+      if (completed) return translate("agent:fileScanCompleted", { count: Number(completed[1]) });
+      const fixed: Record<string, string> = {
+        "File scan failed": "agent:fileScanFailed",
+        "File scan cancelled": "agent:fileScanCancelled",
+        "File scan partial": "agent:fileScanPartial",
+      };
+      if (fixed[value]) return translate(fixed[value]);
+    }
     const exact = localizedToken(value);
     if (exact) return exact;
     if (phaseEvents.has(row.eventType)) {
@@ -163,7 +181,7 @@ export const LogEntry = memo(function LogEntry({ row, call, agentId, agentName, 
         {status && <span title={status} className="audit-log-status audit-log-tag max-w-32 shrink-0 truncate rounded border px-1.5 py-0.5 uppercase">
           <StatusIcon className="audit-status-icon hidden size-3" /><span className="audit-status-text">{status}</span>
         </span>}
-        {agentId && <button type="button" onClick={() => onAgent(agentId)} title={agentName} aria-label={translate("agent:filterByNamedAgent", { agentName })}
+        {agentId && !fileScan && <button type="button" onClick={() => onAgent(agentId)} title={agentName} aria-label={translate("agent:filterByNamedAgent", { agentName })}
           className="audit-agent-badge relative z-10 max-w-[8rem] shrink-0 truncate rounded border border-primary/35 bg-primary/10 px-1.5 py-0.5 font-semibold text-primary hover:bg-primary/20">
           <Bot className="audit-agent-icon hidden size-3" /><span className="audit-agent-name">{agentName}</span>
         </button>}

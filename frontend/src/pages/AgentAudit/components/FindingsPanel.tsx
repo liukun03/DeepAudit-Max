@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, FileCode2, GitPullRequest, ShieldCheck } from "lucide-react";
+import { Check, ChevronDown, FileCode2, GitPullRequest, ShieldCheck, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { updateAgentFinding, type AgentFinding, type EvidenceStep } from "@/shared/api/agentTasks";
@@ -114,14 +114,48 @@ function VerificationCard({ finding, legacy, canTriage, refresh }: { finding: Ag
   </section>;
 }
 
-export function FindingsPanel({ findings, legacy, canTriage, focusId, refresh }: {
-  findings: AgentFinding[]; legacy: boolean; canTriage: boolean; focusId: string | null; refresh: () => void;
+function ScanRemediationCard({ finding, legacy, canTriage, refresh }: { finding: AgentFinding; legacy: boolean; canTriage: boolean; refresh: () => void }) {
+  const { t: translate } = useTranslation();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  async function triage(status: string) {
+    if (saving || legacy || !canTriage) return;
+    setSaving(true);
+    setError("");
+    try {
+      await updateAgentFinding(finding.task_id, finding.id, { status });
+      refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : translate("agent:couldNotUpdateStatus"));
+    } finally {
+      setSaving(false);
+    }
+  }
+  return <section className="space-y-3 rounded-lg border border-border bg-background/60 p-4">
+    <h3 className="flex items-center gap-2 text-sm font-semibold"><Wrench size={16} />{translate("agent:fileScanRemediationAndTriage")}</h3>
+    {finding.description && <p className="whitespace-pre-wrap text-sm leading-relaxed">{finding.description}</p>}
+    {(finding.fix_description || finding.suggestion) && <div><h4 className="text-xs font-semibold text-muted-foreground">{translate("common:remediation")}</h4>
+      <p className="mt-1 whitespace-pre-wrap text-sm">{finding.fix_description || finding.suggestion}</p></div>}
+    {finding.fix_code && <details><summary className="cursor-pointer rounded text-sm">{translate("agent:fixDiff")}</summary><EvidenceCode code={finding.fix_code} diff /></details>}
+    <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+      <span className="mr-auto text-xs text-muted-foreground">{translate("agent:manualTriage")} <strong className="font-medium text-foreground">{statusLabels[finding.status] ?? finding.status}</strong></span>
+      {!legacy && canTriage && triageActions.map(({ status, label }) =>
+        <Button key={status} size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={saving || finding.status === status} onClick={() => void triage(status)}>
+          {finding.status === status && <Check size={12} />}{translate(label)}
+        </Button>)}
+    </div>
+    {error && <p role="alert" className="text-sm text-destructive">{translate("common:updateFailed")} {error}</p>}
+  </section>;
+}
+
+export function FindingsPanel({ findings, legacy, canTriage, focusId, refresh, fileScan = false }: {
+  findings: AgentFinding[]; legacy: boolean; canTriage: boolean; focusId: string | null; refresh: () => void; fileScan?: boolean;
 }) {
   const { t: translate } = useTranslation();
   const focused = focusId ? findings.find(item => item.id === focusId || item.candidate_id === focusId) : undefined;
   const linked = useRef<HTMLElement>(null);
   useEffect(() => { linked.current?.scrollIntoView?.({ block: "nearest" }); }, [focused?.id]);
-  const [chosenGroup, setGroup] = useState<FindingGroup | null>(null);
+  const [chosenGroup, setGroup] = useState<FindingGroup | "scan" | null>(null);
   const [filters, setFilters] = useState(emptyFilters);
   const [openId, setOpenId] = useState<string | null>();
   const { search, severity, vulnerabilityType, status } = filters;
@@ -140,19 +174,19 @@ export function FindingsPanel({ findings, legacy, canTriage, focusId, refresh }:
     setOpenId(undefined);
   }
   const groups = useMemo(() => {
-    const result: Record<FindingGroup, AgentFinding[]> = { confirmed: [], review: [], rejected: [] };
+    const result: Record<FindingGroup | "scan", AgentFinding[]> = { confirmed: [], review: [], rejected: [], scan: [] };
     for (const finding of findings) {
       if (severity && severity !== finding.severity) continue;
       if (vulnerabilityType && vulnerabilityType !== finding.vulnerability_type) continue;
       if (status && status !== (finding.status === "open" ? "new" : finding.status)) continue;
       if (keyword && ![finding.title, finding.file_path, finding.cwe_id, finding.vulnerability_type, finding.description]
         .some(field => field?.toLowerCase().includes(keyword))) continue;
-      result[findingGroup(finding, legacy)].push(finding);
+      result[fileScan ? "scan" : findingGroup(finding, legacy)].push(finding);
     }
     return result;
-  }, [findings, legacy, severity, vulnerabilityType, status, keyword]);
-  const available: FindingGroup[] = legacy ? ["confirmed", "review"] : ["confirmed", "review", "rejected"];
-  const group = chosenGroup ?? (focused && available.find(key => groups[key].includes(focused))) ?? available.find(key => groups[key].length) ?? "confirmed";
+  }, [fileScan, findings, legacy, severity, vulnerabilityType, status, keyword]);
+  const available: (FindingGroup | "scan")[] = fileScan ? ["scan"] : legacy ? ["confirmed", "review"] : ["confirmed", "review", "rejected"];
+  const group = fileScan ? "scan" : chosenGroup ?? (focused && available.find(key => groups[key].includes(focused))) ?? available.find(key => groups[key].length) ?? "confirmed";
   const items = groups[group];
   const initial = focusId && !focused && !chosenGroup ? undefined : items.find(item => item.id === focused?.id) ?? items[0];
   const expanded = openId === undefined ? initial?.id : openId;
@@ -166,7 +200,7 @@ export function FindingsPanel({ findings, legacy, canTriage, focusId, refresh }:
         {available.map(key => <button key={key} type="button" aria-pressed={group === key}
           className={cn("rounded-full border border-border px-3 py-1.5 text-xs transition-colors hover:bg-muted", group === key && "border-primary/50 bg-primary/10 font-semibold")}
           onClick={() => { setGroup(key); setOpenId(undefined); }}>
-          {legacy && key === "confirmed" ? translate("common:verified") : groupLabels[key]} <span className="ml-1 font-mono tabular-nums">{groups[key].length}</span>
+          {key === "scan" ? translate("agent:scanFindings") : legacy && key === "confirmed" ? translate("common:verified") : groupLabels[key]} <span className="ml-1 font-mono tabular-nums">{groups[key].length}</span>
         </button>)}
       </div>
       <Input type="search" aria-label={translate("agent:searchFindings")} placeholder={translate("agent:searchFindings")}
@@ -208,17 +242,18 @@ export function FindingsPanel({ findings, legacy, canTriage, focusId, refresh }:
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                 {item.cwe_id && <span>{item.cwe_id}</span>}
                 <span className="break-all font-mono">{locationLabel(item.file_path, item.line_start, item.line_end)}</span>
-                <span>{tierLabel(item.verification_tier, legacy)}</span>
+                {!fileScan && <span>{tierLabel(item.verification_tier, legacy)}</span>}
               </div>
             </div>
             <ChevronDown className={cn("mt-0.5 size-4 shrink-0 text-muted-foreground motion-safe:transition-transform", open && "rotate-180")} />
           </div>
           {open && <div id={`finding-${item.id}`} className="select-text space-y-4 border-t border-border p-4 motion-safe:animate-in motion-safe:fade-in-0">
-            {item.description && <p className="whitespace-pre-wrap text-sm leading-relaxed">{item.description}</p>}
+            {!fileScan && item.description && <p className="whitespace-pre-wrap text-sm leading-relaxed">{item.description}</p>}
             {item.evidence_chain?.length ? <EvidenceChainViewer steps={item.evidence_chain} />
               : item.code_snippet && <EvidenceCode code={item.code_snippet} start={item.line_start ?? 1} />}
-            {!legacy && <CriticReviewCard finding={item} />}
-            <VerificationCard finding={item} legacy={legacy} canTriage={canTriage} refresh={refresh} />
+            {!legacy && !fileScan && <CriticReviewCard finding={item} />}
+            {fileScan ? <ScanRemediationCard finding={item} legacy={legacy} canTriage={canTriage} refresh={refresh} />
+              : <VerificationCard finding={item} legacy={legacy} canTriage={canTriage} refresh={refresh} />}
           </div>}
         </article>;
       })}

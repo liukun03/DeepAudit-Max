@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { AlertTriangle, Fingerprint, ListFilter, ShieldCheck, Terminal } from "lucide-react";
 import { toast } from "sonner";
@@ -20,6 +20,7 @@ import ReportExportDialog from "./components/LazyReportExportDialog";
 import { useAuth } from "@/shared/context/AuthContext";
 import { useTaskPermissions } from "@/shared/utils/permissions";
 import { useAgentAuditState } from "./hooks/useAgentAuditState";
+import { isFileScanTask } from "./workbench";
 import "./workbench.css";
 
 function Workbench({ taskId, onNew }: { taskId: string; onNew: () => void }) {
@@ -43,6 +44,13 @@ function Workbench({ taskId, onNew }: { taskId: string; onNew: () => void }) {
   const selectSideTab = (key: string) => { setAgent(""); setSideTab(key); };
   const selectSignal = (id: string) => { setSignalId(id); setTab("signals"); };
   const { data: findings, refresh: refreshFindings } = audit.findings;
+  const fileScanTask = isFileScanTask(audit.task.data);
+  useEffect(() => {
+    if (fileScanTask) {
+      setSideTab("slices");
+      setTab(current => (current === "surface" || current === "signals" ? "trace" : current));
+    }
+  }, [fileScanTask]);
   const findingsById = useMemo(() => {
     const byId = new Map(findings?.map(finding => [finding.id, finding]));
     for (const finding of findings ?? []) {
@@ -68,12 +76,13 @@ function Workbench({ taskId, onNew }: { taskId: string; onNew: () => void }) {
   }
   async function resume() {
     if (!canScan || !audit.v2 || audit.running || resuming) return;
+    const fileScan = isFileScanTask(audit.task.data);
     setResuming(true);
     try {
       await resumeAgentTask(taskId);
-      toast.success(translate("agent:auditResumedFromTheLatestCheckpoint"));
+      toast.success(translate(fileScan ? "agent:fileScanRescanStarted" : "agent:auditResumedFromTheLatestCheckpoint"));
       audit.task.refresh();
-    } catch { toast.error(translate("agent:couldNotResumeFromCheckpoint")); }
+    } catch { toast.error(translate(fileScan ? "agent:fileScanRescanFailed" : "agent:couldNotResumeFromCheckpoint")); }
     finally { setResuming(false); }
   }
   const content = "custom-scrollbar min-h-0 min-w-0 overflow-y-auto p-4 lg:p-5";
@@ -84,10 +93,11 @@ function Workbench({ taskId, onNew }: { taskId: string; onNew: () => void }) {
         (audit.slices.data?.some(s => s.status === "failed") ?? false) ||
         (task.slices_total > 0 && task.slices_completed === 0)
       );
+      const fileScan = isFileScanTask(task);
       const panels = [
         { key: "trace", label: translate("agent:liveTrace"), icon: Terminal },
         { key: "findings", label: translate("agent:findingsAndEvidenceChains"), icon: ShieldCheck, count: audit.findings.data?.filter(f => !audit.v2 || f.critic_verdict !== "rejected_fp").length ?? task.findings_count },
-        ...(audit.v2 ? [{ key: "surface", label: translate("agent:attackSurfaceAndSharedBlackboard"), icon: Fingerprint },
+        ...(audit.v2 && !fileScan ? [{ key: "surface", label: translate("agent:attackSurfaceAndSharedBlackboard"), icon: Fingerprint },
           { key: "signals", label: translate("agent:sastSignalPool"), icon: ListFilter, count: audit.signals.data?.length ?? task.signals_total }] : []),
       ];
       return <>
@@ -112,9 +122,9 @@ function Workbench({ taskId, onNew }: { taskId: string; onNew: () => void }) {
               </div>
             </TraceSection>
             <TabsContent value="findings" className={content}>
-              <ResourceView resource={audit.findings} label={translate("agent:vulnerabilityFindings")}>{findings => <FindingsPanel key={focusId} findings={findings} legacy={!audit.v2} canTriage={canTriage} focusId={focusId} refresh={audit.findings.refresh} />}</ResourceView>
+              <ResourceView resource={audit.findings} label={translate("agent:vulnerabilityFindings")}>{findings => <FindingsPanel key={focusId} findings={findings} legacy={!audit.v2} canTriage={canTriage} focusId={focusId} refresh={audit.findings.refresh} fileScan={fileScan} />}</ResourceView>
             </TabsContent>
-            {audit.v2 && <>
+            {audit.v2 && !fileScan && <>
               <TabsContent value="surface" className={content}>
                 <ResourceView resource={audit.blackboard} label={translate("agent:sharedBlackboard")}>{notes => <SurfacePanel task={task} notes={notes} signals={audit.signals.data} onSignal={selectSignal} />}</ResourceView>
               </TabsContent>

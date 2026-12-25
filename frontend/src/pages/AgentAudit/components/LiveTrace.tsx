@@ -10,7 +10,7 @@ import { exportAgentEvents, type AgentFinding, type AgentTask, type AgentTreeNod
 import { cn, downloadBlob, formatNumber, formatTokenCount } from "@/shared/utils/utils";
 import type { AgentAuditStateHook, TraceConnection } from "../hooks/useAgentAuditState";
 import type { TracePosition, TraceState } from "../trace";
-import { agentNameLabel, auditTokens, isV2Task, phaseLabel, statusLabels } from "../workbench";
+import { agentNameLabel, auditTokens, isFileScanTask, isV2Task, phaseLabel, statusLabels } from "../workbench";
 import { LogEntry } from "./LogEntry";
 import { Empty, FilterSelect } from "./WorkbenchUI";
 
@@ -60,16 +60,16 @@ function useTraceView(positions: TracePosition[], tree: AgentTreeNode[], agent: 
 
 type TraceView = ReturnType<typeof useTraceView>;
 
-function TraceToolbar({ taskId, connection, view, total, active, agent, onAgent, autoScroll, onAutoScroll }: {
+function TraceToolbar({ taskId, connection, view, total, active, agent, fileScan, onAgent, autoScroll, onAutoScroll }: {
   taskId: string; connection: TraceConnection; view: TraceView; total: number; active: boolean;
-  agent: string; onAgent: (id: string) => void; autoScroll: boolean; onAutoScroll: () => void;
+  agent: string; fileScan: boolean; onAgent: (id: string) => void; autoScroll: boolean; onAutoScroll: () => void;
 }) {
   const { t: translate } = useTranslation();
   const [exporting, setExporting] = useState(false);
   async function download(format: "json" | "markdown") {
     setExporting(true);
     try {
-      const blob = await exportAgentEvents(taskId, format, agent || undefined);
+      const blob = await exportAgentEvents(taskId, format, fileScan ? undefined : agent || undefined);
       downloadBlob(blob, `qzaudit-activity-log-${taskId.slice(0, 8)}.${format === "json" ? "json" : "md"}`);
     } catch {
       toast.error(translate("agent:couldNotExportLog"));
@@ -85,11 +85,11 @@ function TraceToolbar({ taskId, connection, view, total, active, agent, onAgent,
     </span>
     <span className="rounded border border-border bg-background px-1.5 py-0.5 tabular-nums text-muted-foreground">{agent && active ? `${view.entries.length} / ` : ""}{total} {translate("agent:records")}</span>
     {active && <>
-      <FilterSelect aria-label={translate("agent:filterByAgent")} value={agent} onChange={e => onAgent(e.target.value)} className="ml-auto h-7 w-28 max-w-[9rem] shrink overflow-hidden text-ellipsis px-1.5 text-[11px]">
+      {!fileScan && <FilterSelect aria-label={translate("agent:filterByAgent")} value={agent} onChange={e => onAgent(e.target.value)} className="ml-auto h-7 w-28 max-w-[9rem] shrink overflow-hidden text-ellipsis px-1.5 text-[11px]">
         <option value="">{translate("agent:allAgents")}</option>
         {Array.from(view.agents, ([id, name]) => <option key={id} value={id}>{name}</option>)}
         {agent && !view.agents.has(agent) && <option value={agent}>{agentNameLabel(agent)}</option>}
-      </FilterSelect>
+      </FilterSelect>}
       <button type="button" aria-pressed={autoScroll} onClick={onAutoScroll} title={translate("agent:autoScroll")} aria-label={translate("agent:autoScroll")}
         className={cn("inline-flex h-7 shrink-0 items-center gap-1 rounded border border-border px-1.5 text-muted-foreground transition-colors",
           autoScroll && "border-primary/40 bg-primary/10 text-primary")}>
@@ -128,11 +128,12 @@ export function TraceSection({ active, tree, children, ...props }: TraceProps & 
     active ? journal.getSnapshot() : journal.getSnapshot().positions.length);
   const state = typeof snapshot === "number" ? null : snapshot;
   const view = useTraceView(state?.positions ?? noPositions, active ? tree : noTree, props.agent);
+  const fileScan = isFileScanTask(props.task);
   return <>
     <div className="audit-toolbar flex shrink-0 items-center justify-between gap-x-2 border-b border-border bg-card px-4">
       {children}
       <TraceToolbar taskId={props.task.id} connection={props.trace.connection} view={view} total={typeof snapshot === "number" ? snapshot : snapshot.positions.length}
-        active={active} agent={props.agent} onAgent={props.onAgent} autoScroll={autoScroll} onAutoScroll={() => setAutoScroll(value => !value)} />
+        active={active} agent={props.agent} fileScan={fileScan} onAgent={props.onAgent} autoScroll={autoScroll} onAutoScroll={() => setAutoScroll(value => !value)} />
     </div>
     <TabsContent value="trace" className="min-h-0 min-w-0 data-[state=active]:flex data-[state=active]:flex-col">
       {state && <LiveTrace key={props.agent} {...props} state={state} view={view} autoScroll={autoScroll} onPause={() => setAutoScroll(false)} />}
@@ -148,6 +149,7 @@ function LiveTrace({ trace, state, view, findingsById, task, running, agent, onA
   const [historyOrder, setHistoryOrder] = useState<number | null>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const { entries, agents, runningNames } = view;
+  const fileScan = isFileScanTask(task);
   useEffect(() => {
     if (autoScroll) setHistoryOrder(null);
     if (autoScroll && viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
@@ -163,11 +165,12 @@ function LiveTrace({ trace, state, view, findingsById, task, running, agent, onA
       if (viewport.current) viewport.current.scrollTop = 0;
     }
   }
-  const action = running ? runningNames.join(", ") || task.current_step || phaseLabel(task.current_phase) : statusLabels[task.status] ?? task.status;
+  const fileProgress = translate("agent:fileScanFilesScanned", { scanned: task.analyzed_files ?? 0, total: task.total_files ?? 0 });
+  const action = running ? (fileScan ? fileProgress : runningNames.join(", ") || task.current_step || phaseLabel(task.current_phase)) : statusLabels[task.status] ?? task.status;
   const tokenCount = auditTokens(task);
 
   return <>
-    {agent && <div className="flex shrink-0 items-center justify-between gap-2 border-b border-primary/25 bg-primary/10 px-4 py-1.5 font-mono text-xs text-primary">
+    {agent && !fileScan && <div className="flex shrink-0 items-center justify-between gap-2 border-b border-primary/25 bg-primary/10 px-4 py-1.5 font-mono text-xs text-primary">
       <span className="flex min-w-0 items-center gap-2"><Filter className="size-3.5 shrink-0" /><span className="truncate">{agents.get(agent) || agentNameLabel(agent)}</span></span>
       <button type="button" onClick={() => onAgent("")} className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 hover:bg-primary/10"><X className="size-3" />{translate("agent:clearFilters")}</button>
     </div>}
@@ -190,7 +193,7 @@ function LiveTrace({ trace, state, view, findingsById, task, running, agent, onA
         const agentId = view.resolveAgent(position.agent);
         const call = position.call !== undefined && row.kind === "tools" ? row.calls[position.call - (row.firstCall ?? 0)] : undefined;
         return <LogEntry key={position.call === undefined ? row.key : `${row.key}/call-${position.call}`} row={row} call={call}
-          agentId={agentId} agentName={agents.get(agentId) || ""} onAgent={onAgent} onFinding={onFinding}
+          agentId={agentId} agentName={agents.get(agentId) || ""} fileScan={fileScan} onAgent={onAgent} onFinding={onFinding}
           finding={row.kind === "event" && row.findingId ? findingsById.get(row.findingId) : undefined} />;
       })}</ol>
         : <Empty>{trace.connection === "loading" ? translate("agent:loadingTraceProgress") : translate("agent:noMatchingTraceRecords")}</Empty>}
@@ -205,8 +208,10 @@ function LiveTrace({ trace, state, view, findingsById, task, running, agent, onA
         <span className="truncate" title={action || ""}>{action || ""}</span>
       </span>
       <span className="relative flex shrink-0 items-center gap-2 tabular-nums text-muted-foreground">
-        {isV2Task(task) ? <span>{translate("agent:slices")} {task.slices_completed}/{task.slices_total}</span> : <span>{translate("common:files")} {task.analyzed_files}/{task.total_files}</span>}
-        <span className="border-l border-border pl-2">{translate("agent:tools")} {task.tool_calls_count}</span>
+        {fileScan ? <span>{fileProgress}</span>
+          : isV2Task(task) ? <span>{translate("agent:slices")} {task.slices_completed}/{task.slices_total}</span>
+            : <span>{translate("common:files")} {task.analyzed_files}/{task.total_files}</span>}
+        {!fileScan && <span className="border-l border-border pl-2">{translate("agent:tools")} {task.tool_calls_count}</span>}
         <span
           title={`${formatNumber(tokenCount)} ${translate("common:tokenUnit")}`}
           className="border-l border-border pl-2"
