@@ -21,6 +21,7 @@ logger = logging.getLogger(__name__)
 
 INSTANT_ANALYSIS_MAX_CONCURRENT = 2
 ACTIVE_ANALYSIS_STATUSES = ("queued", "analyzing")
+DELETABLE_ANALYSIS_STATUSES = ("completed", "failed", "cancelled", "paused")
 INTERRUPTED_ANALYSIS_ERROR = "服务重启导致分析中断，请重新提交分析"
 
 

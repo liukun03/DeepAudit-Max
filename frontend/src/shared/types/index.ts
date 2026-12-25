@@ -98,7 +98,13 @@ export interface ProjectMember {
   project?: Project;
 }
 
-export type InstantAnalysisStatus = "queued" | "analyzing" | "completed" | "failed" | "cancelled";
+export type InstantAnalysisStatus =
+  | "queued"
+  | "analyzing"
+  | "completed"
+  | "failed"
+  | "cancelled"
+  | "paused";
 
 export interface InstantAnalysis {
   id: string;

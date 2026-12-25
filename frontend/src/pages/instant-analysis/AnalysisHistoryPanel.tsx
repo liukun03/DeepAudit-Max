@@ -19,7 +19,12 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import type { InstantAnalysis, InstantAnalysisStatus } from "@/shared/types";
+import type { InstantAnalysis } from "@/shared/types";
+import {
+  getInstantAnalysisStatusMeta,
+  isActiveAnalysisStatus,
+  isDeletableAnalysisStatus,
+} from "@/pages/instant-analysis/analysisStatus";
 
 type AnalysisAction = "cancel" | "delete";
 
@@ -45,8 +50,6 @@ interface AnalysisHistoryPanelProps {
   onViewReport: (record: InstantAnalysis) => void;
 }
 
-const ACTIVE_STATUSES = new Set<InstantAnalysisStatus>(["queued", "analyzing"]);
-
 function formatDate(dateValue: string) {
   const date = new Date(dateValue);
   if (Number.isNaN(date.getTime())) return dateValue;
@@ -56,41 +59,6 @@ function formatDate(dateValue: string) {
     hour: "2-digit",
     minute: "2-digit",
   });
-}
-
-function getStatusMeta(status: InstantAnalysisStatus) {
-  switch (status) {
-    case "queued":
-      return {
-        className: "cyber-badge-warning",
-        icon: <Clock className="h-3 w-3" />,
-        label: "audit:queuedForAnalysis",
-      };
-    case "analyzing":
-      return {
-        className: "cyber-badge-info",
-        icon: <Loader2 className="h-3 w-3 animate-spin" />,
-        label: "common:analyzing",
-      };
-    case "completed":
-      return {
-        className: "cyber-badge-success",
-        icon: <CheckCircle className="h-3 w-3" />,
-        label: "common:completed",
-      };
-    case "failed":
-      return {
-        className: "cyber-badge-danger",
-        icon: <AlertTriangle className="h-3 w-3" />,
-        label: "common:failed",
-      };
-    default:
-      return {
-        className: "cyber-badge-muted",
-        icon: <X className="h-3 w-3" />,
-        label: "common:cancelled",
-      };
-  }
 }
 
 export default function AnalysisHistoryPanel({
@@ -117,6 +85,7 @@ export default function AnalysisHistoryPanel({
   const { t: translate } = useTranslation();
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const hasOwnedRecords = scope === "mine" && total > 0;
+  const clearBlocked = analyzingCount > 0 || queuedCount > 0;
 
   return (
     <section
@@ -173,10 +142,10 @@ export default function AnalysisHistoryPanel({
               variant="outline"
               size="sm"
               onClick={onClear}
-              disabled={loading || analyzingCount > 0}
+              disabled={loading || clearBlocked}
               aria-label={translate("audit:clearMyAnalyses")}
               title={
-                analyzingCount > 0
+                clearBlocked
                   ? translate("audit:clearHistoryBlockedByAnalyzing")
                   : translate("audit:clearMyAnalyses")
               }
@@ -233,12 +202,12 @@ export default function AnalysisHistoryPanel({
           <ScrollArea className="h-full">
             <div className="space-y-2 p-3 pr-4">
               {records.map((record, index) => {
-                const active = ACTIVE_STATUSES.has(record.status);
+                const active = isActiveAnalysisStatus(record.status);
+                const deletable = isDeletableAnalysisStatus(record.status);
                 const completed = record.status === "completed";
-                const analyzing = record.status === "analyzing";
                 const owned = Boolean(currentUserId) && record.user_id === currentUserId;
                 const pendingAction = pendingActions[record.id];
-                const statusMeta = getStatusMeta(record.status);
+                const statusMeta = getInstantAnalysisStatusMeta(record.status);
                 const qualityScore = record.quality_score ?? 0;
                 const initiator =
                   record.full_name || record.username || record.email || record.user_id || translate("audit:unknownUser");
@@ -264,7 +233,7 @@ export default function AnalysisHistoryPanel({
                       </Badge>
                       <Badge className={`${statusMeta.className} shrink-0 gap-1 px-1.5 py-0 text-[10px] tracking-normal`}>
                         {statusMeta.icon}
-                        {translate(statusMeta.label)}
+                        {translate(statusMeta.labelKey)}
                       </Badge>
                       <time className="ml-auto shrink-0 text-[10px] text-muted-foreground">
                         {formatDate(record.created_at)}
@@ -307,6 +276,8 @@ export default function AnalysisHistoryPanel({
                           <Clock className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" />
                         ) : record.status === "analyzing" ? (
                           <Loader2 className="h-3 w-3 shrink-0 animate-spin text-sky-600 dark:text-sky-400" />
+                        ) : record.status === "paused" ? (
+                          <Clock className="h-3 w-3 shrink-0 text-muted-foreground" />
                         ) : (
                           <X className="h-3 w-3 shrink-0" />
                         )}
@@ -314,7 +285,9 @@ export default function AnalysisHistoryPanel({
                           ? translate("audit:analysisWaitingForSlot")
                           : record.status === "analyzing"
                             ? translate("audit:aiIsAnalyzingYourCode")
-                            : translate("audit:analysisStopped")}
+                            : record.status === "paused"
+                              ? translate("audit:analysisPaused")
+                              : translate("audit:analysisStopped")}
                       </p>
                     )}
 
@@ -364,10 +337,10 @@ export default function AnalysisHistoryPanel({
                             variant="ghost"
                             size="sm"
                             onClick={() => onDelete(record)}
-                            disabled={Boolean(pendingAction) || analyzing}
+                            disabled={Boolean(pendingAction) || !deletable}
                             aria-label={translate("audit:deleteAnalysis")}
                             title={
-                              analyzing
+                              !deletable
                                 ? translate("audit:deleteAnalyzingAnalysisBlocked")
                                 : translate("audit:deleteAnalysis")
                             }
