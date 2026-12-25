@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 # isort: split
@@ -35,6 +36,7 @@ from app.api.v1.endpoints.projects import (
 )
 from app.db.base import Base
 from app.db.session import get_db
+from app.models.agent_task import AgentTask
 from app.models.project import Project, ProjectMember
 from app.models.user import User
 from app.models.user_config import UserConfig
@@ -96,6 +98,12 @@ def _scalars_all_result(objects):
     return result
 
 
+def _rows_result(rows):
+    result = MagicMock()
+    result.all.return_value = rows
+    return result
+
+
 def _mock_db_for_create():
     """Build a db mock suitable for create_project (add, commit, refresh)."""
     db = AsyncMock()
@@ -117,6 +125,14 @@ def _mock_db_for_create():
 
 
 class TestCreateProject:
+    def test_project_name_is_trimmed_and_limited_to_100_characters(self):
+        assert (
+            ProjectCreate(name="  Trimmed project  ", source_type="zip").name == "Trimmed project"
+        )
+
+        with pytest.raises(ValidationError):
+            ProjectCreate(name="x" * 101, source_type="zip")
+
     @pytest.mark.asyncio
     async def test_create_repository_project(self, public_git_dns):
         """Create a repository-type project."""
@@ -139,6 +155,28 @@ class TestCreateProject:
         db.commit.assert_called_once()
         # The returned object should have been refreshed
         assert result.id == "new-proj-001"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("repository_url", [None, "", "   "])
+    async def test_create_repository_project_requires_repository_url(self, repository_url):
+        """Repository projects must include a non-empty repository URL."""
+        db = _mock_db_for_create()
+        user = _make_user()
+
+        project_in = ProjectCreate(
+            name="Missing Repository",
+            source_type="repository",
+            repository_url=repository_url,
+            repository_type="github",
+        )
+
+        with pytest.raises(HTTPException) as exc_info:
+            await create_project(db=db, project_in=project_in, current_user=user)
+
+        assert exc_info.value.status_code == 400
+        assert exc_info.value.detail == "仓库地址不能为空"
+        db.add.assert_not_called()
+        db.commit.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_create_zip_project_ignores_repo_url(self):
@@ -178,6 +216,7 @@ async def projects_client(monkeypatch):
                 tables=[
                     User.__table__,
                     Project.__table__,
+                    AgentTask.__table__,
                     ProjectMember.__table__,
                     UserConfig.__table__,
                 ],
@@ -219,6 +258,35 @@ async def projects_client(monkeypatch):
                     Project(name=target.name, owner_id=other.id),
                 ]
             )
+            await db.flush()
+            db.add_all(
+                [
+                    AgentTask(
+                        project_id=projects[0].id,
+                        created_by=owner.id,
+                        findings_count=4,
+                        status="completed",
+                        quality_score=80.0,
+                        engine_version="v2",
+                    ),
+                    AgentTask(
+                        project_id=projects[0].id,
+                        created_by=owner.id,
+                        findings_count=2,
+                        status="pending",
+                        quality_score=40.0,
+                        engine_version="v2",
+                    ),
+                    AgentTask(
+                        project_id=projects[2].id,
+                        created_by=owner.id,
+                        findings_count=9,
+                        status="completed",
+                        quality_score=60.0,
+                        engine_version="v2",
+                    ),
+                ]
+            )
             await db.commit()
             monkeypatch.setitem(app.dependency_overrides, get_db, lambda: db)
             monkeypatch.setitem(app.dependency_overrides, deps.get_current_user, lambda: owner)
@@ -228,6 +296,30 @@ async def projects_client(monkeypatch):
                 yield client
     finally:
         await engine.dispose()
+
+
+async def test_http_enforces_project_name_length_on_create_and_update(projects_client):
+    existing = (await projects_client.get(PROJECTS_URL, params={"limit": 1})).json()[0]
+    overlong_name = "x" * 101
+
+    created = await projects_client.post(
+        PROJECTS_URL,
+        json={"name": overlong_name, "source_type": "zip"},
+    )
+    assert created.status_code == 422
+
+    updated = await projects_client.put(
+        f"{PROJECTS_URL}{existing['id']}",
+        json={"name": overlong_name},
+    )
+    assert updated.status_code == 422
+
+    accepted = await projects_client.post(
+        PROJECTS_URL,
+        json={"name": f"  {'x' * 100}  ", "source_type": "zip"},
+    )
+    assert accepted.status_code == 200
+    assert accepted.json()["name"] == "x" * 100
 
 
 async def test_bitbucket_project_branch_and_file_routes(
@@ -278,6 +370,32 @@ async def test_bitbucket_project_branch_and_file_routes(
 
 
 class TestReadProjects:
+    async def test_http_aggregates_task_issue_and_quality_stats_per_project(self, projects_client):
+        result = await projects_client.get(PROJECTS_URL, params={"limit": 4})
+
+        assert result.status_code == 200
+        projects = {project["name"]: project for project in result.json()}
+        assert (projects["Project 001"]["task_count"], projects["Project 001"]["issue_count"]) == (
+            2,
+            6,
+        )
+        assert (projects["Project 002"]["task_count"], projects["Project 002"]["issue_count"]) == (
+            0,
+            0,
+        )
+        assert (projects["Project 003"]["task_count"], projects["Project 003"]["issue_count"]) == (
+            1,
+            9,
+        )
+        assert (projects["Project 004"]["task_count"], projects["Project 004"]["issue_count"]) == (
+            0,
+            0,
+        )
+        assert projects["Project 001"]["avg_quality_score"] == 80.0
+        assert projects["Project 002"]["avg_quality_score"] == 0.0
+        assert projects["Project 003"]["avg_quality_score"] == 60.0
+        assert projects["Project 004"]["avg_quality_score"] == 0.0
+
     async def test_http_pages_past_100_and_cors_count(self, projects_client):
         first = await projects_client.get(PROJECTS_URL, headers={"Origin": "http://frontend.test"})
         assert first.status_code == 200
@@ -344,13 +462,20 @@ class TestReadProjects:
         """By default, only active (non-deleted) projects are returned."""
         db = AsyncMock()
         proj1 = _make_project(project_id="p1", is_active=True)
-        db.execute.return_value = _scalars_all_result([proj1])
+        db.execute.side_effect = [
+            _scalars_all_result([proj1]),
+            _rows_result([("p1", 2, 6, 87.5)]),
+        ]
 
         user = _make_user()
         result = await read_projects(db=db, current_user=user)
 
         assert len(result) == 1
         assert result[0].id == "p1"
+        assert result[0].task_count == 2
+        assert result[0].issue_count == 6
+        assert result[0].avg_quality_score == 87.5
+        assert db.execute.await_count == 2
 
     @pytest.mark.asyncio
     async def test_list_projects_includes_deleted(self):
@@ -358,12 +483,18 @@ class TestReadProjects:
         db = AsyncMock()
         proj1 = _make_project(project_id="p1", is_active=True)
         proj2 = _make_project(project_id="p2", is_active=False)
-        db.execute.return_value = _scalars_all_result([proj1, proj2])
+        db.execute.side_effect = [
+            _scalars_all_result([proj1, proj2]),
+            _rows_result([("p1", 1, 3, 90.0)]),
+        ]
 
         user = _make_user()
         result = await read_projects(include_deleted=True, db=db, current_user=user)
 
         assert len(result) == 2
+        assert (result[0].task_count, result[0].issue_count) == (1, 3)
+        assert (result[1].task_count, result[1].issue_count) == (0, 0)
+        assert (result[0].avg_quality_score, result[1].avg_quality_score) == (90.0, 0.0)
 
     @pytest.mark.asyncio
     async def test_list_projects_empty(self):
@@ -428,6 +559,12 @@ class TestReadProject:
 
 
 class TestUpdateProject:
+    def test_update_name_is_trimmed_and_limited_to_100_characters(self):
+        assert ProjectUpdate(name="  Updated Name  ").name == "Updated Name"
+
+        with pytest.raises(ValidationError):
+            ProjectUpdate(name="x" * 101)
+
     @pytest.mark.asyncio
     async def test_update_project_name(self):
         """Successfully update a project's name."""
@@ -442,6 +579,47 @@ class TestUpdateProject:
 
         assert proj.name == "Updated Name"
         db.commit.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_update_project_rejects_null_name(self):
+        proj = _make_project()
+        db = AsyncMock()
+        db.get.return_value = proj
+        db.scalar.return_value = None
+
+        user = _make_user()
+        with pytest.raises(HTTPException) as exc_info:
+            await update_project(
+                id="proj-001",
+                project_in=ProjectUpdate(name=None),
+                db=db,
+                current_user=user,
+            )
+
+        assert exc_info.value.status_code == 400
+        assert exc_info.value.detail == "项目名称不能为空"
+        db.commit.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_update_repository_project_rejects_empty_url(self):
+        """A repository project cannot be saved without a repository URL."""
+        proj = _make_project()
+        db = AsyncMock()
+        db.get.return_value = proj
+        db.scalar.return_value = None
+
+        user = _make_user()
+        with pytest.raises(HTTPException) as exc_info:
+            await update_project(
+                id="proj-001",
+                project_in=ProjectUpdate(repository_url=None),
+                db=db,
+                current_user=user,
+            )
+
+        assert exc_info.value.status_code == 400
+        assert exc_info.value.detail == "仓库地址不能为空"
+        db.commit.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_update_project_not_found(self):

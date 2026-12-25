@@ -166,20 +166,45 @@ async def test_pagination_batches_memberships_and_denies_invalid_legacy_roles(
             [
                 ProjectMember(project_id="private", user_id="member", role="owner"),
                 ProjectMember(project_id="repo", user_id="member", role="member"),
+                AgentTask(
+                    project_id="repo",
+                    created_by="owner",
+                    findings_count=5,
+                    engine_version="v2",
+                ),
+                AgentTask(
+                    project_id="repo",
+                    created_by="member",
+                    findings_count=3,
+                    engine_version="v2",
+                ),
+                AgentTask(
+                    project_id="zip",
+                    created_by="owner",
+                    findings_count=0,
+                    engine_version="v2",
+                ),
             ]
         )
         await db.commit()
     _login(rbac_client, "member")
     statements = []
+    task_stat_statements = []
 
     @event.listens_for(rbac_sessions.kw["bind"].sync_engine, "before_cursor_execute")
     def collect(conn, cursor, statement, parameters, context, executemany):
         if statement.startswith("SELECT project_members."):
             statements.append(statement)
+        if "FROM agent_tasks" in statement and "GROUP BY agent_tasks.project_id" in statement:
+            task_stat_statements.append(statement)
 
     response = await rbac_client.get("/projects/")
     assert len(statements) == 1
+    assert len(task_stat_statements) == 1
     assert response.headers["X-Total-Count"] == "2"
+    projects = {item["id"]: item for item in response.json()}
+    assert (projects["repo"]["task_count"], projects["repo"]["issue_count"]) == (2, 8)
+    assert (projects["zip"]["task_count"], projects["zip"]["issue_count"]) == (1, 0)
     pages = [await rbac_client.get(f"/projects/?limit=1&skip={i}") for i in range(3)]
     assert [p.json() for p in pages] == [response.json()[:1], response.json()[1:], []]
     assert all(p.headers["X-Total-Count"] == "2" for p in pages)

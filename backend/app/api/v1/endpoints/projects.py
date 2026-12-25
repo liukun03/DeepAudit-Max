@@ -16,7 +16,7 @@ from fastapi import (
     Response,
     UploadFile,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, StringConstraints
 from sqlalchemy import func, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -72,15 +72,28 @@ from app.utils.repo_utils import repository_token
 
 router = APIRouter()
 
+PROJECT_NAME_MAX_LENGTH = 100
+ProjectName = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=PROJECT_NAME_MAX_LENGTH,
+    ),
+]
+
 
 async def _require_git_url(url: str | None, repo_type: str | None) -> None:
-    if not await asyncio.to_thread(validate_git_url, url, repo_type):
+    normalized_url = url.strip() if url else ""
+    if not normalized_url:
+        raise HTTPException(status_code=400, detail="仓库地址不能为空")
+    if not await asyncio.to_thread(validate_git_url, normalized_url, repo_type):
         raise HTTPException(status_code=400, detail="无效或未获授权的仓库 URL")
 
 
 # Schemas
 class ProjectCreate(BaseModel):
-    name: str
+    name: ProjectName
     source_type: str | None = "repository"  # 'repository' 或 'zip'
     repository_url: str | None = None
     repository_type: str | None = "other"  # github, gitlab, other
@@ -90,7 +103,7 @@ class ProjectCreate(BaseModel):
 
 
 class ProjectUpdate(BaseModel):
-    name: str | None = None
+    name: ProjectName | None = None
     source_type: str | None = None
     repository_url: str | None = None
     repository_type: str | None = None
@@ -127,16 +140,61 @@ class ProjectResponse(BaseModel):
     owner: OwnerSchema | None = None
     current_user_role: str | None = None
     capabilities: dict[str, bool] | None = None
+    task_count: int | None = None
+    issue_count: int | None = None
+    avg_quality_score: float | None = None
 
     class Config:
         from_attributes = True
 
 
-def _serialize_project(project: Project, effective_role: str | None) -> ProjectResponse:
+def _serialize_project(
+    project: Project,
+    effective_role: str | None,
+    *,
+    task_count: int | None = None,
+    issue_count: int | None = None,
+    avg_quality_score: float | None = None,
+) -> ProjectResponse:
     response = ProjectResponse.model_validate(project)
     response.current_user_role = effective_role
     response.capabilities = compute_project_capabilities(effective_role)
+    if task_count is not None:
+        response.task_count = task_count
+    if issue_count is not None:
+        response.issue_count = issue_count
+    if avg_quality_score is not None:
+        response.avg_quality_score = avg_quality_score
     return response
+
+
+async def _get_project_task_stats(
+    db: AsyncSession,
+    project_ids: list[str],
+) -> dict[str, tuple[int, int, float]]:
+    if not project_ids:
+        return {}
+
+    result = await db.execute(
+        select(
+            AgentTask.project_id,
+            func.count(AgentTask.id),
+            func.coalesce(func.sum(AgentTask.findings_count), 0),
+            func.coalesce(
+                func.avg(AgentTask.quality_score).filter(
+                    AgentTask.status == AgentTaskStatus.COMPLETED,
+                    AgentTask.quality_score > 0,
+                ),
+                0.0,
+            ),
+        )
+        .where(AgentTask.project_id.in_(project_ids))
+        .group_by(AgentTask.project_id)
+    )
+    return {
+        project_id: (int(task_count or 0), int(issue_count or 0), float(avg_quality_score or 0.0))
+        for project_id, task_count, issue_count, avg_quality_score in result.all()
+    }
 
 
 class StatsResponse(BaseModel):
@@ -164,13 +222,14 @@ async def create_project(
 
     # 根据 source_type 设置默认值
     source_type = project_in.source_type or "repository"
-    if source_type == "repository" and project_in.repository_url is not None:
-        await _require_git_url(project_in.repository_url, project_in.repository_type)
+    repository_url = (project_in.repository_url or "").strip() or None
+    if source_type == "repository":
+        await _require_git_url(repository_url, project_in.repository_type)
 
     project = Project(
         name=project_in.name,
         source_type=source_type,
-        repository_url=project_in.repository_url if source_type == "repository" else None,
+        repository_url=repository_url if source_type == "repository" else None,
         repository_type=project_in.repository_type or "other"
         if source_type == "repository"
         else "other",
@@ -243,6 +302,7 @@ async def read_projects(
     )
     result = await db.execute(query)
     projects = result.scalars().all()
+    task_stats = await _get_project_task_stats(db, [project.id for project in projects])
     member_roles = {}
     shared_ids = [p.id for p in projects if p.owner_id != current_user.id]
     if shared_ids and not is_system_admin(current_user):
@@ -252,10 +312,20 @@ async def read_projects(
             )
         )
         member_roles = dict(iter(memberships))
-    return [
-        _serialize_project(p, resolve_project_role(p, current_user, member_roles.get(p.id)))
-        for p in projects
-    ]
+
+    items = []
+    for project in projects:
+        task_count, issue_count, avg_quality_score = task_stats.get(project.id, (0, 0, 0.0))
+        items.append(
+            _serialize_project(
+                project,
+                resolve_project_role(project, current_user, member_roles.get(project.id)),
+                task_count=task_count,
+                issue_count=issue_count,
+                avg_quality_score=avg_quality_score,
+            )
+        )
+    return items
 
 
 @router.get("/deleted", response_model=list[ProjectResponse])
@@ -378,13 +448,20 @@ async def update_project(
     )
 
     update_data = project_in.model_dump(exclude_unset=True)
+    if "name" in update_data and update_data["name"] is None:
+        raise HTTPException(status_code=400, detail="项目名称不能为空")
     if {"source_type", "repository_type", "repository_url"} & update_data.keys():
         url = update_data.get("repository_url", project.repository_url)
         source_type = update_data.get("source_type", project.source_type)
         if source_type == "zip":
             update_data["repository_url"] = None
-        elif url is not None:
-            await _require_git_url(url, update_data.get("repository_type", project.repository_type))
+        else:
+            normalized_url = url.strip() if isinstance(url, str) else url
+            await _require_git_url(
+                normalized_url, update_data.get("repository_type", project.repository_type)
+            )
+            if "repository_url" in update_data:
+                update_data["repository_url"] = normalized_url
     if "programming_languages" in update_data and update_data["programming_languages"] is not None:
         update_data["programming_languages"] = json.dumps(update_data["programming_languages"])
 
