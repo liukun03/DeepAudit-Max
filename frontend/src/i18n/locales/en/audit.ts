@@ -318,7 +318,7 @@ export default {
   "myAnalyses": "My records",
   "analysisInitiator": "Initiated by",
   "sequenceNumber": "No.",
-  "runningAnalysesCount": "Analyzing {{count}}/{{limit}}",
+  "runningAnalysesCount": "Analyzing {{count}}",
   "clearMyAnalyses": "Clear my records",
   "exportJson": "Export JSON",
   "exportPdf": "Export PDF",

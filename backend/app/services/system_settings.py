@@ -3,19 +3,24 @@
 import json
 from collections.abc import Iterable
 
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.config import settings
 from app.models.system_setting import SystemSetting
 from app.services.llm.types import (
     set_runtime_allowed_endpoints,
     validate_model_allowlist_endpoint,
 )
-from sqlalchemy.ext.asyncio import AsyncSession
 
 PUBLIC_REGISTRATION_ENABLED_KEY = "public_registration_enabled"
 REGISTRATION_APPROVAL_REQUIRED_KEY = "registration_approval_required"
 MODEL_ALLOWED_ENDPOINTS_KEY = "model_allowed_endpoints"
+INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE_KEY = "instant_analysis_max_concurrent_per_profile"
 _MAX_MODEL_ALLOWED_ENDPOINTS = 100
 _MAX_ENDPOINT_LENGTH = 2048
+DEFAULT_INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE = 1
+MIN_INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE = 1
+MAX_INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE = 20
 
 
 def _parse_bool(value: object, default: bool) -> bool:
@@ -29,6 +34,34 @@ def _parse_bool(value: object, default: bool) -> bool:
     return default
 
 
+def normalize_instant_analysis_max_concurrent_per_profile(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("即时分析并发数必须是 1 到 20 之间的整数")
+    if not (
+        MIN_INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE
+        <= value
+        <= MAX_INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE
+    ):
+        raise ValueError("即时分析并发数必须在 1 到 20 之间")
+    return value
+
+
+def _parse_instant_analysis_max_concurrent_per_profile(value: object) -> int:
+    if not isinstance(value, str):
+        return DEFAULT_INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE
+    normalized = value.strip()
+    if not normalized or not normalized.isascii() or not normalized.isdigit():
+        return DEFAULT_INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE
+    parsed = int(normalized)
+    if not (
+        MIN_INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE
+        <= parsed
+        <= MAX_INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE
+    ):
+        return DEFAULT_INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE
+    return parsed
+
+
 async def get_public_registration_enabled(db: AsyncSession) -> bool:
     row = await db.get(SystemSetting, PUBLIC_REGISTRATION_ENABLED_KEY)
     value = getattr(row, "value", None) if row is not None else None
@@ -39,6 +72,12 @@ async def get_registration_approval_required(db: AsyncSession) -> bool:
     row = await db.get(SystemSetting, REGISTRATION_APPROVAL_REQUIRED_KEY)
     value = getattr(row, "value", None) if row is not None else None
     return _parse_bool(value, False)
+
+
+async def get_instant_analysis_max_concurrent_per_profile(db: AsyncSession) -> int:
+    row = await db.get(SystemSetting, INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE_KEY)
+    value = getattr(row, "value", None) if row is not None else None
+    return _parse_instant_analysis_max_concurrent_per_profile(value)
 
 
 def _dedupe_endpoints(entries: Iterable[str]) -> list[str]:
@@ -123,16 +162,33 @@ async def _set_json_setting(db: AsyncSession, key: str, value: object) -> None:
         row.value = serialized
 
 
+async def _set_int_setting(db: AsyncSession, key: str, value: int) -> None:
+    serialized = str(value)
+    row = await db.get(SystemSetting, key)
+    if row is None:
+        db.add(SystemSetting(key=key, value=serialized))
+    else:
+        row.value = serialized
+
+
 async def set_system_settings(
     db: AsyncSession,
     *,
     public_registration_enabled: bool | None = None,
     registration_approval_required: bool | None = None,
     model_allowed_endpoints: Iterable[object] | None = None,
+    instant_analysis_max_concurrent_per_profile: object | None = None,
 ) -> list[str] | None:
     normalized_endpoints = (
         normalize_model_allowed_endpoints(model_allowed_endpoints)
         if model_allowed_endpoints is not None
+        else None
+    )
+    normalized_instant_concurrency = (
+        normalize_instant_analysis_max_concurrent_per_profile(
+            instant_analysis_max_concurrent_per_profile
+        )
+        if instant_analysis_max_concurrent_per_profile is not None
         else None
     )
     if public_registration_enabled is not None:
@@ -143,6 +199,12 @@ async def set_system_settings(
         )
     if normalized_endpoints is not None:
         await _set_json_setting(db, MODEL_ALLOWED_ENDPOINTS_KEY, normalized_endpoints)
+    if normalized_instant_concurrency is not None:
+        await _set_int_setting(
+            db,
+            INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE_KEY,
+            normalized_instant_concurrency,
+        )
     await db.commit()
     if normalized_endpoints is not None:
         set_runtime_allowed_endpoints(normalized_endpoints)

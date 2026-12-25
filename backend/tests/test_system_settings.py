@@ -3,14 +3,18 @@
 import json
 
 import pytest
+
 from app.core import security
 from app.core.security import create_access_token
 from app.models import AgentTask, InstantAnalysis, Project, SystemSetting, User
 from app.services.llm import types
 from app.services.llm.types import trusted_model_endpoint
 from app.services.system_settings import (
+    INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE_KEY,
     MODEL_ALLOWED_ENDPOINTS_KEY,
+    get_instant_analysis_max_concurrent_per_profile,
     load_runtime_model_allowed_endpoints,
+    normalize_instant_analysis_max_concurrent_per_profile,
     normalize_model_allowed_endpoints,
 )
 
@@ -126,6 +130,7 @@ async def test_registration_approval_setting_permissions_defaults_and_partial_up
         "publicRegistrationEnabled": True,
         "registrationApprovalRequired": False,
         "modelAllowedEndpoints": [],
+        "instantAnalysisMaxConcurrentPerProfile": 1,
     }
 
     approval_enabled = await rbac_client.put(
@@ -136,6 +141,7 @@ async def test_registration_approval_setting_permissions_defaults_and_partial_up
         "publicRegistrationEnabled": True,
         "registrationApprovalRequired": True,
         "modelAllowedEndpoints": [],
+        "instantAnalysisMaxConcurrentPerProfile": 1,
     }
     defaults = (await rbac_client.get("/config/defaults")).json()
     assert defaults["publicRegistrationEnabled"] is True
@@ -149,7 +155,95 @@ async def test_registration_approval_setting_permissions_defaults_and_partial_up
         "publicRegistrationEnabled": False,
         "registrationApprovalRequired": True,
         "modelAllowedEndpoints": [],
+        "instantAnalysisMaxConcurrentPerProfile": 1,
     }
+
+
+async def test_admin_configures_instant_analysis_concurrency_per_profile(
+    rbac_client, rbac_sessions
+):
+    member_headers = _headers("member")
+    assert (
+        await rbac_client.get("/config/system-settings", headers=member_headers)
+    ).status_code == 403
+    assert (
+        await rbac_client.put(
+            "/config/system-settings",
+            json={"instantAnalysisMaxConcurrentPerProfile": 2},
+            headers=member_headers,
+        )
+    ).status_code == 403
+
+    initial = await rbac_client.get("/config/system-settings")
+    assert initial.status_code == 200
+    assert initial.json()["instantAnalysisMaxConcurrentPerProfile"] == 1
+
+    for value in (1, 20):
+        saved = await rbac_client.put(
+            "/config/system-settings",
+            json={"instantAnalysisMaxConcurrentPerProfile": value},
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["instantAnalysisMaxConcurrentPerProfile"] == value
+        current = await rbac_client.get("/config/system-settings")
+        assert current.json()["instantAnalysisMaxConcurrentPerProfile"] == value
+
+    async with rbac_sessions() as db:
+        assert await get_instant_analysis_max_concurrent_per_profile(db) == 20
+
+
+@pytest.mark.parametrize("value", [0, -1, 21, True, False, "2", 2.5])
+async def test_instant_analysis_concurrency_rejects_invalid_values_without_partial_updates(
+    rbac_client, monkeypatch, value
+):
+    monkeypatch.setattr(types.settings, "MODEL_ALLOWED_ENDPOINTS", "")
+    monkeypatch.setattr(types.settings, "ALLOW_CUSTOM_MODEL_ENDPOINTS", True)
+    before = await rbac_client.put(
+        "/config/system-settings",
+        json={
+            "publicRegistrationEnabled": True,
+            "modelAllowedEndpoints": ["https://existing.example.com/v1"],
+            "instantAnalysisMaxConcurrentPerProfile": 3,
+        },
+    )
+    assert before.status_code == 200, before.text
+
+    rejected = await rbac_client.put(
+        "/config/system-settings",
+        json={
+            "publicRegistrationEnabled": False,
+            "modelAllowedEndpoints": ["https://changed.example.com/v1"],
+            "instantAnalysisMaxConcurrentPerProfile": value,
+        },
+    )
+    assert rejected.status_code == 400
+    assert "并发" in rejected.json()["detail"]
+
+    current = await rbac_client.get("/config/system-settings")
+    assert current.json() == before.json()
+
+
+@pytest.mark.parametrize("value", [0, -1, 21, True, False, "2", 2.5, None])
+def test_instant_analysis_concurrency_normalizer_is_strict(value):
+    with pytest.raises(ValueError):
+        normalize_instant_analysis_max_concurrent_per_profile(value)
+
+
+@pytest.mark.parametrize("stored", ["", "0", "-1", "21", "true", "2.5", "not-a-number"])
+async def test_corrupt_instant_analysis_concurrency_setting_falls_back_to_one(
+    rbac_sessions, stored
+):
+    async with rbac_sessions() as db:
+        db.add(
+            SystemSetting(
+                key=INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE_KEY,
+                value=stored,
+            )
+        )
+        await db.commit()
+
+    async with rbac_sessions() as db:
+        assert await get_instant_analysis_max_concurrent_per_profile(db) == 1
 
 
 async def test_admin_manages_model_allowlist_and_it_applies_without_restart(
@@ -187,6 +281,7 @@ async def test_admin_manages_model_allowlist_and_it_applies_without_restart(
             private_endpoint,
             "https://relay.example.com/v1",
         ],
+        "instantAnalysisMaxConcurrentPerProfile": 1,
     }
     assert trusted_model_endpoint(private_endpoint + "/") == private_endpoint
     with pytest.raises(ValueError):

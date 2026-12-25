@@ -160,10 +160,12 @@ export default function AnalysisHistoryPanel({
       </div>
 
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-border bg-muted/25 px-3 py-2">
-        <Badge className="cyber-badge-info gap-1 px-2 py-0.5 text-[10px] tracking-normal">
-          <Loader2 className={`h-3 w-3 ${analyzingCount > 0 ? "animate-spin" : ""}`} />
-          {translate("audit:runningAnalysesCount", { count: analyzingCount, limit: 2 })}
-        </Badge>
+        {analyzingCount > 0 && (
+          <Badge className="cyber-badge-info gap-1 px-2 py-0.5 text-[10px] tracking-normal">
+            <Loader2 className="h-3 w-3 animate-spin" />
+            {translate("audit:runningAnalysesCount", { count: analyzingCount })}
+          </Badge>
+        )}
         <Badge className="cyber-badge-warning gap-1 px-2 py-0.5 text-[10px] tracking-normal">
           <Clock className="h-3 w-3" />
           {translate("audit:queuedAnalysesCount", { count: queuedCount })}

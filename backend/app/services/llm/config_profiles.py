@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from sqlalchemy import case, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.encryption import SENSITIVE_LLM_FIELDS, decrypt_config, encrypt_config
 from app.models.llm_config import LLMConfigProfile
 from app.models.user_config import UserConfig
-from sqlalchemy import case, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class LLMConfigAccessError(Exception):
@@ -166,6 +167,24 @@ async def resolve_llm_config(
     return await load_legacy_llm_config(db, user_id), None
 
 
+async def load_user_config_dict_with_profile(
+    db: AsyncSession,
+    user_id: str,
+    profile_id: str | None = None,
+    *,
+    require_enabled: bool = True,
+) -> tuple[dict[str, Any], str | None]:
+    """Resolve a user config together with the model profile it resolved to."""
+    llm_config, resolved_profile_id = await resolve_llm_config(
+        db, user_id, profile_id, require_enabled=require_enabled
+    )
+    other_config = await load_legacy_other_config(db, user_id)
+    return (
+        {"llmConfig": llm_config, "otherConfig": other_config},
+        resolved_profile_id,
+    )
+
+
 async def load_user_config_dict(
     db: AsyncSession,
     user_id: str,
@@ -173,8 +192,21 @@ async def load_user_config_dict(
     *,
     require_enabled: bool = True,
 ) -> dict[str, Any]:
-    llm_config, _ = await resolve_llm_config(
+    bundle, _ = await load_user_config_dict_with_profile(
         db, user_id, profile_id, require_enabled=require_enabled
     )
+    return bundle
+
+
+async def load_frozen_user_config_dict(
+    db: AsyncSession,
+    user_id: str,
+    profile_id: str | None,
+) -> dict[str, Any]:
+    """Load a config fixed at submission time without falling back to other profiles."""
+    if profile_id is None:
+        llm_config = await load_legacy_llm_config(db, user_id)
+    else:
+        llm_config, _ = await resolve_llm_config(db, user_id, profile_id, require_enabled=True)
     other_config = await load_legacy_other_config(db, user_id)
     return {"llmConfig": llm_config, "otherConfig": other_config}

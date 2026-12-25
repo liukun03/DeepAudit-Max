@@ -24,6 +24,7 @@ export interface SystemSettings {
   publicRegistrationEnabled: boolean;
   registrationApprovalRequired: boolean;
   modelAllowedEndpoints: string[];
+  instantAnalysisMaxConcurrentPerProfile: number;
 }
 
 export interface InstantAnalysisHistoryPage {

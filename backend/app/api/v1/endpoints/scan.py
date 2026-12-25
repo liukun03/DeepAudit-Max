@@ -27,8 +27,13 @@ from app.services.instant_analysis import (
     DELETABLE_ANALYSIS_STATUSES,
     InstantAnalysisPayload,
     instant_analysis_queue,
+    instant_resource_key,
 )
-from app.services.llm.config_profiles import LLMConfigAccessError, load_user_config_dict
+from app.services.llm.config_profiles import (
+    LLMConfigAccessError,
+    load_user_config_dict,
+    load_user_config_dict_with_profile,
+)
 from app.services.realtime import publish_control
 from app.services.task_queue import cancel_queued_jobs, enqueue_job
 
@@ -76,6 +81,16 @@ async def get_user_config_dict(
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
 
+async def get_user_config_and_profile(
+    db: AsyncSession, user_id: str, llm_config_id: str | None = None
+) -> tuple[dict, str | None]:
+    """Resolve the submit-time config and freeze the final model profile id."""
+    try:
+        return await load_user_config_dict_with_profile(db, user_id, llm_config_id)
+    except LLMConfigAccessError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+
 @router.post("/instant", response_model=InstantAnalysisResponse, status_code=202)
 async def instant_analysis(
     req: InstantAnalysisRequest,
@@ -88,7 +103,10 @@ async def instant_analysis(
     if not req.language.strip():
         raise HTTPException(status_code=400, detail="请选择编程语言")
 
-    user_config = await get_user_config_dict(db, current_user.id, req.llm_config_id)
+    user_config, resolved_profile_id = await get_user_config_and_profile(
+        db, current_user.id, req.llm_config_id
+    )
+    resource_key = instant_resource_key(current_user.id, resolved_profile_id)
 
     analysis = InstantAnalysis(
         user_id=current_user.id,
@@ -100,7 +118,7 @@ async def instant_analysis(
         analysis_time=0,
         status="queued",
         prompt_template_id=req.prompt_template_id,
-        llm_config_id=req.llm_config_id,
+        llm_config_id=resolved_profile_id,
     )
     queue_mode = is_queue_execution_mode()
     db.add(analysis)
@@ -111,11 +129,13 @@ async def instant_analysis(
             kind=TaskJobKind.INSTANT_ANALYSIS,
             task_id=analysis.id,
             priority=TaskJobPriority.INSTANT_ANALYSIS,
+            resource_key=resource_key,
             payload={
                 "user_id": current_user.id,
                 "language": req.language,
                 "prompt_template_id": req.prompt_template_id,
-                "llm_config_id": req.llm_config_id,
+                "llm_config_id": resolved_profile_id,
+                "profile_frozen": True,
                 "code_encrypted": encrypt_sensitive_data(req.code),
             },
         )
@@ -130,8 +150,9 @@ async def instant_analysis(
                 code=req.code,
                 language=req.language,
                 prompt_template_id=req.prompt_template_id,
-                llm_config_id=req.llm_config_id,
+                llm_config_id=resolved_profile_id,
                 user_config=user_config,
+                profile_frozen=True,
             )
         )
 

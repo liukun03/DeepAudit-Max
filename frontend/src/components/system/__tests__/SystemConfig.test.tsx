@@ -239,6 +239,7 @@ it("saves registration approval together with public registration", async () => 
     publicRegistrationEnabled: false,
     registrationApprovalRequired: false,
     modelAllowedEndpoints: [],
+    instantAnalysisMaxConcurrentPerProfile: 1,
   };
   vi.spyOn(api, "getSystemSettings").mockImplementation(async () => ({ ...settings }));
   const update = vi.spyOn(api, "updateSystemSettings").mockImplementation(async changes => {
@@ -246,6 +247,9 @@ it("saves registration approval together with public registration", async () => 
       publicRegistrationEnabled: changes.publicRegistrationEnabled ?? settings.publicRegistrationEnabled,
       registrationApprovalRequired: changes.registrationApprovalRequired ?? settings.registrationApprovalRequired,
       modelAllowedEndpoints: changes.modelAllowedEndpoints ?? settings.modelAllowedEndpoints,
+      instantAnalysisMaxConcurrentPerProfile:
+        changes.instantAnalysisMaxConcurrentPerProfile ??
+        settings.instantAnalysisMaxConcurrentPerProfile,
     };
     return { ...settings, modelAllowedEndpoints: [...settings.modelAllowedEndpoints] };
   });
@@ -279,6 +283,7 @@ it("saves, normalizes, resets, and clears the model endpoint allowlist", async (
     publicRegistrationEnabled: true,
     registrationApprovalRequired: false,
     modelAllowedEndpoints: ["https://existing.example.com/v1"],
+    instantAnalysisMaxConcurrentPerProfile: 1,
   };
   vi.spyOn(api, "getSystemSettings").mockImplementation(async () => ({
     ...settings,
@@ -335,6 +340,7 @@ it("shows the backend validation error when an allowlist entry is rejected", asy
     publicRegistrationEnabled: true,
     registrationApprovalRequired: false,
     modelAllowedEndpoints: [],
+    instantAnalysisMaxConcurrentPerProfile: 1,
   });
   vi.spyOn(api, "updateSystemSettings").mockRejectedValue({
     isAxiosError: true,
@@ -348,4 +354,48 @@ it("shows the backend validation error when an allowlist entry is rejected", asy
   await user.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("白名单地址格式无效");
   expect(textarea).toHaveAttribute("aria-invalid", "true");
+});
+
+it("saves, validates, and resets instant analysis concurrency in the queue tab", async () => {
+  let settings: SystemSettings = {
+    publicRegistrationEnabled: true,
+    registrationApprovalRequired: false,
+    modelAllowedEndpoints: [],
+    instantAnalysisMaxConcurrentPerProfile: 1,
+  };
+  vi.spyOn(api, "getSystemSettings").mockImplementation(async () => ({ ...settings }));
+  const update = vi.spyOn(api, "updateSystemSettings").mockImplementation(async changes => {
+    settings = { ...settings, ...changes };
+    return { ...settings, modelAllowedEndpoints: [...settings.modelAllowedEndpoints] };
+  });
+  const user = await openSettings();
+
+  expect(screen.getAllByRole("tab")).toHaveLength(5);
+  await user.click(screen.getByRole("tab", { name: "Queue & concurrency" }));
+  const input = await screen.findByLabelText(
+    "Maximum concurrent analyses per user and model configuration",
+  );
+  expect(input).toHaveValue(1);
+  expect(screen.getByText("1 concurrent")).toBeVisible();
+
+  fireEvent.change(input, { target: { value: "2" } });
+  expect(screen.getByText("Unsaved changes")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Reset" }));
+  expect(input).toHaveValue(1);
+
+  fireEvent.change(input, { target: { value: "21" } });
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Enter a whole number from 1 to 20.",
+  );
+  expect(update).not.toHaveBeenCalled();
+  expect(input).toHaveAttribute("aria-invalid", "true");
+
+  fireEvent.change(input, { target: { value: "3" } });
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(update).toHaveBeenLastCalledWith({ instantAnalysisMaxConcurrentPerProfile: 3 }),
+  );
+  await waitFor(() => expect(input).toHaveValue(3));
+  expect(screen.getByText("3 concurrent")).toBeVisible();
 });

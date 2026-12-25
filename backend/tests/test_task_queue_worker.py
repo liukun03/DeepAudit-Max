@@ -11,21 +11,25 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
+import app.services.task_queue as task_queue_module
 import app.worker as worker_module
 from app.api import deps
 from app.api.v1.endpoints import agent_tasks, projects, scan
+from app.core.encryption import encrypt_sensitive_data
 from app.core.security import create_access_token
 from app.db.session import get_db
 from app.models.agent_task import AgentEvent, AgentTask, AgentTaskStatus
 from app.models.analysis import InstantAnalysis
+from app.models.llm_config import LLMConfigProfile
 from app.models.project import Project
+from app.models.system_setting import SystemSetting
 from app.models.task_job import TaskJob, TaskJobKind, TaskJobPriority, TaskJobStatus
 from app.models.user import User
 from app.services import task_execution
 from app.services.audit_engine.persistence import runtime_event_to_sse_dict
-from app.services.instant_analysis import INTERRUPTED_ANALYSIS_ERROR
+from app.services.instant_analysis import INTERRUPTED_ANALYSIS_ERROR, instant_resource_key
 from app.services.llm.factory import LLMFactory
 from app.services.llm.service import LLMService
 from app.services.llm.types import LLMConfig, LLMProvider
@@ -538,9 +542,7 @@ async def test_worker_control_listener_sets_cancel_event_and_broadcasts(monkeypa
     stop_event = asyncio.Event()
     cancel_events = {"task-cancel": asyncio.Event()}
     calls = []
-    monkeypatch.setattr(
-        worker_module, "request_task_cancel", lambda task_id: calls.append(task_id)
-    )
+    monkeypatch.setattr(worker_module, "request_task_cancel", lambda task_id: calls.append(task_id))
     listener = asyncio.create_task(
         worker_module._control_listener(broker, stop_event, cancel_events)
     )
@@ -711,6 +713,8 @@ async def test_recover_expired_jobs_requeues_instant_and_resumes_agent(rbac_sess
                 attempts=1,
                 lease_owner="dead-worker",
                 lease_expires_at=expired,
+                resource_key="instant_analysis:owner:legacy",
+                resource_slot=1,
             )
         )
         await db.commit()
@@ -740,6 +744,8 @@ async def test_recover_expired_jobs_requeues_instant_and_resumes_agent(rbac_sess
         instant_job = await db.get(TaskJob, "job-instant-retry")
         assert instant_job.status == TaskJobStatus.QUEUED
         assert instant_job.lease_owner is None
+        assert instant_job.resource_key == "instant_analysis:owner:legacy"
+        assert instant_job.resource_slot is None
 
 
 async def test_recover_expired_jobs_retries_file_scan_with_remaining_attempts(rbac_sessions):
@@ -940,3 +946,294 @@ async def test_queue_mode_file_scan_creates_unified_agent_task_and_job(queue_api
         assert job is not None
         assert job.kind == TaskJobKind.FILE_SCAN
         assert job.priority == TaskJobPriority.FILE_SCAN
+
+
+async def test_claim_next_job_limits_per_resource_and_reads_live_setting(rbac_sessions):
+    now = datetime.now(UTC)
+    async with rbac_sessions() as db:
+        for offset, (job_id, resource_key) in enumerate(
+            (
+                ("a1", "instant_analysis:owner:profile-a"),
+                ("a2", "instant_analysis:owner:profile-a"),
+                ("b1", "instant_analysis:owner:profile-b"),
+                ("m1", "instant_analysis:member:profile-a"),
+            )
+        ):
+            db.add(
+                TaskJob(
+                    id=job_id,
+                    kind=TaskJobKind.INSTANT_ANALYSIS,
+                    task_id=f"task-{job_id}",
+                    payload={},
+                    status=TaskJobStatus.QUEUED,
+                    priority=TaskJobPriority.INSTANT_ANALYSIS,
+                    available_at=now,
+                    created_at=now + timedelta(seconds=offset),
+                    resource_key=resource_key,
+                )
+            )
+        await db.commit()
+
+    first = await claim_next_job(rbac_sessions, "worker-a")
+    assert first is not None and first.id == "a1" and first.resource_slot == 1
+    second = await claim_next_job(rbac_sessions, "worker-b")
+    assert second is not None and second.id == "b1" and second.resource_slot == 1
+    third = await claim_next_job(rbac_sessions, "worker-c")
+    assert third is not None and third.id == "m1" and third.resource_slot == 1
+    assert await claim_next_job(rbac_sessions, "worker-d") is None
+
+    async with rbac_sessions() as db:
+        db.add(
+            SystemSetting(
+                key="instant_analysis_max_concurrent_per_profile",
+                value="2",
+            )
+        )
+        await db.commit()
+
+    fourth = await claim_next_job(rbac_sessions, "worker-e")
+    assert fourth is not None and fourth.id == "a2" and fourth.resource_slot == 2
+
+    assert (
+        await finish_job(rbac_sessions, first.id, "worker-a", status=TaskJobStatus.SUCCEEDED)
+        is True
+    )
+    async with rbac_sessions() as db:
+        finished = await db.get(TaskJob, first.id)
+        assert finished.status == TaskJobStatus.SUCCEEDED
+        assert finished.resource_slot is None
+        assert finished.resource_key == "instant_analysis:owner:profile-a"
+
+
+async def test_claim_next_job_retries_after_resource_slot_conflict(rbac_sessions, monkeypatch):
+    now = datetime.now(UTC)
+    async with rbac_sessions() as db:
+        db.add(
+            SystemSetting(
+                key="instant_analysis_max_concurrent_per_profile",
+                value="2",
+            )
+        )
+        db.add(
+            TaskJob(
+                id="slot-holder",
+                kind=TaskJobKind.INSTANT_ANALYSIS,
+                task_id="task-holder",
+                status=TaskJobStatus.RUNNING,
+                priority=TaskJobPriority.INSTANT_ANALYSIS,
+                available_at=now,
+                created_at=now,
+                lease_owner="worker-holder",
+                resource_key="instant_analysis:owner:profile-a",
+                resource_slot=1,
+            )
+        )
+        db.add(
+            TaskJob(
+                id="slot-contender",
+                kind=TaskJobKind.INSTANT_ANALYSIS,
+                task_id="task-contender",
+                status=TaskJobStatus.QUEUED,
+                priority=TaskJobPriority.INSTANT_ANALYSIS,
+                available_at=now,
+                created_at=now,
+                resource_key="instant_analysis:owner:profile-a",
+            )
+        )
+        await db.commit()
+
+    original = task_queue_module._next_free_resource_slot
+    calls = 0
+
+    async def collide_once(db, resource_key, limit):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return 1
+        return await original(db, resource_key, limit)
+
+    monkeypatch.setattr(task_queue_module, "_next_free_resource_slot", collide_once)
+    claimed = await claim_next_job(rbac_sessions, "worker-contender")
+    assert claimed is not None
+    assert claimed.id == "slot-contender"
+    assert claimed.resource_slot == 2
+    assert calls == 2
+
+
+async def test_queue_mode_instant_freezes_profile_and_fails_when_disabled(
+    queue_api_env, monkeypatch
+):
+    client = queue_api_env["client"]
+    sessions = queue_api_env["sessions"]
+    user = queue_api_env["user"]
+    headers = {"Authorization": f"Bearer {create_access_token(user.id)}"}
+    async with sessions() as db:
+        db.add_all(
+            [
+                LLMConfigProfile(
+                    id="profile-a",
+                    owner_id=user.id,
+                    name="Profile A",
+                    llm_config='{"llmProvider":"openai","llmModel":"model-a"}',
+                    is_enabled=True,
+                    is_default=True,
+                ),
+                LLMConfigProfile(
+                    id="profile-b",
+                    owner_id=user.id,
+                    name="Profile B",
+                    llm_config='{"llmProvider":"openai","llmModel":"model-b"}',
+                    is_enabled=True,
+                    is_default=False,
+                ),
+            ]
+        )
+        await db.commit()
+
+    seen_models: list[str] = []
+
+    async def fake_prepare(self, db_session, rule_set_id=None, prompt_template_id=None, **kwargs):
+        del db_session, rule_set_id, prompt_template_id, kwargs
+        seen_models.append(self._user_config["llmConfig"].get("llmModel"))
+
+        async def analyze(code: str, language: str):
+            del code, language
+            return {"issues": [], "quality_score": 91}
+
+        return analyze
+
+    monkeypatch.setattr(LLMService, "prepare_code_analysis", fake_prepare)
+
+    first = await client.post(
+        "/api/v1/scan/instant",
+        headers=headers,
+        json={"code": "print(1)", "language": "python"},
+    )
+    assert first.status_code == 202, first.text
+    first_id = first.json()["id"]
+    assert first.json()["llm_config_id"] == "profile-a"
+
+    async with sessions() as db:
+        first_job = await db.scalar(select(TaskJob).where(TaskJob.task_id == first_id))
+        assert first_job.resource_key == instant_resource_key(user.id, "profile-a")
+        assert first_job.payload["llm_config_id"] == "profile-a"
+        assert first_job.payload["profile_frozen"] is True
+        profile_a = await db.get(LLMConfigProfile, "profile-a")
+        profile_b = await db.get(LLMConfigProfile, "profile-b")
+        profile_a.is_default = False
+        profile_b.is_default = True
+        await db.commit()
+
+    second = await client.post(
+        "/api/v1/scan/instant",
+        headers=headers,
+        json={"code": "print(2)", "language": "python"},
+    )
+    assert second.status_code == 202, second.text
+    second_id = second.json()["id"]
+    assert second.json()["llm_config_id"] == "profile-b"
+    run_now = datetime.now(UTC)
+    async with sessions() as db:
+        await db.execute(
+            update(TaskJob)
+            .where(TaskJob.task_id == first_id)
+            .values(created_at=run_now - timedelta(seconds=2))
+        )
+        await db.execute(
+            update(TaskJob)
+            .where(TaskJob.task_id == second_id)
+            .values(created_at=run_now - timedelta(seconds=1))
+        )
+        await db.commit()
+
+    assert await worker_module.run_worker_once(sessions, worker_id="worker-instant") is True
+    assert await worker_module.run_worker_once(sessions, worker_id="worker-instant") is True
+    assert seen_models == ["model-a", "model-b"]
+
+    third = await client.post(
+        "/api/v1/scan/instant",
+        headers=headers,
+        json={"code": "print(3)", "language": "python"},
+    )
+    assert third.status_code == 202, third.text
+    third_id = third.json()["id"]
+    async with sessions() as db:
+        profile_b = await db.get(LLMConfigProfile, "profile-b")
+        profile_b.is_enabled = False
+        await db.commit()
+
+    assert await worker_module.run_worker_once(sessions, worker_id="worker-instant") is True
+    assert seen_models == ["model-a", "model-b"]
+    async with sessions() as db:
+        record = await db.get(InstantAnalysis, third_id)
+        assert record.status == "failed"
+        assert "未启用" in (record.error_message or "")
+        job = await db.scalar(select(TaskJob).where(TaskJob.task_id == third_id))
+        assert job.status == TaskJobStatus.FAILED
+        assert job.resource_slot is None
+
+
+async def test_queue_mode_legacy_instant_payload_resolves_current_default(
+    queue_api_env, monkeypatch
+):
+    sessions = queue_api_env["sessions"]
+    user = queue_api_env["user"]
+    now = datetime.now(UTC)
+    async with sessions() as db:
+        db.add(
+            LLMConfigProfile(
+                id="legacy-default",
+                owner_id=user.id,
+                name="Current Default",
+                llm_config='{"llmProvider":"openai","llmModel":"model-dynamic"}',
+                is_enabled=True,
+                is_default=True,
+            )
+        )
+        db.add(
+            InstantAnalysis(
+                id="legacy-instant",
+                user_id=user.id,
+                language="python",
+                status="queued",
+            )
+        )
+        db.add(
+            TaskJob(
+                id="legacy-job",
+                kind=TaskJobKind.INSTANT_ANALYSIS,
+                task_id="legacy-instant",
+                status=TaskJobStatus.QUEUED,
+                priority=TaskJobPriority.INSTANT_ANALYSIS,
+                available_at=now,
+                payload={
+                    "user_id": user.id,
+                    "language": "python",
+                    "prompt_template_id": None,
+                    "llm_config_id": None,
+                    "code_encrypted": encrypt_sensitive_data("print('legacy')"),
+                },
+            )
+        )
+        await db.commit()
+
+    seen_models: list[str] = []
+
+    async def fake_prepare(self, db_session, rule_set_id=None, prompt_template_id=None, **kwargs):
+        del db_session, rule_set_id, prompt_template_id, kwargs
+        seen_models.append(self._user_config["llmConfig"].get("llmModel"))
+
+        async def analyze(code: str, language: str):
+            del code, language
+            return {"issues": [], "quality_score": 80}
+
+        return analyze
+
+    monkeypatch.setattr(LLMService, "prepare_code_analysis", fake_prepare)
+    assert await worker_module.run_worker_once(sessions, worker_id="worker-legacy") is True
+    assert seen_models == ["model-dynamic"]
+    async with sessions() as db:
+        record = await db.get(InstantAnalysis, "legacy-instant")
+        assert record.status == "completed"
+        job = await db.get(TaskJob, "legacy-job")
+        assert job.status == TaskJobStatus.SUCCEEDED
