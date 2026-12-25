@@ -216,12 +216,15 @@ class LiteLLMAdapter(BaseLLMAdapter):
             else:
                 # LiteLLM passes the same event hooks to replacement connections on retry.
                 handler_type = AsyncHTTPHandler
-                if self._api_base and not is_allowlisted_endpoint(self._api_base):
+                if self._api_base and not is_allowlisted_endpoint(
+                    self._api_base, self.config.provider
+                ):
                     base_url = self._api_base
+                    provider = self.config.provider
 
                     class RelayHTTPHandler(AsyncHTTPHandler):
                         def create_client(self, timeout, **kwargs):
-                            return model_http_client(base_url, timeout)
+                            return model_http_client(base_url, timeout, provider=provider)
 
                     handler_type = RelayHTTPHandler
                 handler = handler_type(
@@ -446,7 +449,7 @@ class LiteLLMAdapter(BaseLLMAdapter):
                 # Deferred native streams otherwise switch to LiteLLM's shared HTTP client.
                 if (
                     self._api_base
-                    and not is_allowlisted_endpoint(self._api_base)
+                    and not is_allowlisted_endpoint(self._api_base, self.config.provider)
                     and getattr(response, "completion_stream", None) is None
                     and getattr(response, "make_call", None)
                 ):
@@ -598,8 +601,12 @@ class LiteLLMAdapter(BaseLLMAdapter):
     async def validate_config(self) -> bool:
         """Explicit preflight, including DNS for custom endpoints."""
         self._validate_request_config()
-        if self._api_base and not is_allowlisted_endpoint(self._api_base):
-            await asyncio.to_thread(validate_outbound_endpoint_ip, self._api_base)
+        if self._api_base and not is_allowlisted_endpoint(self._api_base, self.config.provider):
+            await asyncio.to_thread(
+                validate_outbound_endpoint_ip,
+                self._api_base,
+                self.config.provider,
+            )
         return True
 
     def _validate_request_config(self) -> bool:
@@ -610,7 +617,7 @@ class LiteLLMAdapter(BaseLLMAdapter):
         ):
             raise LLMError("该提供商需要配置 Base URL", self.config.provider)
         if self._api_base:
-            trusted_model_endpoint(self._api_base)
+            trusted_model_endpoint(self._api_base, provider=self.config.provider)
         # LiteLLM treats this prefix as a reference to a process secret.
         if self.config.api_key and self.config.api_key.startswith("os.environ/"):
             raise LLMError("API Key 必须是密钥值", self.config.provider)

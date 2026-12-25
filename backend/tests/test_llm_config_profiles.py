@@ -13,6 +13,7 @@ from app.api.v1.endpoints import agent_tasks
 from app.core.security import create_access_token
 from app.models import AgentTask, LLMConfigProfile, Project, ProjectMember
 from app.services.audit_engine import persistence
+from app.services.llm import types as llm_types
 
 
 def _login(client, who):
@@ -366,6 +367,47 @@ async def test_fetch_model_list_uses_saved_profile_credentials(
     unsupported = await rbac_client.post("/config/llm-models", json={"provider": "not-a-provider"})
     assert unsupported.status_code == 200
     assert unsupported.json()["success"] is False
+
+
+async def test_profiles_and_model_fetch_auto_complete_v1(project_setup, rbac_client, monkeypatch):
+    base = "https://relay.example.com/proxy/api"
+    expected = base + "/v1"
+    monkeypatch.setattr(llm_types.settings, "MODEL_ALLOWED_ENDPOINTS", base)
+    requests = []
+
+    async def send(_, request):
+        requests.append(request)
+        return httpx.Response(200, json={"data": [{"id": "relay-model"}]})
+
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", send)
+    _login(rbac_client, "owner")
+    created = await rbac_client.post(
+        "/config/llm-configs",
+        json={
+            "name": "Relay",
+            "llmConfig": {
+                "llmProvider": "openai_compatible",
+                "llmBaseUrl": base,
+                "llmModel": "relay-model",
+                "llmApiKey": "relay-secret",
+            },
+        },
+    )
+    assert created.status_code == 200, created.text
+    assert created.json()["llmConfig"]["llmBaseUrl"] == expected
+
+    response = await rbac_client.post(
+        "/config/llm-models",
+        json={
+            "provider": "openai_compatible",
+            "apiKey": "relay-secret",
+            "baseUrl": base,
+            "configId": created.json()["id"],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["models"] == ["relay-model"]
+    assert requests[0].url.path == "/proxy/api/v1/models"
 
 
 async def test_fetch_model_list_surfaces_relay_business_error(

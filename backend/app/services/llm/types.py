@@ -73,7 +73,7 @@ class LLMConfig:
         return max(self.max_tokens, 16384)
 
     def __post_init__(self):
-        self.base_url = trusted_model_endpoint(self.base_url)
+        self.base_url = trusted_model_endpoint(self.base_url, provider=self.provider)
         self.custom_headers = parse_custom_headers(self.custom_headers)
         if self.model:
             validate_model_name(self.model)
@@ -324,6 +324,27 @@ EMBEDDING_BASE_URLS = {
     "qwen": DEFAULT_BASE_URLS[LLMProvider.QWEN],
 }
 
+# Providers whose protocol and SDK expect the OpenAI-compatible /v1 prefix.
+_OPENAI_V1_PROVIDERS = frozenset(
+    {
+        LLMProvider.OPENAI,
+        LLMProvider.OPENAI_COMPATIBLE,
+        LLMProvider.OPENROUTER,
+        LLMProvider.XAI,
+        LLMProvider.MISTRAL,
+        LLMProvider.SILICONFLOW,
+        LLMProvider.GROQ,
+        LLMProvider.TOGETHER,
+        LLMProvider.FIREWORKS,
+        LLMProvider.DEEPSEEK,
+        LLMProvider.QWEN,
+        LLMProvider.ZHIPU,
+        LLMProvider.MOONSHOT,
+        LLMProvider.OLLAMA,
+    }
+)
+_VERSION_SEGMENT = re.compile(r"(?:^|/)v\d+(?:alpha|beta)?(?:/|$)", re.IGNORECASE)
+
 
 def validate_model_name(model: str) -> str:
     if any(
@@ -378,6 +399,24 @@ def normalize_model_endpoint_url(value: str, error_message: str = _ENDPOINT_ERRO
     return value.rstrip("/")
 
 
+def normalize_model_base_url(
+    value: str,
+    provider: LLMProvider | str | None = None,
+    error_message: str = _ENDPOINT_ERROR,
+) -> str:
+    """Validate an endpoint and add /v1 for OpenAI-compatible providers when missing."""
+    normalized = normalize_model_endpoint_url(value, error_message)
+    try:
+        resolved_provider = LLMProvider(provider) if provider else None
+    except ValueError:
+        resolved_provider = None
+    if resolved_provider not in _OPENAI_V1_PROVIDERS:
+        return normalized
+    if _VERSION_SEGMENT.search(urlsplit(normalized).path):
+        return normalized
+    return f"{normalized}/v1"
+
+
 def validate_model_allowlist_endpoint(value: str) -> str:
     return normalize_model_endpoint_url(value, _ALLOWLIST_ENDPOINT_ERROR)
 
@@ -426,19 +465,51 @@ def _matches_allowlist_entry(candidate: str, allowed: str) -> bool:
     )
 
 
-def is_allowlisted_endpoint(value: str) -> bool:
+def _endpoint_allowlist_candidates(
+    value: str, provider: LLMProvider | str | None = None
+) -> tuple[str, ...]:
+    normalized = normalize_model_endpoint_url(value)
+    try:
+        resolved_provider = LLMProvider(provider) if provider else None
+    except ValueError:
+        resolved_provider = None
+    if resolved_provider not in _OPENAI_V1_PROVIDERS:
+        return (normalized,)
+
+    candidates = [normalized]
+    canonical = normalize_model_base_url(normalized, resolved_provider)
+    if canonical not in candidates:
+        candidates.append(canonical)
+    # An exact allowlist entry for a relay base also approves its automatic /v1 child.
+    if canonical.endswith("/v1"):
+        parent = canonical[:-3].rstrip("/")
+        if parent not in candidates:
+            candidates.append(parent)
+    return tuple(candidates)
+
+
+def is_allowlisted_endpoint(value: str, provider: LLMProvider | str | None = None) -> bool:
     urls = (*DEFAULT_BASE_URLS.values(), *EMBEDDING_BASE_URLS.values(), settings.EMBEDDING_BASE_URL)
-    candidate = value.rstrip("/")
     allowlist = operator_endpoints() | {url.rstrip("/") for url in urls if url}
-    return any(_matches_allowlist_entry(candidate, endpoint) for endpoint in allowlist)
+    try:
+        candidates = _endpoint_allowlist_candidates(value, provider)
+    except ValueError:
+        return False
+    return any(
+        _matches_allowlist_entry(candidate, endpoint)
+        for candidate in candidates
+        for endpoint in allowlist
+    )
 
 
-def trusted_model_endpoint(value: str | None) -> str | None:
+def trusted_model_endpoint(
+    value: str | None, provider: LLMProvider | str | None = None
+) -> str | None:
     if not value:
         return value
-    candidate = normalize_model_endpoint_url(value)
-    url = urlsplit(value)
-    if is_allowlisted_endpoint(candidate):
+    candidate = normalize_model_base_url(value, provider)
+    url = urlsplit(candidate)
+    if is_allowlisted_endpoint(value, provider):
         return candidate
     if not custom_endpoints_enabled() or (
         url.scheme != "https" and "*" not in explicit_endpoints()
@@ -472,10 +543,12 @@ def resolve_public_endpoint(host: str, port: int) -> list[str]:
     return addresses
 
 
-def validate_outbound_endpoint_ip(base_url: str | None) -> None:
-    if not base_url or is_allowlisted_endpoint(base_url):
+def validate_outbound_endpoint_ip(
+    base_url: str | None, provider: LLMProvider | str | None = None
+) -> None:
+    if not base_url or is_allowlisted_endpoint(base_url, provider):
         return
-    url = urlsplit(trusted_model_endpoint(base_url))
+    url = urlsplit(trusted_model_endpoint(base_url, provider=provider))
     try:
         resolve_public_endpoint(url.hostname, url.port or (443 if url.scheme == "https" else 80))
     except socket.gaierror:

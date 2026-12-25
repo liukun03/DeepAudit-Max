@@ -176,7 +176,7 @@ export default {
   "provider_zhipu": "智谱 GLM",
   "publicKeyCopiedToClipboard": "公钥已复制到剪贴板",
   "publicKeyFingerprintSha256": "公钥指纹 (SHA256)",
-  "publicRelayHelp": "公共 HTTPS 中转站（如 https://your-relay.com/v1）可直接使用。系统会执行 SSRF 检查，并隔离服务器密钥。One-API、New-API、LiteLLM Proxy、vLLM 或 LM Studio 请选择 openai_compatible；原生中转请选择 Claude 或 Gemini。",
+  "publicRelayHelp": "公共 HTTPS 中转站（如 https://your-relay.com/v1）可直接使用。系统会执行 SSRF 检查，并隔离服务器密钥。One-API、New-API、LiteLLM Proxy、vLLM 或 LM Studio 请选择 openai_compatible，未填写版本路径的地址会自动补全 /v1；原生中转请选择 Claude 或 Gemini。",
   "publicRepositoriesDoNotRequireAToken": "• 公开仓库无需配置 Token",
   "reasoningEffort": "推理强度",
   "records": " - 数据量: {{count}}",
