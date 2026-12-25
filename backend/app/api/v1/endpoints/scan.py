@@ -24,6 +24,7 @@ from app.models.task_job import TaskJobKind, TaskJobPriority
 from app.models.user import User
 from app.services.instant_analysis import (
     ACTIVE_ANALYSIS_STATUSES,
+    DELETABLE_ANALYSIS_STATUSES,
     InstantAnalysisPayload,
     instant_analysis_queue,
 )
@@ -285,17 +286,11 @@ async def delete_instant_analysis(
     if not analysis:
         raise HTTPException(status_code=404, detail="分析记录不存在")
 
-    if analysis.status == "analyzing":
+    if analysis.status not in DELETABLE_ANALYSIS_STATUSES:
         raise HTTPException(
             status_code=409,
-            detail="分析中的任务不能直接删除，请先停止分析或等待分析结束",
+            detail="排队或分析中的任务不能直接删除，请先停止分析或等待分析结束",
         )
-
-    if analysis.status in ACTIVE_ANALYSIS_STATUSES:
-        if is_queue_execution_mode():
-            await cancel_queued_jobs(db, analysis.id)
-        else:
-            instant_analysis_queue.cancel(analysis.id)
 
     await db.delete(analysis)
     await db.commit()
@@ -313,25 +308,17 @@ async def delete_all_instant_analyses(
     """
     from sqlalchemy import delete
 
-    active_result = await db.execute(
+    blocking_result = await db.execute(
         select(InstantAnalysis)
         .where(InstantAnalysis.user_id == current_user.id)
-        .where(InstantAnalysis.status.in_(ACTIVE_ANALYSIS_STATUSES))
+        .where(InstantAnalysis.status.not_in(DELETABLE_ANALYSIS_STATUSES))
         .with_for_update()
     )
-    active_records = list(active_result.scalars().all())
-    if any(record.status == "analyzing" for record in active_records):
+    if blocking_result.scalars().first() is not None:
         raise HTTPException(
             status_code=409,
-            detail="存在分析中的任务，请先停止分析或等待分析结束后再清空历史记录",
+            detail="存在排队或分析中的任务，请先停止分析或等待分析结束后再清空历史记录",
         )
-
-    queue_mode = is_queue_execution_mode()
-    for record in active_records:
-        if queue_mode:
-            await cancel_queued_jobs(db, record.id)
-        else:
-            instant_analysis_queue.cancel(record.id)
 
     await db.execute(delete(InstantAnalysis).where(InstantAnalysis.user_id == current_user.id))
     await db.commit()

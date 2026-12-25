@@ -23,7 +23,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import InstantExportDialog from "@/components/reports/InstantExportDialog";
 import AnalysisHistoryPanel from "@/pages/instant-analysis/AnalysisHistoryPanel";
+import { DeleteAnalysisDialog } from "@/pages/instant-analysis/DeleteAnalysisDialog";
 import InstantReportDialog from "@/pages/instant-analysis/InstantReportDialog";
+import {
+  isActiveAnalysisStatus,
+  isDeletableAnalysisStatus,
+} from "@/pages/instant-analysis/analysisStatus";
 import { CodeAnalysisEngine } from "@/features/analysis/services";
 import { api } from "@/shared/config/database";
 import { useAuth } from "@/shared/context/AuthContext";
@@ -32,10 +37,8 @@ import type { LLMConfigProfile } from "@/shared/api/llmConfig";
 import type {
   CodeAnalysisResult,
   InstantAnalysis as InstantAnalysisType,
-  InstantAnalysisStatus,
 } from "@/shared/types";
 
-const ACTIVE_STATUSES = new Set<InstantAnalysisStatus>(["queued", "analyzing"]);
 const HISTORY_PAGE_SIZE = 10;
 
 function sortHistoryRecords(records: InstantAnalysisType[]) {
@@ -74,6 +77,7 @@ export default function InstantAnalysis() {
   const [pendingActions, setPendingActions] = useState<
     Record<string, "cancel" | "delete" | undefined>
   >({});
+  const [deleteTarget, setDeleteTarget] = useState<InstantAnalysisType | null>(null);
   const [clearingHistory, setClearingHistory] = useState(false);
   const historyRequestId = useRef(0);
 
@@ -357,7 +361,7 @@ public class Example {
       toast.error(translate("common:permissionDenied"));
       return;
     }
-    if (!ACTIVE_STATUSES.has(record.status)) return;
+    if (!isActiveAnalysisStatus(record.status)) return;
 
     setPendingAction(record.id, "cancel");
     try {
@@ -389,16 +393,26 @@ public class Example {
     }
   };
 
-  const handleDelete = async (record: InstantAnalysisType) => {
+  const handleDeleteRequest = (record: InstantAnalysisType) => {
     if (record.user_id !== user?.id) {
       toast.error(translate("common:permissionDenied"));
       return;
     }
-    if (record.status === "analyzing") {
+    if (!isDeletableAnalysisStatus(record.status)) {
       toast.error(translate("audit:deleteAnalyzingAnalysisBlocked"));
       return;
     }
-    if (!window.confirm(translate("audit:deleteAnalysisConfirmation"))) return;
+    setDeleteTarget(record);
+  };
+
+  const confirmDelete = async () => {
+    const record = deleteTarget;
+    if (!record || !isDeletableAnalysisStatus(record.status)) return;
+    if (record.user_id !== user?.id) {
+      toast.error(translate("common:permissionDenied"));
+      setDeleteTarget(null);
+      return;
+    }
 
     setPendingAction(record.id, "delete");
     try {
@@ -432,11 +446,12 @@ public class Example {
       );
     } finally {
       setPendingAction(record.id);
+      setDeleteTarget(null);
     }
   };
 
   const handleClearHistory = async () => {
-    if (historyAnalyzingCount > 0) {
+    if (hasActiveRecords) {
       toast.error(translate("audit:clearHistoryBlockedByAnalyzing"));
       return;
     }
@@ -713,11 +728,21 @@ public class Example {
             onRefresh={() => void loadHistory(historyScope, historyPage)}
             onClear={() => void handleClearHistory()}
             onCancel={record => void handleCancel(record)}
-            onDelete={record => void handleDelete(record)}
+            onDelete={handleDeleteRequest}
             onViewReport={handleViewReport}
           />
         </div>
       </div>
+
+      <DeleteAnalysisDialog
+        open={Boolean(deleteTarget)}
+        record={deleteTarget}
+        deleting={Boolean(deleteTarget && pendingActions[deleteTarget.id] === "delete")}
+        onOpenChange={open => {
+          if (!open) setDeleteTarget(null);
+        }}
+        onConfirm={() => void confirmDelete()}
+      />
 
       <InstantReportDialog
         open={reportOpen}
