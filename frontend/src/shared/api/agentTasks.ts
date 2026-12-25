@@ -226,6 +226,9 @@ export interface AgentEvent {
 
 export interface CreateAgentTaskRequest {
   project_id: string;
+  analysis_mode?: "agent_audit" | "file_scan";
+  rule_set_id?: string;
+  prompt_template_id?: string;
   engine_mode?: EngineMode;
   audit_profile?: AuditProfile;
   max_concurrency?: number;

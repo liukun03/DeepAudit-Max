@@ -19,7 +19,7 @@ export function Header({ task, isRunning, canCancel, isCancelling, onCancel, can
   return <header className="relative flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-border bg-card px-4 py-2 lg:flex-nowrap lg:px-5">
     <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-primary/50 to-transparent" />
     <div className="flex min-w-0 basis-full items-center gap-2.5 pl-16 md:pl-0 lg:flex-1">
-      <Link to="/audit-tasks" aria-label={translate("agent:backToAuditTasks")} title={translate("agent:backToAuditTasks")} className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
+      <Link to="/agent-audit" aria-label={translate("agent:backToAuditTasks")} title={translate("agent:backToAuditTasks")} className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
         <ArrowLeft className="size-4" />
       </Link>
       <div className="flex shrink-0 items-center gap-2 border-r border-border pr-2.5">

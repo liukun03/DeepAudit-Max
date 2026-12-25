@@ -36,18 +36,6 @@ const entries = [
     visible: true,
   },
   {
-    titleKey: "common:auditTasks",
-    path: "/audit-tasks",
-    page: "AuditTasks",
-    visible: true,
-  },
-  {
-    titleKey: "common:taskDetails",
-    path: "/tasks/:id",
-    page: "TaskDetail",
-    visible: false,
-  },
-  {
     titleKey: "common:auditRules",
     path: "/audit-rules",
     page: "AuditRules",

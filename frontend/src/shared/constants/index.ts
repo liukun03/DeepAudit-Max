@@ -25,8 +25,6 @@ export const ISSUE_TYPES = {
   MAINTAINABILITY: 'maintainability',
 } as const;
 
-export const AUDIT_ISSUE_STATUSES = ["open", "confirmed", "suspicious", "false_positive", "resolved"] as const;
-
 // 问题严重程度
 export const SEVERITY_LEVELS = {
   CRITICAL: 'critical',
@@ -90,7 +88,6 @@ export const PROJECT_DETAIL_ISSUES_FETCH_CONCURRENCY = 5;
 // API 端点
 export const API_ENDPOINTS = {
   PROJECTS: '/api/projects',
-  AUDIT_TASKS: '/api/audit-tasks',
   INSTANT_ANALYSIS: '/api/instant-analysis',
   USERS: '/api/users',
 } as const;

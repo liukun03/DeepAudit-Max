@@ -5,7 +5,6 @@ import { AlertTriangle, CheckCircle, FileText } from "lucide-react";
 import { IssueStatusMenu, issueStatusLabel } from "@/components/audit/IssueStatusMenu";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { AUDIT_ISSUE_STATUSES } from "@/shared/constants";
 import type { IssuesSummary, LatestProblem } from "@/shared/types";
 
 const agentStatusOptions = ["fixed", "wont_fix", "false_positive", "new"] as const;
@@ -30,7 +29,7 @@ export function ProjectIssuesTab(props: {
         </div>
         {hasAnyTasks && (
           <p className="text-sm text-muted-foreground font-mono">
-            {translate("projects:auditSummary", { audits: issuesSummary.completedAuditTasksCount, agents: issuesSummary.completedAgentTasksCount })}
+            {translate("projects:auditSummary", { agents: issuesSummary.completedAgentTasksCount })}
             {issuesSummary.isLimited ? translate("projects:showingTheLatestOfEach", { maxTasks: issuesSummary.maxTasks }) : ""}
             {translate("projects:findingTotal", { count: latestProblems.length })}
           </p>
@@ -44,8 +43,8 @@ export function ProjectIssuesTab(props: {
         </div>
       ) : latestProblems.length > 0 ? (
         <div className="space-y-4">
-          {latestProblems.map((issue, index) => (
-            <div key={index} className="cyber-card p-4 hover:border-border transition-all">
+          {latestProblems.map((issue) => (
+            <div key={`${issue.task_id}:${issue.id}`} className="cyber-card p-4 hover:border-border transition-all">
               <div className="flex items-start justify-between">
                 <div className="flex items-start space-x-3">
                   <div
@@ -74,7 +73,9 @@ export function ProjectIssuesTab(props: {
                       <span>{issue.category || "-"}</span>
                       {issue.task_created_at && (
                         <span className="bg-muted px-2 py-0.5 rounded border border-border">
-                          {issue.kind === "agent" ? "Agent" : "Audit"} {issue.task_id?.slice(0, 8)} /{" "}
+                          {issue.analysis_mode === "file_scan"
+                            ? translate("agent:quickScanMode")
+                            : translate("common:agentAuditMode")} {issue.task_id?.slice(0, 8)} /{" "}
                           {formatDate(issue.task_created_at)}
                         </span>
                       )}
@@ -82,7 +83,7 @@ export function ProjectIssuesTab(props: {
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Link to={issue.kind === "agent" ? `/agent-audit/${issue.task_id}` : `/tasks/${issue.task_id}`}>
+                  <Link to={`/agent-audit/${issue.task_id}`}>
                     <Button variant="outline" size="sm" className="cyber-btn-outline">
                       <FileText className="w-4 h-4 mr-2" />
                       {translate("projects:viewTask")}
@@ -90,7 +91,7 @@ export function ProjectIssuesTab(props: {
                   </Link>
                   {onStatusChange ? (
                     <IssueStatusMenu status={issue.status}
-                      options={issue.kind === "audit" ? AUDIT_ISSUE_STATUSES : agentStatusOptions}
+                      options={agentStatusOptions}
                       onChange={status => onStatusChange(issue, status)} />
                   ) : <Badge className="cyber-badge-muted">{issueStatusLabel(issue.status)}</Badge>}
                   <Badge

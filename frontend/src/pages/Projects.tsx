@@ -42,7 +42,7 @@ import {
   Key
 } from "lucide-react";
 import { api } from "@/shared/config/database";
-import { validateZipFile } from "@/features/projects/services";
+import { validateZipFile } from "@/shared/utils/zipValidation";
 import { useAuth } from "@/shared/context/AuthContext";
 import { getProjectCapabilities, getProjectRole, projectRoleLabels } from "@/shared/utils/permissions";
 import type { Project, ProjectScope, CreateProjectForm } from "@/shared/types";
@@ -51,7 +51,6 @@ import { defaultRepositoryPlatform, isRepositoryProject, isZipProject, getSource
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import CreateTaskDialog from "@/components/audit/CreateTaskDialog";
-import TerminalProgressDialog from "@/components/audit/TerminalProgressDialog";
 import { SUPPORTED_LANGUAGES, REPOSITORY_PLATFORMS } from "@/shared/constants";
 
 const PAGE_SIZE = 24;
@@ -91,9 +90,6 @@ export default function Projects() {
   const [createTab, setCreateTab] = useState<"repository" | "upload">("repository");
   const [showCreateTaskDialog, setShowCreateTaskDialog] = useState(false);
   const [selectedProjectForTask, setSelectedProjectForTask] = useState<string>("");
-  const [showTerminal, setShowTerminal] = useState(false);
-  const [currentTaskId, setCurrentTaskId] = useState<string | null>(null);
-  const currentTaskType = projects.find(project => project.id === selectedProjectForTask)?.source_type === "zip" ? "zip" : "repository";
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploading, setUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -180,11 +176,6 @@ export default function Projects() {
   }, [page, trimmedSearch, search, sourceType, listVersion, isAdmin, scope]);
 
   const refreshProjects = () => setListVersion(version => version + 1);
-
-  const handleFastScanStarted = (taskId: string) => {
-    setCurrentTaskId(taskId);
-    setShowTerminal(true);
-  };
 
   const handleCreateDialogOpenChange = (open: boolean) => {
     if (open) setCreateTab("repository");
@@ -1069,16 +1060,7 @@ export default function Projects() {
         open={showCreateTaskDialog}
         onOpenChange={setShowCreateTaskDialog}
         onTaskCreated={handleTaskCreated}
-        onFastScanStarted={handleFastScanStarted}
         preselectedProjectId={selectedProjectForTask}
-      />
-
-      {/* Terminal Progress Dialog for Fast Scan */}
-      <TerminalProgressDialog
-        open={showTerminal}
-        onOpenChange={setShowTerminal}
-        taskId={currentTaskId}
-        taskType={currentTaskType}
       />
 
       {/* Edit Dialog */}

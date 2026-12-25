@@ -51,13 +51,13 @@ import { getRuleSets, type AuditRuleSet } from "@/shared/api/rules";
 import { getPromptTemplates, type PromptTemplate } from "@/shared/api/prompts";
 import { createAgentTask, type EngineMode } from "@/shared/api/agentTasks";
 
-import { useProjects } from "./hooks/useTaskForm";
+import { useProjects } from "./hooks/useProjects";
 import { useZipFile, formatFileSize } from "./hooks/useZipFile";
 import FileSelectionDialog from "./FileSelectionDialog";
 import AgentModeSelector, { type AuditMode } from "@/components/agent/AgentModeSelector";
 import { AgentEngineOptions, AgentMetadataFields } from "@/components/agent/AgentEngineOptions";
 
-import { validateZipFile } from "@/features/projects/services/repoZipScan";
+import { validateZipFile } from "@/shared/utils/zipValidation";
 import { isRepositoryProject, isZipProject } from "@/shared/utils/projectUtils";
 import { useAuth } from "@/shared/context/AuthContext";
 import { getProjectCapabilities } from "@/shared/utils/permissions";
@@ -68,7 +68,6 @@ interface CreateTaskDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onTaskCreated: () => void;
-  onFastScanStarted?: (taskId: string) => void;
   preselectedProjectId?: string;
 }
 

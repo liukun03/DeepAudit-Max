@@ -24,7 +24,6 @@ function renderDashboard(responses: Record<string, unknown>) {
     "/rules": { items: [] },
     "/prompts": { items: [] },
     "/projects/": [],
-    "/tasks/": [],
     "/agent-tasks/": [],
     ...responses,
   };
@@ -42,8 +41,9 @@ it("renders the overview and aggregated distribution independently of rule stati
     "/rules": new Promise(resolve => { finishRules = resolve; }),
     "/prompts": { items: [] },
     "/projects/": [],
-    "/tasks/": ["one", "two"].map(id => ({ id, status: "pending", created_at: "2026-01-01", quality_score: 0 })),
-    "/agent-tasks/": [],
+    "/agent-tasks/": ["one", "two"].map(id => ({
+      id, name: `Task ${id}`, status: "pending", created_at: "2026-01-01", quality_score: 0,
+    })),
   };
   const get = renderDashboard(responses);
   expect(await screen.findByText("41")).toBeVisible();
@@ -90,8 +90,9 @@ it("shows a single category in the legend and tooltip with a seamless, unlabeled
 it("distinguishes tasks finished in the same minute and keeps the full timestamp in the quality tooltip", async () => {
   const completedAt = "2026-01-06T09:15:04";
   renderDashboard({
-    "/tasks/": [95.54, 100].map((score, index) => ({
-      id: String(index), status: "completed", created_at: completedAt, completed_at: completedAt, quality_score: score,
+    "/agent-tasks/": [95.54, 100].map((score, index) => ({
+      id: String(index), name: `Task ${index}`, status: "completed", created_at: completedAt,
+      completed_at: completedAt, quality_score: score,
     })),
   });
   const day = new Date(completedAt).toLocaleDateString("zh-CN", { month: "short", day: "numeric" });
@@ -104,4 +105,31 @@ it("distinguishes tasks finished in the same minute and keeps the full timestamp
   expect(tooltip).toHaveClass("bg-popover", "text-popover-foreground");
   expect(within(tooltip).getByText(new Date(completedAt).toLocaleString("zh-CN"))).toBeVisible();
   expect(tooltip).toHaveTextContent("质量分: 100.0");
+});
+
+it("links unified tasks to the Agent workspace and labels each analysis mode", async () => {
+  renderDashboard({
+    "/agent-tasks/": [
+      {
+        id: "scan-task", project_name: "Quick repo", name: "Quick scan", analysis_mode: "file_scan",
+        status: "completed", created_at: "2026-01-02T00:00:00Z", completed_at: "2026-01-02T00:05:00Z",
+        quality_score: 88, findings_count: 1,
+      },
+      {
+        id: "audit-task", project_name: "Audit repo", name: "Deep audit", analysis_mode: "agent_audit",
+        status: "completed", created_at: "2026-01-03T00:00:00Z", completed_at: "2026-01-03T00:05:00Z",
+        quality_score: 92, findings_count: 2,
+      },
+    ],
+  });
+
+  const scanName = await screen.findByText("Quick scan");
+  const scanLinks = screen.getAllByRole("link").filter(link => link.getAttribute("href") === "/agent-audit/scan-task");
+  const auditLinks = screen.getAllByRole("link").filter(link => link.getAttribute("href") === "/agent-audit/audit-task");
+
+  expect(scanLinks).not.toHaveLength(0);
+  expect(auditLinks).not.toHaveLength(0);
+  expect(scanLinks.every(link => within(link).queryByText("快速扫描") !== null)).toBe(true);
+  expect(auditLinks.every(link => within(link).queryByText("Agent 审计") !== null)).toBe(true);
+  expect(scanName.closest("a")).toHaveAttribute("href", "/agent-audit/scan-task");
 });

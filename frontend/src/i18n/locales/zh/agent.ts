@@ -33,7 +33,7 @@ export default {
   "awaitingReview": "待审查",
   "awaitingVerification": "待验证",
   "back": "返回",
-  "backToAuditTasks": "返回审计任务",
+  "backToAuditTasks": "返回 Agent 审计",
   "blackboardEntryRecorded": "黑板已记录",
   "checkCodeOneFileAtATime": "快速基线扫描与受限的定向 Agent 审查",
   "childAgents": " / 子 Agent {{length}}",

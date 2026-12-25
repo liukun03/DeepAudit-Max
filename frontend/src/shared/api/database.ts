@@ -5,11 +5,8 @@ import { apiClient } from "./serverClient";
 import type {
   Project,
   ProjectScope,
-  AuditTask,
-  AuditIssue,
   InstantAnalysis,
-  CreateProjectForm,
-  CreateAuditTaskForm
+  CreateProjectForm
 } from "../types/index";
 
 interface ProjectFilters {
@@ -136,60 +133,6 @@ export const api = {
     await apiClient.delete(`/projects/${id}/permanent`);
   },
 
-  // ==================== AuditTask 相关方法 ====================
-
-  async getAuditTasks(projectId?: string): Promise<AuditTask[]> {
-    const params = projectId ? { project_id: projectId } : {};
-    const res = await apiClient.get('/tasks/', { params });
-    return res.data;
-  },
-
-  async getAuditTaskById(id: string): Promise<AuditTask | null> {
-    try {
-      const res = await apiClient.get(`/tasks/${id}`);
-      return res.data;
-    } catch (e) {
-      return null;
-    }
-  },
-
-  async createAuditTask(task: CreateAuditTaskForm & { created_by?: string }): Promise<AuditTask> {
-    // Trigger scan on the project
-    const scanRequest = {
-      file_paths: task.scan_config?.file_paths,
-      full_scan: !task.scan_config?.file_paths || task.scan_config.file_paths.length === 0,
-      exclude_patterns: task.exclude_patterns || [],
-      branch_name: task.branch_name,
-      rule_set_id: task.scan_config?.rule_set_id,
-      prompt_template_id: task.scan_config?.prompt_template_id,
-      ...(task.llm_config_id && { llm_config_id: task.llm_config_id }),
-    };
-    const res = await apiClient.post(`/projects/${task.project_id}/scan`, scanRequest);
-    // Fetch the created task
-    const taskRes = await apiClient.get(`/tasks/${res.data.task_id}`);
-    return taskRes.data;
-  },
-
-  async cancelAuditTask(id: string): Promise<void> {
-    await apiClient.post(`/tasks/${id}/cancel`);
-  },
-
-  async deleteAuditTask(id: string): Promise<void> {
-    await apiClient.delete(`/tasks/${id}`);
-  },
-
-  // ==================== AuditIssue 相关方法 ====================
-
-  async getAuditIssues(taskId: string): Promise<AuditIssue[]> {
-    const res = await apiClient.get(`/tasks/${taskId}/issues`);
-    return res.data;
-  },
-
-  async updateAuditIssue(taskId: string, issueId: string, updates: Partial<AuditIssue>): Promise<AuditIssue> {
-    const res = await apiClient.patch(`/tasks/${taskId}/issues/${issueId}`, updates);
-    return res.data;
-  },
-
   // ==================== InstantAnalysis 相关方法 ====================
 
   async getInstantAnalysisHistoryPage(params: {
@@ -239,22 +182,6 @@ export const api = {
   },
 
   // ==================== 报告导出方法 ====================
-
-  async exportTaskReportMarkdown(taskId: string): Promise<Blob> {
-    const res = await apiClient.get<Blob>(`/tasks/${encodeURIComponent(taskId)}/report/markdown`, {
-      params: { locale: uiLocale() },
-      responseType: 'blob'
-    });
-    return res.data;
-  },
-
-  async exportTaskReportPDF(taskId: string): Promise<Blob> {
-    const res = await apiClient.get(`/tasks/${taskId}/report/pdf`, {
-      params: { locale: uiLocale() },
-      responseType: 'blob'
-    });
-    return res.data;
-  },
 
   async exportInstantReportPDF(analysisId: string): Promise<Blob> {
     const res = await apiClient.get(`/scan/instant/history/${analysisId}/report/pdf`, {

@@ -1,5 +1,3 @@
-import type { AUDIT_ISSUE_STATUSES } from "@/shared/constants";
-
 // 通用选项接口
 export interface Option {
   label: string;
@@ -100,50 +98,6 @@ export interface ProjectMember {
   project?: Project;
 }
 
-// 审计相关类型
-export interface AuditTask {
-  id: string;
-  project_id: string;
-  task_type: 'repository' | 'instant';
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
-  branch_name?: string;
-  exclude_patterns: string;
-  scan_config: string;
-  total_files: number;
-  scanned_files: number;
-  total_lines: number;
-  issues_count: number;
-  quality_score: number;
-  started_at?: string;
-  completed_at?: string;
-  created_by: string;
-  created_at: string;
-  project?: Project;
-  creator?: UserSummary | null;
-}
-
-export interface AuditIssue {
-  id: string;
-  task_id: string;
-  file_path: string;
-  line_number?: number;
-  column_number?: number;
-  issue_type: 'bug' | 'security' | 'performance' | 'style' | 'maintainability';
-  severity: 'critical' | 'high' | 'medium' | 'low';
-  title: string;
-  message?: string | null;
-  description?: string;
-  suggestion?: string;
-  code_snippet?: string;
-  ai_explanation?: string;
-  status: (typeof AUDIT_ISSUE_STATUSES)[number];
-  resolved_by?: string;
-  resolved_at?: string;
-  created_at: string;
-  task?: AuditTask;
-  resolver?: Profile;
-}
-
 export type InstantAnalysisStatus = "queued" | "analyzing" | "completed" | "failed" | "cancelled";
 
 export interface InstantAnalysis {
@@ -169,31 +123,25 @@ export interface InstantAnalysis {
   user?: Profile;
 }
 
-// ProjectDetail 页面：前端聚合层类型（用于把 AuditTask / AgentTask 的结果统一展示）
-export type AggregatedAuditIssue = AuditIssue & {
-  task_created_at?: string;
-  task_completed_at?: string | null;
-};
-
+// ProjectDetail 页面：前端聚合层类型
 export type AggregatedAgentFinding = import("@/shared/api/agentTasks").AgentFinding & {
   task_created_at?: string;
   task_completed_at?: string | null;
+  analysis_mode?: import("@/shared/api/agentTasks").AgentTask["analysis_mode"];
 };
 
 export type IssuesSummary = {
-  completedAuditTasksCount: number;
   completedAgentTasksCount: number;
-  fetchedAuditTasksCount: number;
   fetchedAgentTasksCount: number;
   isLimited: boolean;
   maxTasks: number;
 };
 
 export type LatestProblem = {
-  kind: "audit" | "agent";
   id: string;
   task_id: string;
   task_created_at?: string;
+  analysis_mode?: import("@/shared/api/agentTasks").AgentTask["analysis_mode"];
   created_at: string;
   severity: "critical" | "high" | "medium" | "low";
   title: string;
@@ -205,10 +153,6 @@ export type LatestProblem = {
   status?: string;
 };
 
-export type UnifiedTask =
-  | { kind: "audit"; task: AuditTask }
-  | { kind: "agent"; task: import("@/shared/api/agentTasks").AgentTask };
-
 // 表单相关类型
 export interface CreateProjectForm {
   name: string;
@@ -218,23 +162,6 @@ export interface CreateProjectForm {
   repository_type?: RepositoryPlatform;  // 仓库平台
   default_branch?: string;
   programming_languages: string[];
-}
-
-export interface CreateAuditTaskForm {
-  project_id: string;
-  task_type: 'repository' | 'instant';
-  branch_name?: string;
-  exclude_patterns: string[];
-  scan_config: {
-    include_tests?: boolean;
-    include_docs?: boolean;
-    max_file_size?: number;
-    analysis_depth?: 'basic' | 'standard' | 'deep';
-    file_paths?: string[];
-    rule_set_id?: string;
-    prompt_template_id?: string;
-  };
-  llm_config_id?: string;
 }
 
 export interface InstantAnalysisForm {
