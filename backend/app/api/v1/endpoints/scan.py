@@ -190,9 +190,21 @@ async def get_instant_analysis_history(
         .group_by(InstantAnalysis.status)
     )
     active_counts = {status: int(count) for status, count in active_result.all()}
+    non_deletable_count = int(
+        (
+            await db.scalar(
+                select(func.count(InstantAnalysis.id)).where(
+                    *filters,
+                    InstantAnalysis.status.not_in(DELETABLE_ANALYSIS_STATUSES),
+                )
+            )
+        )
+        or 0
+    )
     response.headers["X-Total-Count"] = str(total)
     response.headers["X-Analyzing-Count"] = str(active_counts.get("analyzing", 0))
     response.headers["X-Queued-Count"] = str(active_counts.get("queued", 0))
+    response.headers["X-Non-Deletable-Count"] = str(non_deletable_count)
 
     query = select(InstantAnalysis).options(selectinload(InstantAnalysis.user)).where(*filters)
     capped_limit = max(1, min(limit, 200))
@@ -289,7 +301,7 @@ async def delete_instant_analysis(
     if analysis.status not in DELETABLE_ANALYSIS_STATUSES:
         raise HTTPException(
             status_code=409,
-            detail="排队或分析中的任务不能直接删除，请先停止分析或等待分析结束",
+            detail="仅已完成、已停止或已暂停的分析任务可以删除",
         )
 
     await db.delete(analysis)
@@ -317,7 +329,7 @@ async def delete_all_instant_analyses(
     if blocking_result.scalars().first() is not None:
         raise HTTPException(
             status_code=409,
-            detail="存在排队或分析中的任务，请先停止分析或等待分析结束后再清空历史记录",
+            detail="仅当分析记录均为已完成、已停止或已暂停状态时才可清空历史；请先停止排队或分析中的任务",
         )
 
     await db.execute(delete(InstantAnalysis).where(InstantAnalysis.user_id == current_user.id))

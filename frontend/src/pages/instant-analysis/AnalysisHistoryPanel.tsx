@@ -21,9 +21,9 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import type { InstantAnalysis } from "@/shared/types";
 import {
+  canDeleteAnalysisStatus,
   getInstantAnalysisStatusMeta,
   isActiveAnalysisStatus,
-  isDeletableAnalysisStatus,
 } from "@/pages/instant-analysis/analysisStatus";
 
 type AnalysisAction = "cancel" | "delete";
@@ -35,6 +35,7 @@ interface AnalysisHistoryPanelProps {
   pageSize: number;
   analyzingCount: number;
   queuedCount: number;
+  nonDeletableCount: number;
   loading: boolean;
   error: string | null;
   scope: "mine" | "all";
@@ -68,6 +69,7 @@ export default function AnalysisHistoryPanel({
   pageSize,
   analyzingCount,
   queuedCount,
+  nonDeletableCount,
   loading,
   error,
   scope,
@@ -85,7 +87,7 @@ export default function AnalysisHistoryPanel({
   const { t: translate } = useTranslation();
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const hasOwnedRecords = scope === "mine" && total > 0;
-  const clearBlocked = analyzingCount > 0 || queuedCount > 0;
+  const clearBlocked = analyzingCount > 0 || queuedCount > 0 || nonDeletableCount > 0;
 
   return (
     <section
@@ -146,7 +148,7 @@ export default function AnalysisHistoryPanel({
               aria-label={translate("audit:clearMyAnalyses")}
               title={
                 clearBlocked
-                  ? translate("audit:clearHistoryBlockedByAnalyzing")
+                  ? translate("audit:clearHistoryBlockedByStatus")
                   : translate("audit:clearMyAnalyses")
               }
               className="cyber-btn-ghost h-7 w-7 p-0 hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-400"
@@ -203,7 +205,7 @@ export default function AnalysisHistoryPanel({
             <div className="space-y-2 p-3 pr-4">
               {records.map((record, index) => {
                 const active = isActiveAnalysisStatus(record.status);
-                const deletable = isDeletableAnalysisStatus(record.status);
+                const deletable = canDeleteAnalysisStatus(record.status);
                 const completed = record.status === "completed";
                 const owned = Boolean(currentUserId) && record.user_id === currentUserId;
                 const pendingAction = pendingActions[record.id];
@@ -341,7 +343,11 @@ export default function AnalysisHistoryPanel({
                             aria-label={translate("audit:deleteAnalysis")}
                             title={
                               !deletable
-                                ? translate("audit:deleteAnalyzingAnalysisBlocked")
+                                ? translate(
+                                    active
+                                      ? "audit:deleteAnalyzingAnalysisBlocked"
+                                      : "audit:deleteAnalysisStatusBlocked",
+                                  )
                                 : translate("audit:deleteAnalysis")
                             }
                             className="h-7 w-7 p-0 hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-400"

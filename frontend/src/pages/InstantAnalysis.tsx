@@ -26,8 +26,8 @@ import AnalysisHistoryPanel from "@/pages/instant-analysis/AnalysisHistoryPanel"
 import { DeleteAnalysisDialog } from "@/pages/instant-analysis/DeleteAnalysisDialog";
 import InstantReportDialog from "@/pages/instant-analysis/InstantReportDialog";
 import {
+  canDeleteAnalysisStatus,
   isActiveAnalysisStatus,
-  isDeletableAnalysisStatus,
 } from "@/pages/instant-analysis/analysisStatus";
 import { CodeAnalysisEngine } from "@/features/analysis/services";
 import { api } from "@/shared/config/database";
@@ -70,6 +70,7 @@ export default function InstantAnalysis() {
   const [historyTotal, setHistoryTotal] = useState(0);
   const [historyAnalyzingCount, setHistoryAnalyzingCount] = useState(0);
   const [historyQueuedCount, setHistoryQueuedCount] = useState(0);
+  const [historyNonDeletableCount, setHistoryNonDeletableCount] = useState(0);
   const [historyPage, setHistoryPage] = useState(1);
   const [loadingHistory, setLoadingHistory] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -209,6 +210,7 @@ public class Example {
         setHistoryTotal(result.total);
         setHistoryAnalyzingCount(result.analyzingCount);
         setHistoryQueuedCount(result.queuedCount);
+        setHistoryNonDeletableCount(result.nonDeletableCount);
         setHistoryRecords(sortHistoryRecords(result.items));
         setHistoryError(null);
         if (page > totalPages) setHistoryPage(totalPages);
@@ -250,6 +252,7 @@ public class Example {
     setHistoryTotal(0);
     setHistoryAnalyzingCount(0);
     setHistoryQueuedCount(0);
+    setHistoryNonDeletableCount(0);
     setHistoryPage(1);
     setHistoryScope(scope);
   };
@@ -398,8 +401,14 @@ public class Example {
       toast.error(translate("common:permissionDenied"));
       return;
     }
-    if (!isDeletableAnalysisStatus(record.status)) {
-      toast.error(translate("audit:deleteAnalyzingAnalysisBlocked"));
+    if (!canDeleteAnalysisStatus(record.status)) {
+      toast.error(
+        translate(
+          isActiveAnalysisStatus(record.status)
+            ? "audit:deleteAnalyzingAnalysisBlocked"
+            : "audit:deleteAnalysisStatusBlocked",
+        ),
+      );
       return;
     }
     setDeleteTarget(record);
@@ -407,7 +416,18 @@ public class Example {
 
   const confirmDelete = async () => {
     const record = deleteTarget;
-    if (!record || !isDeletableAnalysisStatus(record.status)) return;
+    if (!record) return;
+    if (!canDeleteAnalysisStatus(record.status)) {
+      toast.error(
+        translate(
+          isActiveAnalysisStatus(record.status)
+            ? "audit:deleteAnalyzingAnalysisBlocked"
+            : "audit:deleteAnalysisStatusBlocked",
+        ),
+      );
+      setDeleteTarget(null);
+      return;
+    }
     if (record.user_id !== user?.id) {
       toast.error(translate("common:permissionDenied"));
       setDeleteTarget(null);
@@ -440,7 +460,7 @@ public class Example {
       toast.error(
         translate(
           isAxiosError(error) && error.response?.status === 409
-            ? "audit:deleteAnalyzingAnalysisBlocked"
+            ? "audit:deleteAnalysisStatusBlocked"
             : "common:couldNotDelete",
         ),
       );
@@ -451,8 +471,8 @@ public class Example {
   };
 
   const handleClearHistory = async () => {
-    if (hasActiveRecords) {
-      toast.error(translate("audit:clearHistoryBlockedByAnalyzing"));
+    if (hasActiveRecords || historyNonDeletableCount > 0) {
+      toast.error(translate("audit:clearHistoryBlockedByStatus"));
       return;
     }
     if (!window.confirm(translate("audit:permanentlyClearAllAnalysisHistory"))) return;
@@ -465,6 +485,7 @@ public class Example {
       setHistoryTotal(0);
       setHistoryAnalyzingCount(0);
       setHistoryQueuedCount(0);
+      setHistoryNonDeletableCount(0);
       setHistoryPage(1);
       setReportOpen(false);
       setExportDialogOpen(false);
@@ -476,7 +497,7 @@ public class Example {
       toast.error(
         translate(
           isAxiosError(error) && error.response?.status === 409
-            ? "audit:clearHistoryBlockedByAnalyzing"
+            ? "audit:clearHistoryBlockedByStatus"
             : "audit:couldNotClearHistory",
         ),
       );
@@ -717,6 +738,7 @@ public class Example {
             pageSize={HISTORY_PAGE_SIZE}
             analyzingCount={historyAnalyzingCount}
             queuedCount={historyQueuedCount}
+            nonDeletableCount={historyNonDeletableCount}
             loading={loadingHistory || clearingHistory}
             error={historyError}
             scope={historyScope}

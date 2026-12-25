@@ -60,6 +60,7 @@ it("opens prompt management from instant analysis and reloads templates on retur
     total: 0,
     analyzingCount: 0,
     queuedCount: 0,
+    nonDeletableCount: 0,
   });
   vi.spyOn(api, "getLLMConfigs").mockResolvedValue([]);
   vi.spyOn(apiClient, "get").mockImplementation(async url => {
@@ -98,12 +99,14 @@ it("confirms completed analysis deletion in a custom dialog before deleting", as
       total: 1,
       analyzingCount: 0,
       queuedCount: 0,
+      nonDeletableCount: 0,
     })
     .mockResolvedValue({
       items: [],
       total: 0,
       analyzingCount: 0,
       queuedCount: 0,
+      nonDeletableCount: 0,
     });
   vi.spyOn(api, "getLLMConfigs").mockResolvedValue([]);
   vi.spyOn(apiClient, "get").mockResolvedValue({
@@ -130,14 +133,15 @@ it("confirms completed analysis deletion in a custom dialog before deleting", as
   expect(dialogScope.getByText("已完成")).toBeVisible();
   expect(
     dialogScope.getByText(
-      "删除后将永久移除这条记录及其分析结果，此操作无法恢复。",
+      "删除后，该记录的分析结果和问题明细将无法恢复。",
     ),
   ).toBeVisible();
   expect(
     dialogScope.getByText(
-      "仅已完成、失败、已停止或已暂停的记录可删除；排队或分析中的记录需先停止分析或等待结束。",
+      "仅已完成、已停止或已暂停的分析任务可以删除；排队、分析中或失败的分析任务不可删除。",
     ),
   ).toBeVisible();
+  expect(deleteAnalysis).not.toHaveBeenCalled();
 
   await user.click(
     dialogScope.getByRole("button", { name: "确认删除" }),
@@ -161,6 +165,7 @@ it("keeps the analysis record when confirmed deletion fails", async () => {
     total: 1,
     analyzingCount: 0,
     queuedCount: 0,
+    nonDeletableCount: 0,
   });
   vi.spyOn(api, "getLLMConfigs").mockResolvedValue([]);
   vi.spyOn(apiClient, "get").mockResolvedValue({

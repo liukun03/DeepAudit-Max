@@ -149,7 +149,7 @@ async def test_instant_history_paginates_with_global_sequence_and_queue_counts(
     assert [row["sequence"] for row in second_page.json()] == [11, 12]
 
 
-async def test_instant_history_only_deletes_finished_records(rbac_sessions, rbac_client):
+async def test_instant_history_only_deletes_eligible_records(rbac_sessions, rbac_client):
     async with rbac_sessions() as db:
         db.add_all(
             [
@@ -203,20 +203,29 @@ async def test_instant_history_only_deletes_finished_records(rbac_sessions, rbac
         "/scan/instant/history/analyzing", headers=_headers("member")
     )
     assert blocked.status_code == 409
-    assert "停止分析或等待分析结束" in blocked.json()["detail"]
+    assert blocked.json()["detail"] == "仅已完成、已停止或已暂停的分析任务可以删除"
 
     blocked_queued = await rbac_client.delete(
         "/scan/instant/history/queued", headers=_headers("member")
     )
     assert blocked_queued.status_code == 409
-    assert "停止分析或等待分析结束" in blocked_queued.json()["detail"]
+    assert blocked_queued.json()["detail"] == "仅已完成、已停止或已暂停的分析任务可以删除"
+
+    blocked_failed = await rbac_client.delete(
+        "/scan/instant/history/failed", headers=_headers("member")
+    )
+    assert blocked_failed.status_code == 409
+    assert blocked_failed.json()["detail"] == "仅已完成、已停止或已暂停的分析任务可以删除"
 
     blocked_clear = await rbac_client.delete("/scan/instant/history", headers=_headers("member"))
     assert blocked_clear.status_code == 409
-    assert "停止分析或等待分析结束" in blocked_clear.json()["detail"]
+    assert (
+        "仅当分析记录均为已完成、已停止或已暂停状态时才可清空历史" in blocked_clear.json()["detail"]
+    )
 
     history = await rbac_client.get("/scan/instant/history", headers=_headers("member"))
     rows = history.json()
+    assert history.headers["x-non-deletable-count"] == "3"
     assert {row["id"] for row in rows} == {
         "analyzing",
         "queued",
@@ -249,16 +258,29 @@ async def test_instant_history_only_deletes_finished_records(rbac_sessions, rbac
     )
     assert deleted_queued.status_code == 200
 
-    for record_id in ("completed", "failed", "cancelled", "paused"):
+    for record_id in ("completed", "cancelled", "paused"):
         deleted = await rbac_client.delete(
             f"/scan/instant/history/{record_id}", headers=_headers("member")
         )
         assert deleted.status_code == 200, deleted.text
 
     history = await rbac_client.get("/scan/instant/history", headers=_headers("member"))
-    assert history.json() == []
+    assert [row["id"] for row in history.json()] == ["failed"]
+    assert history.headers["x-non-deletable-count"] == "1"
+
+    blocked_clear_failed = await rbac_client.delete(
+        "/scan/instant/history", headers=_headers("member")
+    )
+    assert blocked_clear_failed.status_code == 409
+    assert (
+        "仅当分析记录均为已完成、已停止或已暂停状态时才可清空历史"
+        in blocked_clear_failed.json()["detail"]
+    )
 
     async with rbac_sessions() as db:
+        failed = await db.get(InstantAnalysis, "failed")
+        assert failed is not None
+        await db.delete(failed)
         db.add(
             InstantAnalysis(
                 id="clear-completed",

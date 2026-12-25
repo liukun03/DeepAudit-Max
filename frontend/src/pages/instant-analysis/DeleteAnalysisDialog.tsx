@@ -14,7 +14,10 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { uiLocale } from "@/i18n";
 import type { InstantAnalysis } from "@/shared/types";
-import { getInstantAnalysisStatusMeta } from "./analysisStatus";
+import {
+  canDeleteAnalysisStatus,
+  getInstantAnalysisStatusMeta,
+} from "./analysisStatus";
 
 interface DeleteAnalysisDialogProps {
   open: boolean;
@@ -46,6 +49,8 @@ export function DeleteAnalysisDialog({
   const { t: translate } = useTranslation();
   const statusMeta = record ? getInstantAnalysisStatusMeta(record.status) : null;
   const recordNumber = record?.sequence ?? record?.id.slice(0, 8);
+  const confirmDisabled =
+    deleting || !record || !canDeleteAnalysisStatus(record.status);
 
   return (
     <AlertDialog
@@ -130,8 +135,8 @@ export function DeleteAnalysisDialog({
             {translate("common:cancel")}
           </AlertDialogCancel>
           <AlertDialogAction
-            className="cyber-btn border-rose-600 bg-rose-600 text-white hover:bg-rose-700 dark:border-rose-500 dark:bg-rose-500 dark:hover:bg-rose-400"
-            disabled={deleting || !record}
+            className="cyber-btn cyber-btn-danger min-w-28 motion-reduce:animate-none"
+            disabled={confirmDisabled}
             onClick={event => {
               event.preventDefault();
               onConfirm();

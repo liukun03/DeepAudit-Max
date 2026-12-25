@@ -5,7 +5,6 @@ import type { InstantAnalysisStatus } from "@/shared/types";
 export const ACTIVE_ANALYSIS_STATUSES = new Set<InstantAnalysisStatus>(["queued", "analyzing"]);
 export const DELETABLE_ANALYSIS_STATUSES = new Set<InstantAnalysisStatus>([
   "completed",
-  "failed",
   "cancelled",
   "paused",
 ]);
@@ -14,7 +13,7 @@ export function isActiveAnalysisStatus(status: InstantAnalysisStatus) {
   return ACTIVE_ANALYSIS_STATUSES.has(status);
 }
 
-export function isDeletableAnalysisStatus(status: InstantAnalysisStatus) {
+export function canDeleteAnalysisStatus(status: InstantAnalysisStatus) {
   return DELETABLE_ANALYSIS_STATUSES.has(status);
 }
 

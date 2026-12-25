@@ -39,6 +39,7 @@ function renderPanel(
   options: {
     analyzingCount?: number;
     queuedCount?: number;
+    nonDeletableCount?: number;
     onCancel?: (record: InstantAnalysis) => void;
     onDelete?: (record: InstantAnalysis) => void;
   } = {},
@@ -52,6 +53,7 @@ function renderPanel(
       pageSize={10}
       analyzingCount={options.analyzingCount ?? 0}
       queuedCount={options.queuedCount ?? 0}
+      nonDeletableCount={options.nonDeletableCount ?? 0}
       loading={false}
       error={null}
       scope="mine"
@@ -90,18 +92,19 @@ it("keeps pagination hidden at ten records or fewer", () => {
   expect(screen.queryByRole("navigation", { name: "分页" })).toBeNull();
 });
 
-it("allows deleting only terminal records and blocks clearing while tasks are active", async () => {
-  const queued = { ...record(1), status: "queued" as const };
-  const analyzing = { ...record(2), status: "analyzing" as const };
-  const completed = record(3);
-  const failed = { ...record(4), status: "failed" as const };
-  const cancelled = { ...record(5), status: "cancelled" as const };
-  const paused = { ...record(6), status: "paused" as const };
+it("only enables deletion for completed, stopped, and paused records", async () => {
+  const analyzing = { ...record(1), status: "analyzing" as const };
+  const queued = { ...record(2), status: "queued" as const };
+  const completed = { ...record(3), status: "completed" as const };
+  const stopped = { ...record(4), status: "cancelled" as const };
+  const paused = { ...record(5), status: "paused" as const };
+  const failed = { ...record(6), status: "failed" as const };
   const onCancel = vi.fn();
   const onDelete = vi.fn();
-  renderPanel(1, 6, [queued, analyzing, completed, failed, cancelled, paused], {
+  renderPanel(1, 6, [analyzing, queued, completed, stopped, paused, failed], {
     analyzingCount: 1,
     queuedCount: 1,
+    nonDeletableCount: 3,
     onCancel,
     onDelete,
   });
@@ -113,47 +116,65 @@ it("allows deleting only terminal records and blocks clearing while tasks are ac
   expect(deleteButtons[2]).toBeEnabled();
   expect(deleteButtons[3]).toBeEnabled();
   expect(deleteButtons[4]).toBeEnabled();
-  expect(deleteButtons[5]).toBeEnabled();
   expect(deleteButtons[0]).toHaveAttribute(
     "title",
-    "排队或分析中的记录不能删除，请先停止分析或等待分析结束",
+    "排队或分析中的任务不能删除，请先停止分析或等待分析结束",
   );
   expect(deleteButtons[1]).toHaveAttribute(
     "title",
-    "排队或分析中的记录不能删除，请先停止分析或等待分析结束",
+    "排队或分析中的任务不能删除，请先停止分析或等待分析结束",
   );
+  expect(deleteButtons[5]).toBeDisabled();
+  expect(deleteButtons[5]).toHaveAttribute(
+    "title",
+    "仅已完成、已停止或已暂停的分析任务可以删除",
+  );
+  for (const deleteButton of deleteButtons.slice(2, 5)) {
+    expect(deleteButton).toBeEnabled();
+  }
 
   await user.click(deleteButtons[2]);
   expect(onDelete).toHaveBeenCalledWith(completed);
   await user.click(deleteButtons[3]);
-  expect(onDelete).toHaveBeenCalledWith(failed);
+  expect(onDelete).toHaveBeenCalledWith(stopped);
   await user.click(deleteButtons[4]);
-  expect(onDelete).toHaveBeenCalledWith(cancelled);
-  await user.click(deleteButtons[5]);
   expect(onDelete).toHaveBeenCalledWith(paused);
 
   const clearButton = screen.getByRole("button", { name: "清空我的记录" });
   expect(clearButton).toBeDisabled();
   expect(clearButton).toHaveAttribute(
     "title",
-    "存在排队或分析中的任务，请先停止分析或等待分析结束后再清空历史记录",
+    "仅当分析记录均为已完成、已停止或已暂停状态时才可清空历史；请先停止排队或分析中的任务",
   );
 
-  const stopButtons = screen.getAllByRole("button", { name: "停止" });
-  expect(stopButtons).toHaveLength(2);
-  await user.click(stopButtons[0]);
+  const queuedRecord = screen.getByText("排队等待空闲分析槽位").closest("article");
+  expect(queuedRecord).not.toBeNull();
+  await user.click(within(queuedRecord as HTMLElement).getByRole("button", { name: "停止" }));
   expect(onCancel).toHaveBeenCalledWith(queued);
-  await user.click(stopButtons[1]);
+
+  const analyzingRecord = screen.getByText("AI正在分析您的代码").closest("article");
+  expect(analyzingRecord).not.toBeNull();
+  await user.click(within(analyzingRecord as HTMLElement).getByRole("button", { name: "停止" }));
   expect(onCancel).toHaveBeenCalledWith(analyzing);
 });
 
-it("enables clearing when all records are in terminal states", () => {
-  renderPanel(1, 2, [
-    record(1),
-    { ...record(2), status: "paused" as const },
-  ]);
+it("enables clearing when all records are in eligible states", () => {
+  renderPanel(1, 2, [record(1), { ...record(2), status: "paused" as const }]);
 
   const clearButton = screen.getByRole("button", { name: "清空我的记录" });
   expect(clearButton).toBeEnabled();
   expect(clearButton).toHaveAttribute("title", "清空我的记录");
+});
+
+it("blocks clearing history when failed records remain", () => {
+  const failed = { ...record(1), status: "failed" as const };
+
+  renderPanel(1, 1, [failed], { nonDeletableCount: 1 });
+
+  const clearButton = screen.getByRole("button", { name: "清空我的记录" });
+  expect(clearButton).toBeDisabled();
+  expect(clearButton).toHaveAttribute(
+    "title",
+    "仅当分析记录均为已完成、已停止或已暂停状态时才可清空历史；请先停止排队或分析中的任务",
+  );
 });
