@@ -47,6 +47,7 @@ from app.services.llm.types import (
     trusted_model_endpoint,
 )
 from app.services.system_settings import (
+    get_instant_analysis_max_concurrent_per_profile,
     get_model_allowed_endpoints,
     get_public_registration_enabled,
     get_registration_approval_required,
@@ -246,6 +247,7 @@ class SystemSettingsResponse(BaseModel):
     publicRegistrationEnabled: bool
     registrationApprovalRequired: bool
     modelAllowedEndpoints: list[str]
+    instantAnalysisMaxConcurrentPerProfile: int
 
 
 class SystemSettingsUpdate(BaseModel):
@@ -263,6 +265,13 @@ class SystemSettingsUpdate(BaseModel):
         None,
         validation_alias=AliasChoices("modelAllowedEndpoints", "model_allowed_endpoints"),
     )
+    instantAnalysisMaxConcurrentPerProfile: Any = Field(
+        None,
+        validation_alias=AliasChoices(
+            "instantAnalysisMaxConcurrentPerProfile",
+            "instant_analysis_max_concurrent_per_profile",
+        ),
+    )
 
 
 @router.get("/system-settings", response_model=SystemSettingsResponse)
@@ -275,6 +284,9 @@ async def get_system_settings(
         publicRegistrationEnabled=await get_public_registration_enabled(db),
         registrationApprovalRequired=await get_registration_approval_required(db),
         modelAllowedEndpoints=await get_model_allowed_endpoints(db),
+        instantAnalysisMaxConcurrentPerProfile=(
+            await get_instant_analysis_max_concurrent_per_profile(db)
+        ),
     )
 
 
@@ -294,19 +306,25 @@ async def update_system_settings(
     model_allowed_endpoints = config_in.modelAllowedEndpoints
     if model_allowed_endpoints is None:
         model_allowed_endpoints = await get_model_allowed_endpoints(db)
+    instant_concurrency = config_in.instantAnalysisMaxConcurrentPerProfile
+    if instant_concurrency is None:
+        instant_concurrency = await get_instant_analysis_max_concurrent_per_profile(db)
     try:
         model_allowed_endpoints = await set_system_settings(
             db,
             public_registration_enabled=public_registration,
             registration_approval_required=registration_approval,
             model_allowed_endpoints=model_allowed_endpoints,
+            instant_analysis_max_concurrent_per_profile=instant_concurrency,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    instant_concurrency = await get_instant_analysis_max_concurrent_per_profile(db)
     return SystemSettingsResponse(
         publicRegistrationEnabled=public_registration,
         registrationApprovalRequired=registration_approval,
         modelAllowedEndpoints=model_allowed_endpoints or [],
+        instantAnalysisMaxConcurrentPerProfile=instant_concurrency,
     )
 
 
