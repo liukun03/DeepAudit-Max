@@ -3,7 +3,11 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
 from app.services.repository_browser import (
+    GitHubAPIError,
+    get_github_branches,
+    get_github_files,
     gitea_api,
     github_api,
     gitlab_api,
@@ -225,6 +229,78 @@ class TestGithubApi:
         with patch("app.services.repository_browser.git_http_client", return_value=mock_client):
             with pytest.raises(Exception, match="404"):
                 await github_api("https://api.github.com/test")
+
+
+class TestGithubBranches:
+    async def test_rate_limit_falls_back_to_git_transport(self):
+        result = MagicMock(returncode=0)
+        result.stdout = (
+            "1111111111111111111111111111111111111111\trefs/heads/main\n"
+            "2222222222222222222222222222222222222222\trefs/heads/release\n"
+        )
+        with (
+            patch(
+                "app.services.repository_browser.fetch_all_pages",
+                AsyncMock(
+                    side_effect=GitHubAPIError(
+                        "GitHub API 403：请配置 GITHUB_TOKEN 或确认仓库权限/频率限制",
+                        403,
+                    )
+                ),
+            ),
+            patch("app.services.repository_browser.validate_git_url", return_value=True),
+            patch("app.services.repository_browser.run_git_remote", return_value=result) as git,
+        ):
+            branches = await get_github_branches("https://github.com/owner/repo")
+
+        assert branches == ["main", "release"]
+        assert git.call_args.args[:2] == (
+            ["git", "ls-remote", "--heads"],
+            "https://github.com/owner/repo.git",
+        )
+        assert git.call_args.kwargs["env"]["GIT_TERMINAL_PROMPT"] == "0"
+
+    async def test_failed_git_fallback_preserves_api_error(self):
+        result = MagicMock(returncode=128, stdout="")
+        with (
+            patch(
+                "app.services.repository_browser.fetch_all_pages",
+                AsyncMock(
+                    side_effect=GitHubAPIError(
+                        "GitHub API 403：请配置 GITHUB_TOKEN 或确认仓库权限/频率限制",
+                        403,
+                    )
+                ),
+            ),
+            patch("app.services.repository_browser.validate_git_url", return_value=True),
+            patch("app.services.repository_browser.run_git_remote", return_value=result),
+        ):
+            with pytest.raises(GitHubAPIError, match="GITHUB_TOKEN"):
+                await get_github_branches("https://github.com/owner/repo")
+
+
+class TestGithubFiles:
+    async def test_rate_limit_falls_back_to_shallow_clone(self):
+        expected = [
+            {
+                "path": "src/main.py",
+                "url": "https://raw.githubusercontent.com/owner/repo/main/src/main.py",
+            }
+        ]
+        clone = AsyncMock(return_value=expected)
+        with (
+            patch(
+                "app.services.repository_browser.github_api",
+                AsyncMock(side_effect=GitHubAPIError("GitHub API 403", 403)),
+            ),
+            patch("app.services.repository_browser.validate_git_url", return_value=True),
+            patch("app.services.repository_browser.prepare_in_thread", clone),
+        ):
+            files = await get_github_files("https://github.com/owner/repo", "main")
+
+        assert files == expected
+        clone.assert_awaited_once()
+        assert callable(clone.call_args.args[0])
 
 
 # ---------------------------------------------------------------------------

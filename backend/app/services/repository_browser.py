@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import subprocess
 import tempfile
 from collections.abc import Awaitable, Callable
@@ -10,6 +11,7 @@ from typing import Any
 from urllib.parse import quote, urljoin, urlparse
 
 import httpx
+
 from app.core.config import settings
 from app.services.git_ssh_service import (
     CheckoutFile,
@@ -32,6 +34,14 @@ from app.utils.repo_utils import (
 )
 
 
+class GitHubAPIError(RuntimeError):
+    """GitHub REST API failure with the response status preserved for callers."""
+
+    def __init__(self, message: str, status_code: int) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
 async def github_api(url: str, token: str | None = None) -> Any:
     """Call the GitHub REST API."""
     headers = {"Accept": "application/vnd.github+json"}
@@ -41,7 +51,10 @@ async def github_api(url: str, token: str | None = None) -> Any:
     async with git_http_client(timeout=30) as client:
         response = await client.get(url, headers=headers)
         if response.status_code == 403:
-            raise Exception("GitHub API 403：请配置 GITHUB_TOKEN 或确认仓库权限/频率限制")
+            raise GitHubAPIError(
+                "GitHub API 403：请配置 GITHUB_TOKEN 或确认仓库权限/频率限制",
+                response.status_code,
+            )
         if response.status_code == 404:
             raise FileNotFoundError("GitHub API 404")
         if response.status_code != 200:
@@ -228,8 +241,34 @@ async def get_github_branches(repo_url: str, token: str | None = None) -> list[s
     owner, repo = repo_info["owner"], repo_info["repo"]
 
     branches_url = f"https://api.github.com/repos/{owner}/{repo}/branches"
-    branches_data = await fetch_all_pages(github_api, branches_url, token)
+    try:
+        branches_data = await fetch_all_pages(github_api, branches_url, token)
+    except GitHubAPIError as exc:
+        if exc.status_code != 403:
+            raise
+        try:
+            return await _get_github_branches_via_git(owner, repo)
+        except Exception:
+            raise exc from None
     return [branch["name"] for branch in branches_data]
+
+
+async def _get_github_branches_via_git(owner: str, repo: str) -> list[str]:
+    """Read public GitHub branches over Git transport when REST API is rate-limited."""
+    clone_url = f"https://github.com/{owner}/{repo}.git"
+    if not validate_git_url(clone_url, "github"):
+        raise ValueError("无效或未获授权的 GitHub 仓库地址")
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+
+    def list_heads():
+        return run_git_remote(["git", "ls-remote", "--heads"], clone_url, env=env, timeout=30)
+
+    result = await asyncio.to_thread(list_heads)
+    if result.returncode:
+        raise RuntimeError("GitHub Git 协议读取分支失败")
+    prefix = "refs/heads/"
+    refs = (line.partition("\t")[2] for line in result.stdout.splitlines())
+    return [ref[len(prefix) :] for ref in refs if ref.startswith(prefix)]
 
 
 async def get_gitea_branches(repo_url: str, token: str | None = None) -> list[str]:
@@ -335,6 +374,24 @@ async def get_github_files(
     repo_info = parse_repository_url(repo_url, "github")
     owner, repo = repo_info["owner"], repo_info["repo"]
 
+    try:
+        return await _get_github_files_via_api(owner, repo, branch, token, exclude_patterns)
+    except GitHubAPIError as exc:
+        if exc.status_code != 403:
+            raise
+        try:
+            return await _get_github_files_via_git(owner, repo, branch, exclude_patterns)
+        except Exception:
+            raise exc from None
+
+
+async def _get_github_files_via_api(
+    owner: str,
+    repo: str,
+    branch: str,
+    token: str | None,
+    exclude_patterns: list[str] | None,
+) -> list[dict[str, str]]:
     tree_base = f"https://api.github.com/repos/{owner}/{repo}/git/trees"
     tree_data = await github_api(f"{tree_base}/{quote(branch, safe='')}?recursive=1", token)
     entries = tree_data["tree"]
@@ -375,6 +432,52 @@ async def get_github_files(
                 }
             )
     return files
+
+
+async def _get_github_files_via_git(
+    owner: str,
+    repo: str,
+    branch: str,
+    exclude_patterns: list[str] | None,
+) -> list[dict[str, str]]:
+    if not is_valid_branch_name(branch):
+        raise RepositoryInputError("无效的 GitHub 分支名")
+    clone_url = f"https://github.com/{owner}/{repo}.git"
+    if not validate_git_url(clone_url, "github"):
+        raise ValueError("无效或未获授权的 GitHub 仓库地址")
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+
+    def clone_and_read(*, cancel_check):
+        with tempfile.TemporaryDirectory(prefix="deepaudit_github_") as directory:
+            result = run_git_clone(
+                ["git", "clone", "--depth", "1", "--branch", branch, "--", clone_url, directory],
+                env=env,
+                timeout=120,
+                cancel_check=cancel_check,
+            )
+            if result.returncode:
+                raise RepositoryInputError("无法克隆 GitHub 仓库，请检查仓库地址与访问权限")
+            files = read_checkout_files(
+                directory,
+                exclude_patterns,
+                max_file_size=settings.MAX_FILE_SIZE_BYTES,
+                cancel_check=cancel_check,
+            )
+            return [
+                {
+                    "path": file["path"],
+                    "url": (
+                        f"https://raw.githubusercontent.com/{owner}/{repo}/"
+                        f"{quote(branch, safe='')}/{quote(file['path'])}"
+                    ),
+                }
+                for file in files
+            ]
+
+    try:
+        return await prepare_in_thread(clone_and_read)
+    except subprocess.TimeoutExpired:
+        raise RepositoryInputError("克隆 GitHub 仓库超时") from None
 
 
 async def get_gitlab_files(
