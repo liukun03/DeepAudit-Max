@@ -151,6 +151,10 @@ export function RuntimeMonitor() {
     await load();
   }, [load]);
 
+  const refreshOnTabChange = useCallback(() => {
+    void refreshAll();
+  }, [refreshAll]);
+
   useEffect(() => {
     void load();
   }, [load]);
@@ -321,7 +325,7 @@ export function RuntimeMonitor() {
         </div>
       )}
 
-      <Tabs defaultValue="overview" className="w-full">
+      <Tabs defaultValue="overview" className="w-full" onValueChange={refreshOnTabChange}>
         <TabsList
           aria-label={t("admin:runtime.tabs.label")}
           className="grid h-auto w-full grid-cols-2 gap-1 rounded-sm border border-border bg-muted/70 p-1 sm:grid-cols-4"

@@ -110,6 +110,7 @@ it("groups runtime data into operational tabs and exposes status counts", async 
   expect(database.getByText("1,234")).toBeVisible();
 
   await openTab(/^Containers/);
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
   const services = within(screen.getByRole("region", { name: "Service Containers" }));
   expect(services.getByText("1 unhealthy")).toBeVisible();
   const redisRow = within(services.getByText("Redis").closest("tr")!);
@@ -155,6 +156,7 @@ it("groups runtime data into operational tabs and exposes status counts", async 
   expect(stoppedRow.getByRole("button", { name: "Start" })).toBeEnabled();
 
   await openTab("Performance");
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
   const resources = within(screen.getByRole("region", { name: "Runtime Resources" }));
   expect(resources.getByText("Linux")).toBeVisible();
   expect(resources.getByText("CPU usage").nextElementSibling).toHaveTextContent("36.5%");
@@ -191,6 +193,7 @@ it("groups runtime data into operational tabs and exposes status counts", async 
   expect(screen.getByRole("img", { name: "24-hour Trend" })).toBeVisible();
 
   await openTab(/^Active tasks/);
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(4));
   expect(screen.getByText("Gateway API audit")).toBeVisible();
   expect(screen.getByText("Gateway")).toBeVisible();
   expect(screen.getByText("64.5%")).toBeVisible();
@@ -200,7 +203,12 @@ it("groups runtime data into operational tabs and exposes status counts", async 
   expect(gatewayTask.getByText("Analysis")).toBeVisible();
   expect(gatewayTask.getByText("4.3K")).toHaveAttribute("title", "4,321 tokens");
 
-  expect(get.mock.calls.map(([url]) => url)).toEqual(["/admin/runtime"]);
+  expect(get.mock.calls.map(([url]) => url)).toEqual([
+    "/admin/runtime",
+    "/admin/runtime",
+    "/admin/runtime",
+    "/admin/runtime",
+  ]);
 });
 
 it("defaults each panel to 24 hours and switches performance and trend independently", async () => {
@@ -209,6 +217,7 @@ it("defaults each panel to 24 hours and switches performance and trend independe
   render(<RuntimeMonitor />);
 
   await openTab("Performance");
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
   const performancePanel = within(
     screen.getByRole("region", { name: "Last 24 Hours" }),
   );
@@ -224,7 +233,7 @@ it("defaults each panel to 24 hours and switches performance and trend independe
     .toHaveAttribute("aria-pressed", "true");
   expect(trendPanel.getByRole("button", { name: "7 days" }))
     .toHaveAttribute("aria-pressed", "false");
-  expect(get).toHaveBeenCalledTimes(1);
+  expect(get).toHaveBeenCalledTimes(2);
   expect(get).toHaveBeenCalledWith("/admin/runtime");
 
   await user.click(performancePanel.getByRole("button", { name: "7 days" }));
@@ -238,7 +247,7 @@ it("defaults each panel to 24 hours and switches performance and trend independe
     .toHaveAttribute("aria-pressed", "true");
   expect(trendPanel.getByRole("button", { name: "7 days" }))
     .toHaveAttribute("aria-pressed", "false");
-  expect(get).toHaveBeenCalledTimes(1);
+  expect(get).toHaveBeenCalledTimes(2);
 
   await user.click(performancePanel.getByRole("button", { name: "24 hours" }));
   await user.click(trendPanel.getByRole("button", { name: "7 days" }));
@@ -249,7 +258,59 @@ it("defaults each panel to 24 hours and switches performance and trend independe
     .toHaveAttribute("aria-pressed", "true");
   expect(trendPanel.getByRole("button", { name: "7 days" }))
     .toHaveAttribute("aria-pressed", "true");
+  expect(get).toHaveBeenCalledTimes(2);
+});
+
+it("refreshes the snapshot when entering containers, performance and active task tabs", async () => {
+  const get = vi.spyOn(apiClient, "get")
+    .mockResolvedValueOnce({ data: runtimeSnapshot })
+    .mockResolvedValueOnce({
+      data: {
+        ...runtimeSnapshot,
+        services: [{ ...redisService, name: "8-task-redis-1-refreshed" }, postgresService],
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...runtimeSnapshot,
+        resources: { ...runtimeSnapshot.resources, cpu_percent: 12.5 },
+      },
+    })
+    .mockResolvedValueOnce({
+      data: {
+        ...runtimeSnapshot,
+        active_task_count: 2,
+        active_tasks: [
+          ...runtimeSnapshot.active_tasks,
+          {
+            ...runtimeSnapshot.active_tasks[0],
+            id: "task-refreshed",
+            name: "Refreshed active task",
+          },
+        ],
+      },
+    });
+  const user = userEvent.setup();
+  render(<RuntimeMonitor />);
+
+  expect(await screen.findByText("worker-api-01")).toBeVisible();
   expect(get).toHaveBeenCalledTimes(1);
+
+  await openTab(/^Containers/);
+  expect(await screen.findByText("8-task-redis-1-refreshed")).toBeVisible();
+  expect(get).toHaveBeenCalledTimes(2);
+
+  await openTab("Performance");
+  const resources = within(await screen.findByRole("region", { name: "Runtime Resources" }));
+  await waitFor(() =>
+    expect(resources.getByText("CPU usage").nextElementSibling).toHaveTextContent("12.5%"),
+  );
+  expect(get).toHaveBeenCalledTimes(3);
+
+  await openTab(/^Active tasks/);
+  const activeTasks = within(await screen.findByRole("region", { name: "Active Tasks" }));
+  expect(await activeTasks.findByText("Refreshed active task")).toBeVisible();
+  expect(get).toHaveBeenCalledTimes(4);
 });
 
 it("translates active task phase values into Chinese", async () => {
@@ -406,11 +467,11 @@ it.each([
       expect(dialog.getByText(/interrupts any sandbox task/)).toBeVisible();
     }
     expect(post).not.toHaveBeenCalled();
-    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledTimes(2);
 
     await user.click(dialog.getByRole("button", { name: button }));
     await waitFor(() => expect(post).toHaveBeenCalledWith(endpoint));
-    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
     expect(successToast).toHaveBeenCalledWith(success);
     expect(screen.queryByRole("alertdialog")).toBeNull();
   },
@@ -477,7 +538,7 @@ it.each([
 
     await user.click(dialog.getByRole("button", { name: button }));
     await waitFor(() => expect(post).toHaveBeenCalledWith(endpoint));
-    await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
     expect(successToast).toHaveBeenCalledWith(success);
     expect(screen.queryByRole("alertdialog")).toBeNull();
   },
@@ -514,7 +575,7 @@ it("keeps the action result visible when the follow-up refresh fails", async () 
     within(screen.getByRole("alertdialog")).getByRole("button", { name: "Stop" }),
   );
 
-  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Refresh failed. Showing the last successful snapshot.",
   );
@@ -529,7 +590,7 @@ it("keeps the action result visible when the follow-up refresh fails", async () 
 it("preserves sandbox ownership when an action response omits task metadata", async () => {
   const get = vi.spyOn(apiClient, "get")
     .mockResolvedValueOnce({ data: runtimeSnapshot })
-    .mockRejectedValueOnce(new Error("refresh unavailable"));
+    .mockRejectedValue(new Error("refresh unavailable"));
   const stoppedWithoutOwnership = {
     ...runningContainer,
     status: "exited",
@@ -562,7 +623,7 @@ it("preserves sandbox ownership when an action response omits task metadata", as
     within(screen.getByRole("alertdialog")).getByRole("button", { name: "Stop" }),
   );
 
-  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
   const updatedRow = within(
     screen.getByText(runningContainer.name).closest("tr")!,
   );
@@ -627,7 +688,7 @@ it("degrades to readable engine and performance data while Docker is unavailable
 it("preserves the last snapshot when a manual refresh fails", async () => {
   const get = vi.spyOn(apiClient, "get")
     .mockResolvedValueOnce({ data: runtimeSnapshot })
-    .mockRejectedValueOnce({
+    .mockRejectedValue({
       response: { status: 503, data: { detail: "Runtime collector timed out" } },
     });
   const user = userEvent.setup();
@@ -642,8 +703,8 @@ it("preserves the last snapshot when a manual refresh fails", async () => {
   expect(screen.getByText("worker-api-01")).toBeVisible();
   await waitFor(() => expect(api.checkDatabaseHealth).toHaveBeenCalledTimes(2));
   await openTab(/^Containers/);
-  expect(screen.getByText(runningContainer.name)).toBeVisible();
-  expect(get).toHaveBeenCalledTimes(2);
+  expect(await screen.findByText(runningContainer.name)).toBeVisible();
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(3));
 });
 
 it("shows an initial load alert and recovers on retry", async () => {
