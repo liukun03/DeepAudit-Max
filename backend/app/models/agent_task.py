@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     Column,
     DateTime,
@@ -321,7 +322,7 @@ class AgentTaskRun(Base):
     task_id = Column(
         String(36), ForeignKey("agent_tasks.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    worker_instance = Column(Integer, nullable=True)
+    worker_instance = Column(BigInteger, nullable=True)
     worker_pid = Column(Integer, nullable=True)
     status = Column(String(32), nullable=False, default="running", index=True)
     outcome = Column(String(32), nullable=True)

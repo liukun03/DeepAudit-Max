@@ -3,7 +3,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import event, select
+from sqlalchemy import BigInteger, event, select
 
 from app.models.agent_task import (
     AgentCheckpoint,
@@ -102,6 +102,10 @@ def _finding(key="find-1", title="SQL injection", severity="high"):
         summary="query built from request input",
         hard_gate_passed=True,
     )
+
+
+def test_agent_task_run_worker_instance_uses_bigint():
+    assert isinstance(AgentTaskRun.__table__.c.worker_instance.type, BigInteger)
 
 
 async def _seed_task(sessions):
