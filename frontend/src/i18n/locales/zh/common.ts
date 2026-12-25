@@ -27,6 +27,7 @@ export default {
   "auditTasks": "审计任务",
   "authenticationError": "认证错误",
   "averageQualityScore": "平均质量分",
+  "averageQualityScoreShort": "平均质量分",
   "branch": "分支",
   "cancel": "取消",
   "cancelled": "已取消",

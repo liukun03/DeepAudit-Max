@@ -146,6 +146,36 @@ describe("handle - Axios errors", () => {
 		expect(result.code).toBe(400);
 	});
 
+	it("uses FastAPI detail for 400 status errors", () => {
+		const error = {
+			isAxiosError: true,
+			response: { status: 400, data: { detail: "仓库地址不能为空" } },
+		};
+		const result = errorHandler.handle(error);
+		expect(result.type).toBe(ErrorType.VALIDATION);
+		expect(result.message).toBe("仓库地址不能为空");
+		expect(result.code).toBe(400);
+	});
+
+	it("parses 422 FastAPI validation errors", () => {
+		const error = {
+			isAxiosError: true,
+			response: {
+				status: 422,
+				data: {
+					detail: [
+						{ loc: ["body", "name"], msg: "Field required", type: "missing" },
+						{ loc: ["body", "repository_url"], msg: "URL invalid", type: "value_error" },
+					],
+				},
+			},
+		};
+		const result = errorHandler.handle(error);
+		expect(result.type).toBe(ErrorType.VALIDATION);
+		expect(result.message).toBe("Field required; URL invalid");
+		expect(result.code).toBe(422);
+	});
+
 	it("parses 400 with no data message using default", () => {
 		const error = {
 			response: { status: 400, data: {} },

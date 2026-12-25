@@ -28,6 +28,30 @@ export interface AppError {
   timestamp: number;
 }
 
+function extractApiErrorMessage(data: any): string | null {
+  if (typeof data === "string") return data.trim() || null;
+  if (!data || typeof data !== "object") return null;
+
+  for (const candidate of [data.message, data.detail]) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+
+    if (Array.isArray(candidate)) {
+      const messages = candidate
+        .map(item => typeof item === "string" ? item : item?.msg || item?.message)
+        .filter((message): message is string => typeof message === "string" && message.trim().length > 0)
+        .map(message => message.trim());
+      if (messages.length > 0) return messages.join("; ");
+    }
+
+    if (candidate && typeof candidate === "object") {
+      const message = candidate.msg || candidate.message;
+      if (typeof message === "string" && message.trim()) return message.trim();
+    }
+  }
+
+  return null;
+}
+
 class ErrorHandler {
   /**
    * 处理错误并显示用户友好的提示
@@ -101,6 +125,7 @@ class ErrorHandler {
   private parseAxiosError(error: any, timestamp: number): AppError {
     const response = error.response;
     const status = response?.status;
+    const apiMessage = extractApiErrorMessage(response?.data);
 
     // 网络错误
     if (!response) {
@@ -115,9 +140,10 @@ class ErrorHandler {
     // 根据状态码分类
     switch (status) {
       case 400:
+      case 422:
         return {
           type: ErrorType.VALIDATION,
-          message: response.data?.message || i18n.t("common:invalidRequestParameters"),
+          message: apiMessage || i18n.t("common:invalidRequestParameters"),
           code: status,
           details: response.data,
           originalError: error,
@@ -176,7 +202,7 @@ class ErrorHandler {
       default:
         return {
           type: ErrorType.API,
-          message: response.data?.message || i18n.t("common:requestFailed", { status }),
+          message: apiMessage || i18n.t("common:requestFailed", { status }),
           code: status,
           details: response.data,
           originalError: error,

@@ -776,6 +776,9 @@ export interface ProjectResponse {
   owner?: OwnerSchema | null;
   current_user_role?: string | null;
   capabilities?: Record<string, boolean> | null;
+  task_count?: number | null;
+  issue_count?: number | null;
+  avg_quality_score?: number | null;
 }
 
 export interface ProjectUpdate {

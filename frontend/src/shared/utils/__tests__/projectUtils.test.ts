@@ -10,6 +10,7 @@ import {
 	requiresZipUpload,
 	getScanMethodDescription,
 	validateProjectConfig,
+	PROJECT_NAME_MAX_LENGTH,
 } from "@/shared/utils/projectUtils";
 
 function createMockProject(
@@ -205,6 +206,17 @@ describe("projectUtils", () => {
 			const result = validateProjectConfig(project);
 			expect(result.valid).toBe(false);
 			expect(result.errors).toHaveLength(1);
+		});
+
+		it("should return an error when name exceeds the maximum length", () => {
+			const project = createMockProject({
+				name: "x".repeat(PROJECT_NAME_MAX_LENGTH + 1),
+				source_type: "zip",
+			});
+			const result = validateProjectConfig(project);
+			expect(result.valid).toBe(false);
+			expect(result.errors).toHaveLength(1);
+			expect(result.errors[0]).toContain(String(PROJECT_NAME_MAX_LENGTH));
 		});
 
 		it("should return error when repository project has no URL", () => {

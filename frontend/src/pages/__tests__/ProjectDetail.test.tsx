@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -169,13 +169,17 @@ it.each([
 
   expect(!!screen.queryByRole("button", { name: "Start audit" })).toBe(contributor);
   expect(!!screen.queryByRole("button", { name: "Edit" })).toBe(manager);
-  expect(!!screen.queryByRole("tab", { name: "Project settings" })).toBe(manager);
-  expect(screen.getAllByRole("tab")).toHaveLength(manager ? 5 : 4);
-  expect(screen.getByRole("tablist")).toHaveClass(manager ? "grid-cols-5" : "grid-cols-4");
+  expect(screen.getAllByRole("tab")).toHaveLength(3);
+  expect(screen.getByRole("tablist")).toHaveClass("grid-cols-3");
+  expect(screen.queryByRole("tab", { name: "Members" })).toBeNull();
+  expect(screen.queryByRole("tab", { name: "Project settings" })).toBeNull();
 
-  await user.click(screen.getByRole("tab", { name: "Members" }));
-  expect(screen.getByText("Alex")).toBeVisible();
-  expect(!!screen.queryByRole("button", { name: "Add member" })).toBe(manager);
+  const overviewPanel = screen.getByRole("tabpanel", { name: "Project overview" });
+  expect(screen.queryByText("A", { exact: true })).toBeNull();
+  expect(within(overviewPanel).getAllByRole("listitem")[0]).toHaveTextContent("Alex");
+  expect(!!within(overviewPanel).queryByRole("button", { name: "Add member" })).toBe(manager);
+  expect(!!within(overviewPanel).queryByRole("heading", { name: "Project settings" })).toBe(manager);
+  expect(!!within(overviewPanel).queryByRole("button", { name: "Save changes" })).toBe(manager);
 
   await user.click(screen.getByRole("tab", { name: "Audit Tasks" }));
   expect(!!screen.queryByRole("button", { name: "New task" })).toBe(contributor);
@@ -198,9 +202,8 @@ it("uses explicit capabilities over role and removes the empty-state create acti
   expect(screen.queryByRole("button", { name: "Create task" })).toBeNull();
 });
 
-it("returns to overview when refreshing settings removes edit permission", async () => {
+it("removes project settings from overview when refreshing settings removes edit permission", async () => {
   const user = await open({ ...project, current_user_role: "owner" });
-  await user.click(screen.getByRole("tab", { name: "Project settings" }));
   expect(screen.getByLabelText("Project name *")).toHaveValue(project.name);
   vi.spyOn(api, "updateProject").mockResolvedValue(project);
   vi.mocked(api.getProjectById).mockResolvedValue({ ...project, current_user_role: "member" });
@@ -210,7 +213,34 @@ it("returns to overview when refreshing settings removes edit permission", async
   await waitFor(() =>
     expect(screen.getByRole("tab", { name: "Project overview" })).toHaveAttribute("aria-selected", "true")
   );
-  expect(screen.queryByRole("tab", { name: "Project settings" })).toBeNull();
+  await waitFor(() => expect(screen.queryByRole("heading", { name: "Project settings" })).toBeNull());
+  expect(screen.getByRole("tab", { name: "Project overview" })).toHaveAttribute("aria-selected", "true");
+});
+
+it("rejects project names longer than 100 characters before saving settings", async () => {
+  const user = await open({ ...project, current_user_role: "owner" });
+  const update = vi.spyOn(api, "updateProject").mockResolvedValue(project);
+  const nameInput = screen.getByLabelText("Project name *");
+
+  expect(nameInput).toHaveAttribute("maxlength", "100");
+  fireEvent.change(nameInput, { target: { value: "x".repeat(101) } });
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+  expect(update).not.toHaveBeenCalled();
+  expect(nameInput).toHaveFocus();
+});
+
+it("returns to overview and focuses the project name when editing from another tab", async () => {
+  const user = await open({ ...project, current_user_role: "owner" });
+
+  await user.click(screen.getByRole("tab", { name: "Audit Tasks" }));
+  expect(screen.getByRole("tab", { name: "Audit Tasks" })).toHaveAttribute("aria-selected", "true");
+
+  await user.click(screen.getByRole("button", { name: "Edit" }));
+
+  expect(screen.getByRole("tab", { name: "Project overview" })).toHaveAttribute("aria-selected", "true");
+  const nameInput = await screen.findByLabelText("Project name *");
+  await waitFor(() => expect(nameInput).toHaveFocus());
 });
 
 it("deletes a unified task from the project task list", async () => {

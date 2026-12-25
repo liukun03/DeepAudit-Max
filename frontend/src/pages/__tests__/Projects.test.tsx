@@ -5,9 +5,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { api } from "@/shared/config/database";
 import type { Project } from "@/shared/types";
+import { toast } from "sonner";
 import Projects from "../Projects";
 
 vi.mock("@/components/audit/CreateTaskDialog", () => ({ default: () => null }));
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 const auth = { user: { id: "owner", role: "member" }, isAdmin: false };
 vi.mock("@/shared/context/AuthContext", () => ({ useAuth: () => auth }));
 
@@ -68,6 +70,22 @@ it("shows the project creator name and username and searches by either", async (
   });
 });
 
+it("shows audit task, issue and average quality metrics on each project card", async () => {
+  const counted = { ...project("Counted project"), task_count: 27, issue_count: 9, avg_quality_score: 87.5 };
+  vi.spyOn(api, "getProjectsPage").mockResolvedValue({ items: [counted], total: 1 });
+  renderProjects();
+
+  const card = (await screen.findByText("Counted project")).closest("article");
+  expect(card).not.toBeNull();
+  expect(within(card!).getByText("Audit Tasks")).toBeVisible();
+  expect(within(card!).getByText("27")).toBeVisible();
+  expect(within(card!).getByText("Issues found")).toBeVisible();
+  expect(within(card!).getByText("9")).toBeVisible();
+  expect(within(card!).getByText("Avg. score")).toBeVisible();
+  expect(within(card!).getByTitle("Average quality score")).toBeVisible();
+  expect(within(card!).getByText("87.5")).toBeVisible();
+});
+
 it("resets pagination when switching the system administrator scope", async () => {
   auth.user.role = "admin";
   auth.isAdmin = true;
@@ -79,6 +97,42 @@ it("resets pagination when switching the system administrator scope", async () =
   await user.click(screen.getByRole("button", { name: "My projects" }));
   expect(get).toHaveBeenLastCalledWith(expect.objectContaining({ scope: "mine", skip: 0 }));
   expect(screen.getByRole("button", { name: "My projects" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("requires a repository URL before creating a repository project", async () => {
+  vi.spyOn(api, "getProjectsPage").mockResolvedValue({ items: [], total: 0 });
+  const create = vi.spyOn(api, "createProject");
+  const user = renderProjects();
+
+  await user.click(screen.getByRole("button", { name: "New project" }));
+  const dialog = within(screen.getByRole("dialog"));
+  fireEvent.change(dialog.getByLabelText("Project name *"), { target: { value: "Sample" } });
+  const repositoryUrl = dialog.getByLabelText("Repository URL");
+  await user.click(dialog.getByRole("button", { name: "Create project" }));
+
+  expect(create).not.toHaveBeenCalled();
+  expect(toast.error).toHaveBeenCalledWith("Enter a repository URL");
+  expect(repositoryUrl).toHaveFocus();
+});
+
+it("rejects project names longer than 100 characters before creating", async () => {
+  vi.spyOn(api, "getProjectsPage").mockResolvedValue({ items: [], total: 0 });
+  const create = vi.spyOn(api, "createProject");
+  const user = renderProjects();
+
+  await user.click(screen.getByRole("button", { name: "New project" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const name = dialog.getByLabelText("Project name *");
+  expect(name).toHaveAttribute("maxlength", "100");
+  fireEvent.change(name, { target: { value: "x".repeat(101) } });
+  fireEvent.change(dialog.getByLabelText("Repository URL"), {
+    target: { value: "https://github.com/example/repo" },
+  });
+  await user.click(dialog.getByRole("button", { name: "Create project" }));
+
+  expect(create).not.toHaveBeenCalled();
+  expect(toast.error).toHaveBeenCalledWith("Project name must be 100 characters or fewer");
+  expect(name).toHaveFocus();
 });
 
 it.each([
@@ -215,6 +269,7 @@ it("refreshes the total after creating a project and returns to the last valid p
   await user.click(screen.getByRole("button", { name: "New project" }));
   const dialog = within(screen.getByRole("dialog"));
   fireEvent.change(dialog.getByLabelText("Project name *"), { target: { value: created.name } });
+  fireEvent.change(dialog.getByLabelText("Repository URL"), { target: { value: "https://github.com/example/new-repo" } });
   await user.click(dialog.getByRole("button", { name: "Create project" }));
   await screen.findByText(created.name);
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ name: created.name }));

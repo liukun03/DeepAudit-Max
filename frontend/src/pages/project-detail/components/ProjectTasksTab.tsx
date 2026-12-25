@@ -57,13 +57,13 @@ export function ProjectTasksTab(props: {
 
   return (
     <>
-      <div className="flex items-center justify-between">
-        <div className="section-header mb-0 pb-0 border-0">
-          <FileText className="w-5 h-5 text-primary" />
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="section-header mb-0 min-w-0 pb-0 border-0">
+          <FileText className="w-5 h-5 shrink-0 text-primary" />
           <h3 className="section-title">{translate("projects:agentAuditTasks")}</h3>
         </div>
         {props.canCreateTask && (
-          <Button onClick={onCreateTask} className="cyber-btn-primary">
+          <Button onClick={onCreateTask} className="cyber-btn-primary w-full sm:w-auto">
             <Play className="w-4 h-4 mr-2" />
             {translate("common:newTask")}
           </Button>
@@ -79,11 +79,11 @@ export function ProjectTasksTab(props: {
             const qualityScore = typeof task.quality_score === "number" ? task.quality_score : 0;
 
             return (
-              <div key={task.id} className="cyber-card p-6">
-                <div className="flex items-center justify-between mb-4 pb-4 border-b border-border">
-                  <div className="flex items-center space-x-3">
+              <div key={task.id} className="cyber-card min-w-0 p-4 sm:p-6">
+                <div className="mb-4 flex flex-col gap-3 border-b border-border pb-4 sm:flex-row sm:items-start sm:justify-between">
+                  <div className="flex min-w-0 items-start gap-3">
                     <div
-                      className={`w-10 h-10 rounded-lg flex items-center justify-center ${task.status === "completed"
+                      className={`flex size-10 shrink-0 items-center justify-center rounded-lg ${task.status === "completed"
                         ? "bg-emerald-500/20"
                         : task.status === "running"
                           ? "bg-sky-500/20"
@@ -94,14 +94,16 @@ export function ProjectTasksTab(props: {
                     >
                       {renderStatusIcon(task.status)}
                     </div>
-                    <div>
-                      <h4 className="font-bold text-foreground uppercase">
+                    <div className="min-w-0">
+                      <h4 className="break-words font-bold leading-6 text-foreground">
                         {getTaskDisplayName(task)}
                       </h4>
-                      <p className="text-sm text-muted-foreground font-mono">{translate("projects:createdOn")} {formatDate(task.created_at)}</p>
+                      <p className="mt-0.5 break-words font-mono text-xs leading-5 text-muted-foreground sm:text-sm">
+                        {translate("projects:createdOn")} {formatDate(task.created_at)}
+                      </p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2 sm:shrink-0">
                     <Badge className={task.analysis_mode === "file_scan" ? "cyber-badge-warning" : "cyber-badge-info"}>
                       {getModeLabel(task)}
                     </Badge>
@@ -109,20 +111,20 @@ export function ProjectTasksTab(props: {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4 font-mono">
-                  <div className="text-center p-3 bg-muted rounded-lg border border-border">
+                <div className="mb-4 grid min-w-0 grid-cols-2 gap-3 font-mono md:grid-cols-4 md:gap-4">
+                  <div className="min-w-0 rounded-lg border border-border bg-muted p-3 text-center">
                     <p className="text-2xl font-bold text-foreground">{totalFiles}</p>
                     <p className="text-xs text-muted-foreground uppercase">{translate("projects:totalFiles")}</p>
                   </div>
-                  <div className="text-center p-3 bg-muted rounded-lg border border-border">
+                  <div className="min-w-0 rounded-lg border border-border bg-muted p-3 text-center">
                     <p className="text-2xl font-bold text-foreground">{analyzedFiles}</p>
                     <p className="text-xs text-muted-foreground uppercase">{translate("agent:filesAnalyzed")}</p>
                   </div>
-                  <div className="text-center p-3 bg-muted rounded-lg border border-border">
+                  <div className="min-w-0 rounded-lg border border-border bg-muted p-3 text-center">
                     <p className="text-2xl font-bold text-amber-400">{issueCount}</p>
                     <p className="text-xs text-muted-foreground uppercase">{translate("agent:findings")}</p>
                   </div>
-                  <div className="text-center p-3 bg-muted rounded-lg border border-border">
+                  <div className="min-w-0 rounded-lg border border-border bg-muted p-3 text-center">
                     <p className="text-2xl font-bold text-primary">{qualityScore.toFixed(1)}</p>
                     <p className="text-xs text-muted-foreground uppercase">{translate("common:qualityScore")}</p>
                   </div>
@@ -138,7 +140,7 @@ export function ProjectTasksTab(props: {
                   </div>
                 )}
 
-                <div className="flex flex-wrap justify-end gap-2 pt-4 border-t border-border">
+                <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
                   <Link to={`/agent-audit/${task.id}`}>
                     <Button variant="outline" size="sm" className="cyber-btn-outline">
                       <FileText className="w-4 h-4 mr-2" />
@@ -163,7 +165,7 @@ export function ProjectTasksTab(props: {
           })}
         </div>
       ) : (
-        <div className="cyber-card p-12 text-center">
+        <div className="cyber-card p-6 text-center sm:p-12">
           <Activity className="w-16 h-16 text-muted-foreground mx-auto mb-4" />
           <h3 className="text-lg font-bold text-foreground mb-2 uppercase">{translate("common:noAuditTasksYet")}</h3>
           {props.canCreateTask && (<>

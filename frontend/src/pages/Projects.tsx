@@ -32,6 +32,7 @@ import {
   Upload,
   FileText,
   AlertCircle,
+  AlertTriangle,
   Trash2,
   Edit,
   CheckCircle,
@@ -39,7 +40,9 @@ import {
   Github,
   Folder,
   ArrowUpRight,
-  Key
+  Key,
+  ListChecks,
+  Gauge
 } from "lucide-react";
 import { api } from "@/shared/config/database";
 import { validateZipFile } from "@/shared/utils/zipValidation";
@@ -47,7 +50,7 @@ import { useAuth } from "@/shared/context/AuthContext";
 import { getProjectCapabilities, getProjectRole, projectRoleLabels } from "@/shared/utils/permissions";
 import type { Project, ProjectScope, CreateProjectForm } from "@/shared/types";
 import { uploadZipFile, getZipFileInfo, type ZipFileMeta } from "@/shared/utils/zipStorage";
-import { defaultRepositoryPlatform, isRepositoryProject, isZipProject, getSourceTypeBadge, repositoryUrlPlaceholder, withRepositoryUrl } from "@/shared/utils/projectUtils";
+import { defaultRepositoryPlatform, isRepositoryProject, isZipProject, getSourceTypeBadge, PROJECT_NAME_MAX_LENGTH, repositoryUrlPlaceholder, withRepositoryUrl } from "@/shared/utils/projectUtils";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import CreateTaskDialog from "@/components/audit/CreateTaskDialog";
@@ -71,6 +74,12 @@ export default function Projects() {
     if (platform === "gitblit") return translate("projects:gitblitRepositoryUrlHint");
     if (platform === "other") return translate("projects:forSshKeyAuthenticationUseAnSshUrlStarting");
     return translate("projects:forTokenAuthenticationUseAnHttpsUrl");
+  };
+  const ensureProjectNameLength = (name: string, inputId: string) => {
+    if (name.trim().length <= PROJECT_NAME_MAX_LENGTH) return true;
+    toast.error(translate("projects:projectNameTooLong", { max: PROJECT_NAME_MAX_LENGTH }));
+    document.getElementById(inputId)?.focus({ preventScroll: true });
+    return false;
   };
   const { user, isAdmin } = useAuth();
   const [scope, setScope] = useState<ProjectScope>("all");
@@ -183,14 +192,25 @@ export default function Projects() {
   };
 
   const handleCreateProject = async () => {
-    if (!createForm.name.trim()) {
+    const projectName = createForm.name.trim();
+    if (!projectName) {
       toast.error(translate("projects:projectNamePrompt"));
+      return;
+    }
+    if (!ensureProjectNameLength(projectName, "name")) return;
+
+    const repositoryUrl = createForm.repository_url?.trim() || "";
+    if (!repositoryUrl) {
+      toast.error(translate("projects:enterARepositoryUrl"));
+      document.getElementById("repository_url")?.focus({ preventScroll: true });
       return;
     }
 
     try {
       await api.createProject({
         ...createForm,
+        name: projectName,
+        repository_url: repositoryUrl,
         repository_type: createPlatform,
       } as any);
 
@@ -211,8 +231,6 @@ export default function Projects() {
       import('@/shared/utils/errorHandler').then(({ handleError }) => {
         handleError(error, translate("projects:couldNotCreateProject"));
       });
-      const errorMessage = error instanceof Error ? error.message : translate("common:unknownError");
-      toast.error(translate("projects:projectCreationError", { errorMessage }));
     }
   };
 
@@ -251,10 +269,13 @@ export default function Projects() {
       return;
     }
 
-    if (!createForm.name.trim()) {
+    const projectName = createForm.name.trim();
+    if (!projectName) {
       toast.error(translate("projects:enterAProjectNameFirst"));
+      document.getElementById("upload-name")?.focus({ preventScroll: true });
       return;
     }
+    if (!ensureProjectNameLength(projectName, "upload-name")) return;
 
     try {
       setUploading(true);
@@ -272,6 +293,7 @@ export default function Projects() {
 
       const project = await api.createProject({
         ...createForm,
+        name: projectName,
         source_type: "zip",
         repository_type: "other",
         repository_url: undefined
@@ -368,13 +390,15 @@ export default function Projects() {
   const handleSaveEdit = async () => {
     if (!projectToEdit || !editCaps.can_edit) return;
 
-    if (!editForm.name.trim()) {
+    const projectName = editForm.name.trim();
+    if (!projectName) {
       toast.error(translate("projects:enterAProjectName"));
       return;
     }
+    if (!ensureProjectNameLength(projectName, "edit-name")) return;
 
     try {
-      await api.updateProject(projectToEdit.id, editForm);
+      await api.updateProject(projectToEdit.id, { ...editForm, name: projectName });
 
       if (editCaps.can_manage_source && editZipFile && editForm.source_type === 'zip') {
         const result = await uploadZipFile(projectToEdit.id, editZipFile);
@@ -385,7 +409,7 @@ export default function Projects() {
         }
       }
 
-      toast.success(translate("projects:projectUpdated", { name: editForm.name }));
+      toast.success(translate("projects:projectUpdated", { name: projectName }));
       setShowEditDialog(false);
       setProjectToEdit(null);
       setEditZipFile(null);
@@ -513,6 +537,7 @@ export default function Projects() {
                     <Label htmlFor="name" className="font-mono font-bold uppercase text-xs text-muted-foreground">{translate("projects:projectName")}</Label>
                     <Input
                       id="name"
+                      maxLength={PROJECT_NAME_MAX_LENGTH}
                       value={createForm.name}
                       onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })}
                       placeholder={translate("projects:enterProjectName")}
@@ -615,6 +640,7 @@ export default function Projects() {
                   <Label htmlFor="upload-name" className="font-mono font-bold uppercase text-xs text-muted-foreground">{translate("projects:projectName")}</Label>
                   <Input
                     id="upload-name"
+                    maxLength={PROJECT_NAME_MAX_LENGTH}
                     value={createForm.name}
                     onChange={(e) => setCreateForm({ ...createForm, name: e.target.value })}
                     placeholder={translate("projects:enterProjectName")}
@@ -908,6 +934,9 @@ export default function Projects() {
               || project.owner_id;
             const ownerUsername = project.owner?.username?.trim();
             const showOwnerUsername = Boolean(ownerUsername && ownerUsername.toLowerCase() !== ownerName.toLowerCase());
+            const taskCount = project.task_count ?? 0;
+            const issueCount = project.issue_count ?? 0;
+            const avgQualityScore = project.avg_quality_score ?? 0;
             return <article key={project.id} className="cyber-card flex min-w-0 flex-col group">
               {/* Card Header */}
               <div className="flex items-start gap-3 px-4 pt-3.5">
@@ -949,14 +978,50 @@ export default function Projects() {
               </div>
 
               {/* Card Body */}
-              <div className="flex-1 space-y-2.5 px-4 py-3">
+              <div className="flex flex-1 flex-col gap-2.5 px-4 py-3">
                 {project.description && (
                   <p className="line-clamp-2 break-words text-xs leading-relaxed text-muted-foreground">
                     {project.description}
                   </p>
                 )}
 
-                <div className="space-y-2">
+                <div className="mt-auto space-y-2">
+                  <dl className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.2fr)] items-center gap-2 border-y border-border/70 py-2 text-[11px] leading-none">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <dt className="flex min-w-0 items-center gap-1.5 text-muted-foreground" title={translate("common:auditTasks")}>
+                        <ListChecks className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+                        <span className="truncate">{translate("common:auditTasks")}</span>
+                      </dt>
+                      <dd className="min-w-0 flex-1 text-center font-mono font-bold tabular-nums text-foreground">
+                        {taskCount.toLocaleString(uiLocale())}
+                      </dd>
+                    </div>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <dt className="flex min-w-0 items-center gap-1.5 text-muted-foreground" title={translate("common:issuesFound")}>
+                        <AlertTriangle
+                          className={`h-3.5 w-3.5 shrink-0 ${issueCount > 0 ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"}`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{translate("common:issuesFound")}</span>
+                      </dt>
+                      <dd className={`min-w-0 flex-1 text-center font-mono font-bold tabular-nums ${issueCount > 0 ? "text-amber-600 dark:text-amber-400" : "text-foreground"}`}>
+                        {issueCount.toLocaleString(uiLocale())}
+                      </dd>
+                    </div>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <dt className="flex min-w-0 items-center gap-1.5 text-muted-foreground" title={translate("common:averageQualityScore")}>
+                        <Gauge
+                          className={`h-3.5 w-3.5 shrink-0 ${avgQualityScore > 0 ? "text-primary" : "text-muted-foreground"}`}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{translate("common:averageQualityScoreShort")}</span>
+                      </dt>
+                      <dd className={`min-w-0 flex-1 text-center font-mono font-bold tabular-nums ${avgQualityScore > 0 ? "text-primary" : "text-foreground"}`}>
+                        {avgQualityScore.toFixed(1)}
+                      </dd>
+                    </div>
+                  </dl>
+
                   <div className="flex min-w-0 items-center justify-between gap-3 text-[11px] text-muted-foreground">
                     <span
                       className="flex min-w-0 items-center gap-1.5"
@@ -1098,6 +1163,7 @@ export default function Projects() {
                 <Label htmlFor="edit-name" className="font-mono font-bold uppercase text-xs text-muted-foreground">{translate("projects:projectName")}</Label>
                 <Input
                   id="edit-name"
+                  maxLength={PROJECT_NAME_MAX_LENGTH}
                   value={editForm.name}
                   onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
                   className="cyber-input mt-1"

@@ -4,7 +4,7 @@ import type { AxiosError } from "axios";
 import { UserMinus, UserPlus, Users } from "lucide-react";
 import { toast } from "sonner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
-import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Avatar, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -19,20 +19,29 @@ import { useAsync } from "@/shared/hooks/useAsync";
 import { useDebounce } from "@/shared/hooks/useDebounce";
 import type { MemberCandidate, MemberRole, Project, ProjectMember } from "@/shared/types";
 import { getProjectCapabilities, getProjectRole, projectRoleLabels } from "@/shared/utils/permissions";
+import { ProjectRoleGuide } from "./ProjectRoleGuide";
 
 function Identity({ person, id }: { person?: MemberCandidate | null; id: string }) {
   const name = person?.full_name || person?.username || person?.email || id;
+  const avatarUrl = person?.avatar_url?.trim();
   const secondary = [person?.username, person?.email].filter(
     (value): value is string => Boolean(value) && value !== name,
   );
   return <div className="flex min-w-0 flex-1 items-center gap-3">
-    <Avatar className="size-9">
-      <AvatarImage src={person?.avatar_url ?? undefined} alt="" />
-      <AvatarFallback className="bg-primary/10 text-primary">{name.charAt(0).toUpperCase()}</AvatarFallback>
-    </Avatar>
+    {avatarUrl && <Avatar className="size-9">
+      <AvatarImage src={avatarUrl} alt="" />
+    </Avatar>}
     <div className="min-w-0 text-left">
       <p className="break-words text-sm font-semibold">{name}</p>
-      {secondary.length > 0 && <p className="break-all text-xs text-muted-foreground">{secondary.join(" · ")}</p>}
+      {secondary.length > 0 && (
+        <div className="flex min-w-0 flex-wrap gap-x-1 text-xs text-muted-foreground">
+          {secondary.map((value, index) => (
+            <span key={value} className="min-w-0 truncate" title={value}>
+              {value}{index < secondary.length - 1 ? " ·" : ""}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   </div>;
 }
@@ -42,7 +51,7 @@ function MemberRoleSelect({ roles, label, value, onChange, disabled }: {
 }) {
   const { t } = useTranslation();
   return <Select value={value} onValueChange={onChange} disabled={disabled}>
-    <SelectTrigger aria-label={label} className="cyber-input h-10 w-40"><SelectValue /></SelectTrigger>
+    <SelectTrigger aria-label={label} className="cyber-input h-10 w-36"><SelectValue /></SelectTrigger>
     <SelectContent className="cyber-dialog">
       {roles.map(role => <SelectItem key={role} value={role}>{t(projectRoleLabels[role])}</SelectItem>)}
     </SelectContent>
@@ -75,7 +84,7 @@ function AddMemberDialog({ projectId, roles, busy, close, add }: {
   }, [projectId, search, term, selected]);
 
   return <Dialog open onOpenChange={close}>
-    <DialogContent className="cyber-dialog max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto motion-reduce:animate-none" aria-describedby={undefined}>
+    <DialogContent className="cyber-dialog max-h-[90dvh] !w-[min(92vw,44rem)] !max-w-none overflow-y-auto motion-reduce:animate-none" aria-describedby={undefined}>
       <form className="space-y-5" onSubmit={e => {
         e.preventDefault();
         if (selected) add({ user_id: selected.id, role });
@@ -101,6 +110,7 @@ function AddMemberDialog({ projectId, roles, busy, close, add }: {
             <Label>{t("projects:memberRole")}</Label>
             <MemberRoleSelect roles={roles} label={t("projects:memberRole")} value={role} onChange={setRole} disabled={busy} />
           </div>
+          <ProjectRoleGuide />
         </div>
         <DialogFooter>
           <Button type="button" variant="outline" className="cyber-btn-outline" disabled={busy} onClick={close}>{t("common:cancel")}</Button>
@@ -145,29 +155,46 @@ export function ProjectMembersTab({ project }: { project: Project }) {
   }
 
   return <section className="cyber-card p-0">
-    <div className="cyber-card-header justify-between">
-      <h3 className="section-title flex items-center gap-2"><Users className="size-5 text-primary" />{t("projects:members")}</h3>
-      {canManage && <Button size="sm" className="cyber-btn-primary" disabled={busy} onClick={() => setAdding(true)}>
-        <UserPlus />{t("projects:addMember")}
-      </Button>}
+    <div className="flex items-center justify-between gap-3 border-b border-border bg-[var(--cyber-bg-elevated)] px-5 py-4">
+      <div className="flex min-w-0 items-center gap-2.5">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-sm border border-sky-500/20 bg-sky-500/10 text-sky-600 dark:text-sky-400">
+          <Users className="size-4" aria-hidden="true" />
+        </span>
+        <h3 className="truncate font-sans text-base font-semibold text-foreground">{t("projects:members")}</h3>
+      </div>
+      <div className="flex shrink-0 items-center gap-2">
+        {members && (
+          <span className="rounded-sm border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] font-semibold leading-none text-muted-foreground" aria-hidden="true">
+            {members.length + 1}
+          </span>
+        )}
+        {canManage && <Button size="sm" className="cyber-btn-primary" disabled={busy} onClick={() => setAdding(true)}>
+          <UserPlus aria-hidden="true" />{t("projects:addMember")}
+        </Button>}
+      </div>
     </div>
     <ul className="divide-y divide-border" aria-busy={loading}>
       <li className="flex items-center gap-3 p-4">
         <Identity person={project.owner} id={project.owner_id} />
-        <Badge className="cyber-badge-primary">{t(projectRoleLabels.owner)}</Badge>
+        <Badge className="cyber-badge-primary shrink-0">{t(projectRoleLabels.owner)}</Badge>
       </li>
       {members?.map(member => (
-        <li key={member.id} className="flex flex-wrap items-center gap-3 p-4 hover:bg-muted/40 motion-safe:transition-colors">
-          <div className="min-w-0 basis-full sm:flex-1"><Identity person={member.user} id={member.user_id} /></div>
-          <span className="text-xs text-muted-foreground">{t("projects:joined", { date: new Date(member.joined_at).toLocaleDateString(uiLocale()) })}</span>
-          {canModify(member) ? <div className="ml-auto flex items-center gap-2">
-            <MemberRoleSelect label={t("projects:memberRoleFor", { name: name(member) })} value={member.role} roles={roles}
-              disabled={busy || loading} onChange={role => change(() => updateProjectMember(project.id, member.id, { role }), "projects:memberUpdated")} />
-            <Button size="icon" variant="ghost" className="cyber-btn-ghost size-10 text-destructive" disabled={busy || loading}
-              aria-label={t("projects:removeMemberNamed", { name: name(member) })} title={t("projects:removeMember")} onClick={() => setRemoving(member)}>
-              <UserMinus />
-            </Button>
-          </div> : <Badge className={member.role === "admin" ? "cyber-badge-info" : "cyber-badge-muted"}>{t(projectRoleLabels[member.role])}</Badge>}
+        <li key={member.id} className="p-4 hover:bg-muted/40 motion-safe:transition-colors">
+          <div className="flex items-start gap-3">
+            <Identity person={member.user} id={member.user_id} />
+            {!canModify(member) && <Badge className={`${member.role === "admin" ? "cyber-badge-info" : "cyber-badge-muted"} shrink-0`}>{t(projectRoleLabels[member.role])}</Badge>}
+          </div>
+          <div className={`mt-2 flex min-h-10 items-center justify-between gap-2 ${member.user?.avatar_url?.trim() ? "pl-12" : ""}`}>
+            <span className="shrink-0 text-xs text-muted-foreground">{t("projects:joined", { date: new Date(member.joined_at).toLocaleDateString(uiLocale()) })}</span>
+            {canModify(member) && <div className="flex items-center gap-2">
+              <MemberRoleSelect label={t("projects:memberRoleFor", { name: name(member) })} value={member.role} roles={roles}
+                disabled={busy || loading} onChange={role => change(() => updateProjectMember(project.id, member.id, { role }), "projects:memberUpdated")} />
+              <Button size="icon" variant="ghost" className="cyber-btn-ghost size-10 text-destructive" disabled={busy || loading}
+                aria-label={t("projects:removeMemberNamed", { name: name(member) })} title={t("projects:removeMember")} onClick={() => setRemoving(member)}>
+                <UserMinus aria-hidden="true" />
+              </Button>
+            </div>}
+          </div>
         </li>
       ))}
     </ul>

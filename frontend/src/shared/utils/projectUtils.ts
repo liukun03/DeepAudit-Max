@@ -7,6 +7,8 @@ import i18n from "@/i18n";
 import type { CreateProjectForm, Project, ProjectSourceType, RepositoryPlatform } from '@/shared/types';
 import { REPOSITORY_PLATFORM_LABELS } from '@/shared/constants/projectTypes';
 
+export const PROJECT_NAME_MAX_LENGTH = 100;
+
 /**
  * 判断项目是否为仓库类型
  */
@@ -115,9 +117,12 @@ export function getScanMethodDescription(project: Project): string {
  */
 export function validateProjectConfig(project: Project): { valid: boolean; errors: string[] } {
   const errors: string[] = [];
+  const projectName = project.name?.trim() ?? "";
 
-  if (!project.name?.trim()) {
+  if (!projectName) {
     errors.push(i18n.t("projects:enterAProjectName"));
+  } else if (projectName.length > PROJECT_NAME_MAX_LENGTH) {
+    errors.push(i18n.t("projects:projectNameTooLong", { max: PROJECT_NAME_MAX_LENGTH }));
   }
 
   if (isRepositoryProject(project)) {

@@ -81,6 +81,9 @@ export interface Project {
   is_active: boolean;
   created_at: string;
   updated_at: string;
+  task_count?: number | null;
+  issue_count?: number | null;
+  avg_quality_score?: number | null;
   owner?: (MemberCandidate & { role?: Profile['role'] | null }) | null;
   current_user_role?: ProjectRole | null;
   capabilities?: ProjectCapabilities | null;

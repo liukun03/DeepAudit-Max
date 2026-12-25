@@ -5,38 +5,38 @@
 
 import { uiLocale } from "@/i18n";
 import { useTranslation } from "react-i18next";
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect, useRef } from "react";
 import { useParams, Link } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   ArrowLeft,
+  CalendarDays,
   Edit,
   ExternalLink,
+  Languages,
+  LayoutDashboard,
+  ListChecks,
   Shield,
   Activity,
   AlertTriangle,
   CheckCircle,
   Clock,
   XCircle,
-  Upload,
   GitBranch,
-  Terminal
+  Terminal,
+  UserRound
 } from "lucide-react";
 import { api } from "@/shared/config/database";
 import type { Project, CreateProjectForm } from "@/shared/types";
 import type { AgentFinding, AgentTask } from "@/shared/api/agentTasks";
 import { deleteAgentTask, getAgentFindings, getAgentTasks, updateAgentFinding } from "@/shared/api/agentTasks";
-import { isRepositoryProject, getSourceTypeLabel, getRepositoryPlatformLabel, repositoryUrlPlaceholder, withRepositoryUrl } from "@/shared/utils/projectUtils";
+import { isRepositoryProject, getSourceTypeLabel, getRepositoryPlatformLabel, PROJECT_NAME_MAX_LENGTH } from "@/shared/utils/projectUtils";
 import { toast } from "sonner";
 import CreateTaskDialog from "@/components/audit/CreateTaskDialog";
-import { SUPPORTED_LANGUAGES, REPOSITORY_PLATFORMS } from "@/shared/constants";
+import { SUPPORTED_LANGUAGES } from "@/shared/constants";
 import type { AggregatedAgentFinding, IssuesSummary, LatestProblem } from "@/shared/types";
 import {
   PROJECT_DETAIL_ISSUES_FETCH_CONCURRENCY as ISSUES_FETCH_CONCURRENCY,
@@ -47,8 +47,41 @@ import { useAuth } from "@/shared/context/AuthContext";
 import { getProjectCapabilities } from "@/shared/utils/permissions";
 import { ProjectMembersTab } from "@/pages/project-detail/components/ProjectMembersTab";
 import { ProjectIssuesTab } from "@/pages/project-detail/components/ProjectIssuesTab";
+import { ProjectSettingsSection } from "@/pages/project-detail/components/ProjectSettingsSection";
 import { ProjectTasksTab } from "@/pages/project-detail/components/ProjectTasksTab";
 import { ProjectStatsCards, type ProjectCombinedStats } from "@/pages/project-detail/components/ProjectStatsCards";
+
+function formatRepositoryDisplayUrl(url: string) {
+  return url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+}
+
+function parseProjectLanguages(value?: string | null): string[] {
+  if (!value) return [];
+
+  try {
+    const parsed = JSON.parse(value);
+    return Array.isArray(parsed)
+      ? parsed.filter((language): language is string => typeof language === "string" && language.trim().length > 0)
+      : [];
+  } catch {
+    return value
+      .split(",")
+      .map((language) => language.trim())
+      .filter(Boolean);
+  }
+}
+
+function toProjectSettingsForm(project: Project): CreateProjectForm {
+  return {
+    name: project.name,
+    description: project.description || "",
+    source_type: project.source_type || "repository",
+    repository_url: project.repository_url || "",
+    repository_type: project.repository_type || "github",
+    default_branch: project.default_branch || "main",
+    programming_languages: parseProjectLanguages(project.programming_languages),
+  };
+}
 
 export default function ProjectDetail() {
   const { t: translate } = useTranslation();
@@ -69,9 +102,7 @@ export default function ProjectDetail() {
     programming_languages: []
   });
   const [activeTab, setActiveTab] = useState("overview");
-  useEffect(() => {
-    if (activeTab === "settings" && !caps.can_edit) setActiveTab("overview");
-  }, [activeTab, caps.can_edit]);
+  const settingsSectionRef = useRef<HTMLElement>(null);
   const [latestFindings, setLatestFindings] = useState<AggregatedAgentFinding[]>([]);
   const [loadingIssues, setLoadingIssues] = useState(false);
   const [issuesSummary, setIssuesSummary] = useState<IssuesSummary>({
@@ -288,17 +319,19 @@ export default function ProjectDetail() {
   const handleOpenSettings = () => {
     if (!project) return;
 
-    setEditForm({
-      name: project.name,
-      description: project.description || "",
-      source_type: project.source_type || "repository",
-      repository_url: project.repository_url || "",
-      repository_type: project.repository_type || "github",
-      default_branch: project.default_branch || "main",
-      programming_languages: project.programming_languages ? JSON.parse(project.programming_languages) : []
-    });
+    setEditForm(toProjectSettingsForm(project));
+    setActiveTab("overview");
 
-    setActiveTab("settings");
+    window.setTimeout(() => {
+      const section = settingsSectionRef.current;
+      if (section && typeof section.scrollIntoView === "function") {
+        const reduceMotion =
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        section.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+      }
+      document.getElementById("edit-name")?.focus({ preventScroll: true });
+    }, 0);
   };
 
   const formatLanguageName = (lang: string): string => {
@@ -318,6 +351,10 @@ export default function ProjectDetail() {
     };
     return nameMap[lang] || lang.charAt(0).toUpperCase() + lang.slice(1);
   };
+
+  const projectLanguages = useMemo(() => {
+    return parseProjectLanguages(project?.programming_languages);
+  }, [project?.programming_languages]);
 
   const supportedLanguages = SUPPORTED_LANGUAGES.map(formatLanguageName);
 
@@ -339,6 +376,7 @@ export default function ProjectDetail() {
 
       if (projectRes.status === 'fulfilled') {
         setProject(projectRes.value);
+        setEditForm(toProjectSettingsForm(projectRes.value));
       } else {
         console.error('Failed to load project:', projectRes.reason);
         setProject(null);
@@ -382,28 +420,26 @@ export default function ProjectDetail() {
   const handleSaveSettings = async () => {
     if (!id || !caps.can_edit) return;
 
-    if (!editForm.name.trim()) {
+    const projectName = editForm.name.trim();
+    if (!projectName) {
       toast.error(translate("projects:enterAProjectName"));
+      document.getElementById("edit-name")?.focus({ preventScroll: true });
+      return;
+    }
+    if (projectName.length > PROJECT_NAME_MAX_LENGTH) {
+      toast.error(translate("projects:projectNameTooLong", { max: PROJECT_NAME_MAX_LENGTH }));
+      document.getElementById("edit-name")?.focus({ preventScroll: true });
       return;
     }
 
     try {
-      await api.updateProject(id, editForm);
+      await api.updateProject(id, { ...editForm, name: projectName });
       toast.success(translate("projects:projectDetailsSaved"));
       loadProjectData();
     } catch (error) {
       console.error('Failed to update project:', error);
       toast.error(translate("projects:couldNotSave"));
     }
-  };
-
-  const handleToggleLanguage = (lang: string) => {
-    const currentLanguages = editForm.programming_languages || [];
-    const newLanguages = currentLanguages.includes(lang)
-      ? currentLanguages.filter(l => l !== lang)
-      : [...currentLanguages, lang];
-
-    setEditForm({ ...editForm, programming_languages: newLanguages });
   };
 
   const getStatusBadge = (status: string) => {
@@ -510,189 +546,365 @@ export default function ProjectDetail() {
     );
   }
 
+  const isRepository = isRepositoryProject(project);
+  const ownerName =
+    project.owner?.full_name ||
+    project.owner?.email ||
+    project.owner?.username ||
+    translate("common:unknown");
+  const detailTabs = [
+    { value: "overview", label: "common:projectOverview", icon: LayoutDashboard },
+    { value: "tasks", label: "common:auditTasks", icon: ListChecks, count: combinedStats.totalTasks },
+    { value: "issues", label: "projects:issueManagement", icon: AlertTriangle, count: combinedStats.totalIssues },
+  ];
+
   return (
-    <div className="space-y-6 p-6 cyber-bg-elevated min-h-screen font-mono relative">
+    <div className="cyber-bg-elevated relative min-h-screen overflow-x-hidden p-4 pt-16 font-mono md:p-6">
       {/* Grid background */}
       <div className="absolute inset-0 cyber-grid-subtle pointer-events-none" />
 
-      {/* 顶部操作栏 */}
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center space-x-4">
-          <Link to="/projects">
-            <Button variant="outline" size="sm" className="cyber-btn-ghost h-10 w-10 p-0 flex items-center justify-center">
-              <ArrowLeft className="w-5 h-5" />
-            </Button>
-          </Link>
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold text-foreground uppercase tracking-wider">{project.name}</h1>
-            <Badge className={`${project.is_active ? 'cyber-badge-success' : 'cyber-badge-muted'}`}>
-              {project.is_active ? translate("common:activeStatus") : translate("common:pausedStatus")}
-            </Badge>
+      <div className="relative z-10 mx-auto flex w-full max-w-[1500px] flex-col gap-5">
+        {/* 项目身份与操作 */}
+        <div className="space-y-4 border-b border-border/80 pb-5">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div className="flex min-w-0 items-start gap-3">
+              <Link
+                to="/projects"
+                aria-label={translate("projects:backToProjects")}
+                className="mt-0.5 shrink-0"
+              >
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="cyber-btn-ghost size-10"
+                  title={translate("projects:backToProjects")}
+                >
+                  <ArrowLeft className="size-5" aria-hidden="true" />
+                </Button>
+              </Link>
+
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                  <h1 className="font-display text-2xl font-bold tracking-normal text-foreground sm:text-3xl">
+                    {project.name}
+                  </h1>
+                  <Badge
+                    className={`px-2.5 py-1 text-xs tracking-normal ${
+                      project.is_active ? "cyber-badge-success" : "cyber-badge-muted"
+                    }`}
+                  >
+                    {project.is_active
+                      ? translate("common:activeStatus")
+                      : translate("common:pausedStatus")}
+                  </Badge>
+                </div>
+
+                <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Terminal className="size-3.5" aria-hidden="true" />
+                    {getSourceTypeLabel(project.source_type)}
+                  </span>
+                  {isRepository && (
+                    <>
+                      <span>{getRepositoryPlatformLabel(project.repository_type)}</span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <GitBranch className="size-3.5" aria-hidden="true" />
+                        <span className="font-mono text-foreground">{project.default_branch}</span>
+                      </span>
+                    </>
+                  )}
+                  <span className="inline-flex min-w-0 items-center gap-1.5">
+                    <UserRound className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="max-w-[240px] truncate" title={ownerName}>{ownerName}</span>
+                  </span>
+                </div>
+
+                {project.description && (
+                  <p className="mt-3 max-w-3xl whitespace-pre-line font-sans text-sm leading-6 text-muted-foreground">
+                    {project.description}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-2 lg:pl-4">
+              {caps.can_scan && (
+                <Button onClick={handleRunAudit} className="cyber-btn-primary">
+                  <Shield className="w-4 h-4" aria-hidden="true" />
+                  {translate("projects:startAudit")}
+                </Button>
+              )}
+              {caps.can_edit && (
+                <Button variant="outline" onClick={handleOpenSettings} className="cyber-btn-outline">
+                  <Edit className="w-4 h-4" aria-hidden="true" />
+                  {translate("common:edit")}
+                </Button>
+              )}
+            </div>
           </div>
+
+          {project.repository_url && (
+            <a
+              href={project.repository_url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={translate("projects:viewRepository")}
+              title={project.repository_url}
+              className="group flex min-w-0 items-center gap-3 rounded-sm border border-border bg-[var(--cyber-bg)] px-3.5 py-2.5 shadow-sm transition-colors hover:border-primary/40 hover:bg-primary/[0.03] sm:ml-[52px]"
+            >
+              <span className="hidden shrink-0 text-xs font-medium text-muted-foreground sm:inline">
+                {translate("projects:repositoryUrl")}
+              </span>
+              <span className="min-w-0 flex-1 truncate font-mono text-sm text-foreground transition-colors group-hover:text-primary">
+                {formatRepositoryDisplayUrl(project.repository_url)}
+              </span>
+              <ExternalLink
+                className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-primary"
+                aria-hidden="true"
+              />
+            </a>
+          )}
         </div>
 
-        <div className="flex items-center space-x-3">
-          {caps.can_scan && (
-            <Button onClick={handleRunAudit} className="cyber-btn-primary">
-              <Shield className="w-4 h-4 mr-2" />
-              {translate("projects:startAudit")}
-            </Button>
-          )}
-          {caps.can_edit && (
-            <Button variant="outline" onClick={handleOpenSettings} className="cyber-btn-outline">
-              <Edit className="w-4 h-4 mr-2" />
-              {translate("common:edit")}
-            </Button>
-          )}
-        </div>
-      </div>
+        {/* 关键指标 */}
+        <ProjectStatsCards stats={combinedStats} />
 
-      {/* 统计卡片 */}
-      <ProjectStatsCards stats={combinedStats} />
-
-      {/* 主要内容 */}
-      <Tabs value={activeTab} onValueChange={tab => tab === "settings" ? handleOpenSettings() : setActiveTab(tab)} className="w-full relative z-10">
-        <div className="overflow-x-auto">
-          <TabsList className={`grid w-full min-w-max ${caps.can_edit ? "grid-cols-5" : "grid-cols-4"} bg-muted border border-border p-1 h-auto gap-1 rounded-lg`}>
-            {[
-              ["overview", "common:projectOverview"],
-              ["tasks", "common:auditTasks"],
-              ["issues", "projects:issueManagement"],
-              ["members", "projects:members"],
-              ...(caps.can_edit ? [["settings", "projects:projectSettings"]] : []),
-            ].map(([value, label]) => (
-              <TabsTrigger key={value} value={value} className="data-[state=active]:bg-primary data-[state=active]:text-primary-foreground font-mono font-bold uppercase py-2 text-muted-foreground motion-reduce:transition-none rounded text-sm">
-                {translate(label)}
+        {/* 工作区导航与内容 */}
+        <Tabs
+          value={activeTab}
+          onValueChange={setActiveTab}
+          className="relative z-10 w-full"
+        >
+          <TabsList className="grid h-auto w-full grid-cols-3 gap-0 rounded-none border-0 border-b border-border bg-transparent p-0">
+            {detailTabs.map(({ value, label, icon: Icon, count }) => (
+              <TabsTrigger
+                key={value}
+                value={value}
+                className="group relative h-12 flex-1 rounded-none border-0 bg-transparent px-3 py-2 font-sans text-sm font-semibold normal-case tracking-normal text-muted-foreground shadow-none after:absolute after:inset-x-3 after:-bottom-px after:h-0.5 after:bg-primary after:opacity-0 motion-safe:transition-colors data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none data-[state=active]:after:opacity-100 hover:text-foreground"
+              >
+                <Icon
+                  className="size-4 shrink-0 transition-colors group-data-[state=active]:text-primary"
+                  aria-hidden="true"
+                />
+                <span>{translate(label)}</span>
+                {count !== undefined && (
+                  <span
+                    aria-hidden="true"
+                    className="ml-0.5 rounded-sm border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] font-semibold leading-none text-muted-foreground group-data-[state=active]:border-primary/25 group-data-[state=active]:bg-primary/10 group-data-[state=active]:text-primary"
+                  >
+                    {count}
+                  </span>
+                )}
               </TabsTrigger>
             ))}
           </TabsList>
-        </div>
 
-        <TabsContent value="overview" className="data-[state=active]:flex flex-col gap-6 mt-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* 项目信息 */}
-            <div className="cyber-card p-4">
-              <div className="section-header">
-                <Terminal className="w-5 h-5 text-primary" />
-                <h3 className="section-title">{translate("common:projectInformation")}</h3>
-              </div>
-              <div className="space-y-4 font-mono">
-                <div className="space-y-3">
-                  {project.repository_url && (
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-muted-foreground uppercase">{translate("projects:repositoryUrl")}</span>
-                      <a
-                        href={project.repository_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-sm text-primary hover:underline flex items-center font-bold"
-                      >
-                        {translate("projects:viewRepository")}
-                        <ExternalLink className="w-3 h-3 ml-1" />
-                      </a>
-                    </div>
-                  )}
-
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-muted-foreground uppercase">{translate("common:projectType")}</span>
-                    <Badge className={`${isRepositoryProject(project) ? 'cyber-badge-info' : 'cyber-badge-warning'}`}>
-                      {getSourceTypeLabel(project.source_type)}
-                    </Badge>
-                  </div>
-
-                  {isRepositoryProject(project) && (
-                    <>
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm text-muted-foreground uppercase">{translate("common:repositoryPlatform")}</span>
-                        <Badge className="cyber-badge-muted">
-                          {getRepositoryPlatformLabel(project.repository_type)}
-                        </Badge>
-                      </div>
-
-                      <div className="flex items-center justify-between">
-                        <span className="text-sm text-muted-foreground uppercase">{translate("common:defaultBranch")}</span>
-                        <span className="text-sm font-bold text-foreground bg-muted px-2 py-0.5 rounded border border-border">{project.default_branch}</span>
-                      </div>
-                    </>
-                  )}
-
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-muted-foreground uppercase">{translate("common:created")}</span>
-                    <span className="text-sm text-foreground">{formatDate(project.created_at)}</span>
-                  </div>
-
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-muted-foreground uppercase">{translate("projects:owner")}</span>
-                    <span className="text-sm text-foreground">{project.owner?.full_name || project.owner?.email || translate("common:unknown")}</span>
-                  </div>
+          <TabsContent value="overview" className="mt-5 data-[state=active]:flex flex-col gap-5">
+            <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
+              {/* 项目信息 */}
+              <section className="cyber-card rounded-sm p-0 xl:col-span-8">
+                <div className="flex items-center gap-2.5 border-b border-border bg-[var(--cyber-bg-elevated)] px-5 py-4">
+                  <span className="flex size-8 items-center justify-center rounded-sm border border-primary/20 bg-primary/10 text-primary">
+                    <Terminal className="size-4" aria-hidden="true" />
+                  </span>
+                  <h3 className="font-sans text-base font-semibold text-foreground">
+                    {translate("common:projectInformation")}
+                  </h3>
                 </div>
 
-                {project.programming_languages && (
-                  <div className="pt-4 border-t border-border">
-                    <h4 className="text-sm font-bold mb-2 uppercase text-muted-foreground">{translate("projects:supportedLanguages")}</h4>
-                    <div className="flex flex-wrap gap-2">
-                      {JSON.parse(project.programming_languages).map((lang: string) => (
-                        <Badge key={lang} className="cyber-badge-primary">
-                          {lang}
+                <div className="p-5">
+                  <dl className="grid grid-cols-1 gap-x-8 gap-y-5 font-mono sm:grid-cols-2 2xl:grid-cols-3">
+                    <div>
+                      <dt className="text-xs font-medium text-muted-foreground">
+                        {translate("common:projectType")}
+                      </dt>
+                      <dd className="mt-2">
+                        <Badge
+                          className={`px-2.5 py-1 text-xs tracking-normal ${
+                            isRepository ? "cyber-badge-info" : "cyber-badge-warning"
+                          }`}
+                        >
+                          {getSourceTypeLabel(project.source_type)}
                         </Badge>
+                      </dd>
+                    </div>
+
+                    {isRepository && (
+                      <div>
+                        <dt className="text-xs font-medium text-muted-foreground">
+                          {translate("common:repositoryPlatform")}
+                        </dt>
+                        <dd className="mt-2">
+                          <Badge className="cyber-badge-muted px-2.5 py-1 text-xs tracking-normal">
+                            {getRepositoryPlatformLabel(project.repository_type)}
+                          </Badge>
+                        </dd>
+                      </div>
+                    )}
+
+                    {isRepository && (
+                      <div>
+                        <dt className="text-xs font-medium text-muted-foreground">
+                          {translate("common:defaultBranch")}
+                        </dt>
+                        <dd className="mt-1.5 inline-flex items-center gap-1.5 rounded-sm border border-border bg-muted/50 px-2.5 py-1 font-mono text-xs font-semibold text-foreground">
+                          <GitBranch className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                          {project.default_branch}
+                        </dd>
+                      </div>
+                    )}
+
+                    <div>
+                      <dt className="text-xs font-medium text-muted-foreground">
+                        {translate("projects:owner")}
+                      </dt>
+                      <dd className="mt-2 min-w-0 text-sm font-medium text-foreground">
+                        <span className="block truncate" title={ownerName}>{ownerName}</span>
+                      </dd>
+                    </div>
+
+                    <div>
+                      <dt className="text-xs font-medium text-muted-foreground">
+                        {translate("common:created")}
+                      </dt>
+                      <dd className="mt-2 flex items-center gap-2 text-sm text-foreground">
+                        <CalendarDays className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        <span>{formatDate(project.created_at)}</span>
+                      </dd>
+                    </div>
+                  </dl>
+
+                  {projectLanguages.length > 0 && (
+                    <div className="mt-6 border-t border-border pt-5">
+                      <h4 className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+                        <Languages className="size-4" aria-hidden="true" />
+                        {translate("projects:supportedLanguages")}
+                      </h4>
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {projectLanguages.map((language) => (
+                          <span
+                            key={language}
+                            className="inline-flex items-center rounded-sm border border-primary/25 bg-primary/10 px-2.5 py-1 font-mono text-xs font-semibold text-primary"
+                          >
+                            {formatLanguageName(language)}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* 最近活动 */}
+              <aside className="cyber-card flex flex-col rounded-sm p-0 xl:col-span-4">
+                <div className="flex items-center justify-between gap-3 border-b border-border bg-[var(--cyber-bg-elevated)] px-5 py-4">
+                  <div className="flex items-center gap-2.5">
+                    <span className="flex size-8 items-center justify-center rounded-sm border border-emerald-500/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
+                      <Clock className="size-4" aria-hidden="true" />
+                    </span>
+                    <h3 className="font-sans text-base font-semibold text-foreground">
+                      {translate("projects:recentActivity")}
+                    </h3>
+                  </div>
+                  {sortedAgentTasks.length > 0 && (
+                    <span
+                      className="rounded-sm border border-border bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] font-semibold leading-none text-muted-foreground"
+                      aria-hidden="true"
+                    >
+                      {sortedAgentTasks.length}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex-1 p-4">
+                  {sortedAgentTasks.length > 0 ? (
+                    <div className="space-y-2.5">
+                      {sortedAgentTasks.slice(0, 5).map((task) => (
+                        <Link
+                          key={task.id}
+                          to={`/agent-audit/${task.id}`}
+                          className="group flex items-start gap-3 rounded-sm border border-border/80 bg-muted/30 p-3 transition-colors hover:border-primary/30 hover:bg-muted/60"
+                        >
+                          <span
+                            className={`flex size-8 shrink-0 items-center justify-center rounded-sm ${
+                              task.status === "completed"
+                                ? "bg-emerald-500/15"
+                                : activeTaskStatuses.has(task.status)
+                                  ? "bg-sky-500/15"
+                                  : task.status === "failed"
+                                    ? "bg-rose-500/15"
+                                    : "bg-muted"
+                            }`}
+                          >
+                            {getStatusIcon(task.status)}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <p className="min-w-0 truncate font-sans text-sm font-semibold text-foreground transition-colors group-hover:text-primary">
+                                {task.name || task.project_name || translate("common:agentAuditTask")}
+                              </p>
+                              {getStatusBadge(task.status)}
+                            </div>
+                            <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                              <span className="font-mono">{formatDate(task.created_at)}</span>
+                              <Badge
+                                className={`px-2 py-0.5 text-[11px] tracking-normal ${
+                                  task.analysis_mode === "file_scan"
+                                    ? "cyber-badge-warning"
+                                    : "cyber-badge-info"
+                                }`}
+                              >
+                                {getModeLabel(task)}
+                              </Badge>
+                            </div>
+                          </div>
+                        </Link>
                       ))}
                     </div>
-                  </div>
-                )}
-              </div>
+                  ) : (
+                    <div className="flex min-h-[220px] flex-col items-center justify-center px-4 py-6 text-center">
+                      <span className="flex size-11 items-center justify-center rounded-sm border border-border bg-muted/40 text-muted-foreground">
+                        <Activity className="size-5" aria-hidden="true" />
+                      </span>
+                      <p className="mt-3 font-sans text-sm font-semibold text-foreground">
+                        {translate("common:noActivityYet")}
+                      </p>
+                      <p className="mt-1 max-w-xs font-sans text-sm leading-5 text-muted-foreground">
+                        {translate("common:createATaskToStartAnalyzingCodeQuality")}
+                      </p>
+                      {caps.can_scan && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={handleRunAudit}
+                          className="cyber-btn-outline mt-4"
+                        >
+                          <Shield className="size-4" aria-hidden="true" />
+                          {translate("common:createTask")}
+                        </Button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </aside>
             </div>
 
-            {/* 最近活动 */}
-            <div className="cyber-card p-4">
-              <div className="section-header">
-                <Clock className="w-5 h-5 text-emerald-700 dark:text-emerald-400" />
-                <h3 className="section-title">{translate("projects:recentActivity")}</h3>
-              </div>
-              <div>
-                {sortedAgentTasks.length > 0 ? (
-                  <div className="space-y-2">
-                    {sortedAgentTasks.slice(0, 5).map((task) => (
-                      <Link
-                        key={task.id}
-                        to={`/agent-audit/${task.id}`}
-                        className="flex items-center justify-between p-3 bg-muted/50 rounded-lg hover:bg-muted transition-all group"
-                      >
-                        <div className="flex items-center space-x-3">
-                          <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${task.status === 'completed' ? 'bg-emerald-500/20' :
-                            activeTaskStatuses.has(task.status) ? 'bg-sky-500/20' :
-                              task.status === 'failed' ? 'bg-rose-500/20' :
-                                'bg-muted'
-                            }`}>
-                            {getStatusIcon(task.status)}
-                          </div>
-                          <div>
-                            <p className="text-sm font-bold text-foreground group-hover:text-primary transition-colors uppercase">
-                              {task.name || task.project_name || translate("common:agentAuditTask")}
-                            </p>
-                            <p className="text-xs text-muted-foreground font-mono">
-                              {formatDate(task.created_at)}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap items-center justify-end gap-2">
-                          <Badge className={task.analysis_mode === "file_scan" ? "cyber-badge-warning" : "cyber-badge-info"}>
-                            {getModeLabel(task)}
-                          </Badge>
-                          {getStatusBadge(task.status)}
-                        </div>
-                      </Link>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="empty-state">
-                    <Activity className="empty-state-icon" />
-                    <p className="empty-state-description">{translate("common:noActivityYet")}</p>
-                  </div>
-                )}
+            <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
+              {caps.can_edit && (
+                <ProjectSettingsSection
+                  form={editForm}
+                  supportedLanguages={supportedLanguages}
+                  sectionRef={settingsSectionRef}
+                  onChange={setEditForm}
+                  onSave={handleSaveSettings}
+                />
+              )}
+
+              <div className={`min-w-0 self-start ${caps.can_edit ? "xl:col-span-4" : "xl:col-span-12"}`}>
+                <ProjectMembersTab key={project.id} project={project} />
               </div>
             </div>
-          </div>
-        </TabsContent>
+          </TabsContent>
 
         <TabsContent value="tasks" className="data-[state=active]:flex flex-col gap-6 mt-6">
           <ProjectTasksTab
@@ -718,154 +930,8 @@ export default function ProjectDetail() {
             onStatusChange={caps.can_triage ? handleStatusChange : undefined}
           />
         </TabsContent>
-
-        <TabsContent value="members" className="mt-6">
-          <ProjectMembersTab key={project.id} project={project} />
-        </TabsContent>
-
-        {caps.can_edit && <TabsContent value="settings" className="data-[state=active]:flex flex-col gap-6 mt-6">
-          <div className="cyber-card p-6">
-            <div className="section-header">
-              <Edit className="w-5 h-5 text-primary" />
-              <h3 className="section-title">{translate("projects:editProjectSettings")}</h3>
-            </div>
-
-            <div className="flex flex-col gap-6">
-              {/* 基本信息 */}
-              <div className="space-y-4">
-                <div>
-                  <Label htmlFor="edit-name" className="font-mono font-bold uppercase text-xs text-muted-foreground">{translate("projects:projectName")}</Label>
-                  <Input
-                    id="edit-name"
-                    value={editForm.name}
-                    onChange={(e) => setEditForm({ ...editForm, name: e.target.value })}
-                    placeholder={translate("projects:enterProjectName")}
-                    className="cyber-input mt-1"
-                  />
-                </div>
-
-                <div>
-                  <Label htmlFor="edit-description" className="font-mono font-bold uppercase text-xs text-muted-foreground">{translate("common:projectDescription")}</Label>
-                  <Textarea
-                    id="edit-description"
-                    value={editForm.description}
-                    onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
-                    placeholder={translate("projects:enterProjectDescription")}
-                    rows={3}
-                    className="cyber-input mt-1 min-h-[80px]"
-                  />
-                </div>
-              </div>
-
-              {/* 仓库信息 - 仅远程仓库类型显示 */}
-              {editForm.source_type === 'repository' && (
-                <div className="space-y-4 border-t border-border pt-4">
-                  <h3 className="font-mono font-bold uppercase text-sm text-muted-foreground flex items-center gap-2">
-                    <GitBranch className="w-4 h-4" />
-                    {translate("projects:repositoryDetails")}
-                  </h3>
-
-                  <div>
-                    <Label htmlFor="edit-repo-url" className="font-mono font-bold uppercase text-xs text-muted-foreground">{translate("projects:repositoryUrl")}</Label>
-                    <Input
-                      id="edit-repo-url"
-                      value={editForm.repository_url}
-                      onChange={(e) => setEditForm(withRepositoryUrl(editForm, e.target.value))}
-                      placeholder={repositoryUrlPlaceholder(editForm.repository_type)}
-                      className="cyber-input mt-1"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div>
-                      <Label htmlFor="edit-repo-type" className="font-mono font-bold uppercase text-xs text-muted-foreground">{translate("common:repositoryPlatform")}</Label>
-                      <Select
-                        value={editForm.repository_type}
-                        onValueChange={(value: any) => setEditForm({ ...editForm, repository_type: value })}
-                      >
-                        <SelectTrigger id="edit-repo-type" className="cyber-input mt-1">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent className="cyber-dialog border-border">
-                          {REPOSITORY_PLATFORMS.map((platform) => (
-                            <SelectItem key={platform.value} value={platform.value}>
-                              {platform.label}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-
-                    <div>
-                      <Label htmlFor="edit-branch" className="font-mono font-bold uppercase text-xs text-muted-foreground">{translate("common:defaultBranch")}</Label>
-                      <Input
-                        id="edit-branch"
-                        value={editForm.default_branch}
-                        onChange={(e) => setEditForm({ ...editForm, default_branch: e.target.value })}
-                        placeholder="main"
-                        className="cyber-input mt-1"
-                      />
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* ZIP项目提示 */}
-              {editForm.source_type === 'zip' && (
-                <div className="border-t border-border pt-4">
-                  <div className="bg-amber-500/10 border border-amber-500/30 p-4 rounded">
-                    <div className="flex items-start space-x-3">
-                      <Upload className="w-5 h-5 text-amber-700 dark:text-amber-400 mt-0.5" />
-                      <div className="text-sm font-mono">
-                        <p className="font-bold text-amber-800 dark:text-amber-300 mb-1 uppercase">{translate("projects:zipProject")}</p>
-                        <p className="text-amber-700 dark:text-amber-400/90 text-xs">
-                          {translate("projects:thisProjectWasCreatedFromAZipFileUpload")}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {/* 编程语言 */}
-              <div className="space-y-4 border-t border-border pt-4">
-                <h3 className="font-mono font-bold uppercase text-sm text-muted-foreground">{translate("common:programmingLanguage")}</h3>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {supportedLanguages.map((lang) => (
-                    <div
-                      key={lang}
-                      className={`flex items-center space-x-2 p-3 border cursor-pointer transition-all rounded ${editForm.programming_languages?.includes(lang)
-                        ? 'border-primary bg-primary/10 text-primary'
-                        : 'border-border hover:border-border text-muted-foreground'
-                        }`}
-                      onClick={() => handleToggleLanguage(lang)}
-                    >
-                      <div
-                        className={`w-4 h-4 border-2 rounded-sm flex items-center justify-center ${editForm.programming_languages?.includes(lang)
-                          ? 'bg-primary border-primary'
-                          : 'border-border'
-                          }`}
-                      >
-                        {editForm.programming_languages?.includes(lang) && (
-                          <CheckCircle className="w-3 h-3 text-foreground" />
-                        )}
-                      </div>
-                      <span className="text-sm font-bold font-mono">{lang}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="flex justify-end space-x-3 pt-6 border-t border-border">
-                <Button onClick={handleSaveSettings} className="cyber-btn-primary">
-                  <Edit className="w-4 h-4 mr-2" />
-                  {translate("common:saveChanges")}
-                </Button>
-              </div>
-            </div>
-          </div>
-        </TabsContent>}
-      </Tabs>
+        </Tabs>
+      </div>
 
       {/* 创建任务对话框 */}
       {caps.can_scan && <CreateTaskDialog

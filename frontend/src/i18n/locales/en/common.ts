@@ -27,6 +27,7 @@ export default {
   "auditTasks": "Audit Tasks",
   "authenticationError": "Authentication error",
   "averageQualityScore": "Average quality score",
+  "averageQualityScoreShort": "Avg. score",
   "branch": "Branch",
   "cancel": "Cancel",
   "cancelled": "Cancelled",

@@ -42,6 +42,8 @@ it.each(["member", "viewer"] as const)("shows the owner first and no mutations f
   await open(role);
   const rows = screen.getAllByRole("listitem");
   expect(rows).toHaveLength(3);
+  expect(rows[0].querySelector('[data-slot="avatar"]')).toBeNull();
+  expect(screen.queryByText("O", { exact: true })).toBeNull();
   expect(rows[0]).toHaveTextContent("Owner Name");
   expect(within(rows[0]).getByText("Owner")).toBeVisible();
   expect(rows[2]).toHaveTextContent("Joined 1/2/2026");
@@ -84,6 +86,38 @@ it("allows a direct email and clears a previously selected candidate when typing
   await user.click(screen.getByRole("option", { name: "Viewer" }));
   await user.click(add);
   expect(post).toHaveBeenCalledWith(membersPath, { email: "other@example.org", role: "viewer" });
+});
+
+it("shows a collapsible comparison of all three project roles", async () => {
+  const user = await open("owner");
+  await user.click(screen.getByRole("button", { name: "Add member" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const guide = dialog.getByRole("button", { name: /Project role comparison/ });
+
+  expect(guide).toHaveAttribute("aria-expanded", "false");
+  expect(dialog.queryByRole("table")).toBeNull();
+
+  await user.click(guide);
+  expect(guide).toHaveAttribute("aria-expanded", "true");
+
+  const table = dialog.getByRole("table");
+  expect(within(table).getAllByRole("columnheader").map(header => header.textContent)).toEqual([
+    "Permission",
+    "Admin",
+    "Member",
+    "Viewer",
+  ]);
+  const rows = within(table).getAllByRole("row");
+  expect(rows).toHaveLength(8);
+  expect(within(rows[1]).getByRole("rowheader")).toHaveTextContent("View project and audit results");
+  expect(within(rows[1]).getAllByText("Allowed")).toHaveLength(3);
+  expect(within(rows[2]).getAllByText("Allowed")).toHaveLength(2);
+  expect(within(rows[2]).getByText("Not allowed")).toBeVisible();
+  expect(dialog.getByText("Only the project owner and system administrators can delete a project.")).toBeVisible();
+
+  await user.click(guide);
+  expect(guide).toHaveAttribute("aria-expanded", "false");
+  expect(dialog.queryByRole("table")).toBeNull();
 });
 
 it("prevents project admins from modifying peer admins or promoting a member", async () => {
