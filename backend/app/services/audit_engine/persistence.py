@@ -1559,13 +1559,15 @@ async def run_v2_task_worker(
     bus = TaskEventBus(task_id, sink=sink, initial_sequence=last_sequence)
     _task_buses[task_id] = bus
 
-    owned_adapter = None
+    owned_adapters: dict[tuple[str, str, str | None], Any] = {}
 
     def task_adapter(config):
-        nonlocal owned_adapter
-        if owned_adapter is None:
-            owned_adapter = LLMFactory.create_adapter(config, use_cache=False)
-        return owned_adapter
+        key = (config.provider.value, config.model, config.base_url)
+        adapter = owned_adapters.get(key)
+        if adapter is None:
+            adapter = LLMFactory.create_adapter(config, use_cache=False)
+            owned_adapters[key] = adapter
+        return adapter
 
     try:
         async with session_factory() as db:
@@ -1573,8 +1575,13 @@ async def run_v2_task_worker(
                 db, task.project_id, task.created_by
             )
             auto_retry_count = task.audit_plan["auto_retry_count"]
+            agent_config = task.agent_config if isinstance(task.agent_config, dict) else {}
+            role_model_overrides = agent_config.get("role_model_overrides")
+            if not isinstance(role_model_overrides, dict):
+                role_model_overrides = {}
 
             task_meta = {
+                "role_model_overrides": role_model_overrides,
                 "engine_mode": task.engine_mode or "standard",
                 "audit_profile": task.audit_profile or "deep",
                 "max_concurrency": task.max_concurrency or 6,
@@ -1687,6 +1694,7 @@ async def run_v2_task_worker(
                     run_id=run_id,
                     audit_profile=task_meta["audit_profile"],
                     engine_mode=task_meta["engine_mode"],
+                    role_model_overrides=task_meta["role_model_overrides"],
                     verification_level=task_meta["verification_level"],
                     max_concurrency=task_meta["max_concurrency"],
                     token_budget=task_meta["token_budget"],
@@ -1829,12 +1837,13 @@ async def run_v2_task_worker(
         except Exception:
             logger.warning("Could not close realtime publisher for task %s", task_id, exc_info=True)
         try:
-            if owned_adapter is not None:
-                await owned_adapter.close()
-        except Exception:
-            logger.warning(
-                "Could not close the v2 model adapter for task %s", task_id, exc_info=True
-            )
+            for adapter in owned_adapters.values():
+                try:
+                    await adapter.close()
+                except Exception:
+                    logger.warning(
+                        "Could not close a v2 model adapter for task %s", task_id, exc_info=True
+                    )
         finally:
             cleanup_workspace(run_id)
             if _task_buses.get(task_id) is bus:

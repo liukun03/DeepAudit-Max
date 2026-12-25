@@ -190,6 +190,10 @@ class Settings(BaseSettings):
 
     # 沙箱配置（必须）
     SANDBOX_IMAGE: str = "qzaudit/sandbox-base:latest"  # 沙箱 Docker 镜像
+    # 标准档基线 SAST 引擎：默认 opengrep（跨文件 taint）；如需回退设置 SAST_ENGINE=semgrep
+    SAST_ENGINE: Literal["semgrep", "opengrep"] = "opengrep"
+    # 仅 Opengrep 生效：启用 interfile: true 规则的跨文件污点分析
+    SAST_INTERFILE: bool = False
     SANDBOX_MEMORY_LIMIT: str = "512m"  # 沙箱内存限制
     SANDBOX_CPU_LIMIT: float = 1.0  # 沙箱 CPU 限制
     SANDBOX_TIMEOUT: int = 60  # 沙箱命令超时（秒）

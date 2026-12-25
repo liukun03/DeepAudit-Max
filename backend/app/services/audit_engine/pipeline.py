@@ -12,7 +12,7 @@ from app.services.llm import LLMService
 
 from .blackboard import AuditSlice, CandidateFinding, SastSignal
 from .runtime import TaskEventBus
-from .runtime.gateway import TokenTotals
+from .runtime.gateway import ModelRole, TokenTotals
 
 Phase = Literal["baseline", "architect", "hunting", "critic", "verification", "reporting"]
 AuditStatus = Literal[
@@ -31,6 +31,7 @@ class AuditPipelineConfig(BaseModel):
     )
     audit_profile: Literal["quick", "standard", "deep"] = "deep"
     engine_mode: Literal["standard", "deep_joern", "deep_codeql"] = "standard"
+    role_model_overrides: dict[str, str] = Field(default_factory=dict)
     exclude_patterns: list[str] = Field(default_factory=list)
     target_files: list[str] | None = None
     target_vulnerabilities: list[str] | None = None
@@ -58,6 +59,26 @@ class AuditPipelineConfig(BaseModel):
     @classmethod
     def empty_selection_is_full_repo(cls, value):
         return value or None
+
+    @field_validator("role_model_overrides", mode="before")
+    @classmethod
+    def normalize_role_model_overrides(cls, value):
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise ValueError("role_model_overrides must be a mapping of role to model")
+        allowed = {"architect", "hunter", "critic", "verifier"}
+        normalized = {}
+        for role, model in value.items():
+            key = str(role).strip().lower()
+            if key not in allowed:
+                raise ValueError(f"Unsupported model role: {role}")
+            if model is None:
+                continue
+            name = str(model).strip()
+            if name:
+                normalized[key] = name
+        return normalized
 
 
 def _compact_agent_checkpoint(ckpt: dict, status: str = "completed") -> dict:
@@ -133,6 +154,7 @@ async def run_standalone_audit(
     config: AuditPipelineConfig,
     llm_service: LLMService,
     *,
+    role_llm_services: dict[ModelRole, LLMService] | None = None,
     event_bus: TaskEventBus | None = None,
     cancel_event: asyncio.Event | None = None,
     on_state_sync: StateSync | None = None,
@@ -148,6 +170,7 @@ async def run_standalone_audit(
     return await AuditOrchestrator(
         config,
         llm_service,
+        role_llm_services=role_llm_services,
         event_bus=event_bus,
         cancel_event=cancel_event,
         on_state_sync=on_state_sync,

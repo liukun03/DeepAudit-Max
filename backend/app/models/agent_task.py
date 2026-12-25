@@ -253,6 +253,18 @@ class AgentTask(Base):
         data = self.llm_config
         return data.get("profile_id") if isinstance(data, dict) else None
 
+    @property
+    def role_model_overrides(self) -> dict[str, str]:
+        data = self.agent_config
+        overrides = data.get("role_model_overrides") if isinstance(data, dict) else None
+        if not isinstance(overrides, dict):
+            return {}
+        return {
+            str(role): str(model).strip()
+            for role, model in overrides.items()
+            if isinstance(model, str) and model.strip()
+        }
+
     def __repr__(self):
         return f"<AgentTask {self.id} - {self.status}>"
 

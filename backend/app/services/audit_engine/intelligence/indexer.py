@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import multiprocessing
 import os
 import posixpath
 import re
 import sqlite3
 import stat
+import sys
 import tempfile
 from collections import deque
 from collections.abc import Iterable, Iterator
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, astuple, fields
 from functools import wraps
 from hashlib import sha256
@@ -41,6 +44,42 @@ EXCLUDE_DIRS = {
 }
 MAX_FILE_BYTES = 1024 * 1024
 PRINTABLE_ASCII = bytes(range(32, 127)) + b"\t\n\r\f"
+PARALLEL_EXTRACT_THRESHOLD = 128
+PARALLEL_EXTRACT_MIN_BYTES = 1_000_000
+EXTRACT_CHUNK_SIZE = 16
+MAX_EXTRACT_WORKERS = 4
+_WORKER_EXTRACTOR: SourceExtractor | None = None
+
+
+def _init_extract_worker() -> None:
+    global _WORKER_EXTRACTOR
+    _WORKER_EXTRACTOR = SourceExtractor()
+
+
+def _extract_chunk(chunk: list[tuple[str, bytes, str]]) -> list[ExtractedFile]:
+    extractor = _WORKER_EXTRACTOR or SourceExtractor()
+    return [extractor.extract(path, data, language) for path, data, language in chunk]
+
+
+def _available_cpus() -> int:
+    try:
+        return max(1, len(os.sched_getaffinity(0)))
+    except AttributeError:
+        return max(1, os.cpu_count() or 1)
+
+
+def _default_extract_workers(parsed_files: int, parsed_bytes: int) -> int:
+    if parsed_files < PARALLEL_EXTRACT_THRESHOLD or parsed_bytes < PARALLEL_EXTRACT_MIN_BYTES:
+        return 1
+    if not _spawn_main_available():
+        return 1
+    return min(MAX_EXTRACT_WORKERS, _available_cpus())
+
+
+def _spawn_main_available() -> bool:
+    main = sys.modules.get("__main__")
+    path = getattr(main, "__file__", None)
+    return bool(path) and Path(path).is_file()
 
 
 def normalized_exclude_patterns(patterns: Iterable[str]) -> tuple[str, ...]:
@@ -258,39 +297,85 @@ class CodeIndex:
         *,
         exclude_patterns: Iterable[str] = (),
         target_files: Iterable[str | Path] | None = None,
+        workers: int | None = None,
     ) -> RepoMapSummary:
         """Stream source files and resolve their edges in one rollback-safe transaction."""
-        extractor = SourceExtractor()
+        if workers is not None and workers < 1:
+            raise ValueError("workers must be positive")
         patterns = normalized_exclude_patterns(exclude_patterns)
         own_files = {str(self.db_path) + s for s in ("", "-wal", "-shm", "-journal")}
+        paths = list(self._paths(patterns, target_files))
+        if workers is None:
+            parsed = 0
+            parsed_bytes = 0
+            for path in paths:
+                if LANGUAGE_BY_SUFFIX.get(posixpath.splitext(path)[1].lower()):
+                    parsed += 1
+                    try:
+                        parsed_bytes += (self.repo_root / path).stat().st_size
+                    except OSError:
+                        pass
+            workers = _default_extract_workers(parsed, parsed_bytes)
+        sequential = SourceExtractor() if workers == 1 else None
+        pool = (
+            ProcessPoolExecutor(
+                max_workers=workers,
+                mp_context=multiprocessing.get_context("spawn"),
+                initializer=_init_extract_worker,
+            )
+            if workers > 1
+            else None
+        )
         with self._db:
             self._db.execute("BEGIN IMMEDIATE")
             for table in ("symbol_fts", "call_edges", "imports", "symbols", "files"):
                 self._db.execute(f"DELETE FROM {table}")
-            for path in self._paths(patterns, target_files):
-                absolute = self.repo_root / path
-                if str(absolute) in own_files:
-                    continue
-                if (
-                    target_files is not None
-                    and self._db.execute(
-                        "SELECT 1 FROM files WHERE file_path=?", (path,)
-                    ).fetchone()
-                ):
-                    continue
-                data = self._content(absolute)
-                if data is None:
-                    continue
-                language = LANGUAGE_BY_SUFFIX.get(absolute.suffix.lower())
-                if language:
-                    self._store(extractor.extract(path, data, language))
-                else:
-                    # Count in-scope text files without claiming parser coverage for them.
-                    self._db.execute(
-                        "INSERT INTO files(file_path, byte_size) VALUES (?,?)", (path, len(data))
-                    )
-            self._resolve_imports_and_calls()
-            return self.get_repo_map()
+            seen: set[str] = set()
+            chunk: list[tuple[str, bytes, str]] = []
+            pending: deque = deque()
+            max_pending = max(workers, 1) * 2
+
+            def drain():
+                for parsed_file in pending.popleft().result():
+                    self._store(parsed_file)
+
+            try:
+                for path in paths:
+                    absolute = self.repo_root / path
+                    if str(absolute) in own_files or path in seen:
+                        continue
+                    seen.add(path)
+                    data = self._content(absolute)
+                    if data is None:
+                        continue
+                    language = LANGUAGE_BY_SUFFIX.get(absolute.suffix.lower())
+                    if not language:
+                        # Count in-scope text files without claiming parser coverage for them.
+                        self._db.execute(
+                            "INSERT INTO files(file_path, byte_size) VALUES (?,?)",
+                            (path, len(data)),
+                        )
+                        continue
+                    if sequential is not None:
+                        self._store(sequential.extract(path, data, language))
+                        continue
+                    chunk.append((path, data, language))
+                    if len(chunk) >= EXTRACT_CHUNK_SIZE:
+                        assert pool is not None
+                        pending.append(pool.submit(_extract_chunk, chunk))
+                        chunk = []
+                        while len(pending) >= max_pending:
+                            drain()
+                if chunk:
+                    assert pool is not None
+                    pending.append(pool.submit(_extract_chunk, chunk))
+                while pending:
+                    drain()
+                self._resolve_imports_and_calls()
+                return self.get_repo_map()
+            finally:
+                if pool is not None:
+                    pool.shutdown(wait=True, cancel_futures=True)
 
     def _store(self, parsed: ExtractedFile) -> None:
         f = parsed.record

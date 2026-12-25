@@ -93,6 +93,7 @@ export interface AgentTaskCreate {
   analysis_mode?: "agent_audit" | "file_scan";
   engine_mode?: "standard" | "deep_joern" | "deep_codeql";
   audit_profile?: "quick" | "standard" | "deep" | null;
+  role_model_overrides?: RoleModelOverrides | null;
   max_concurrency?: number;
   audit_scope?: Record<string, unknown> | null;
   target_vulnerabilities?: Array<string> | null;
@@ -126,6 +127,7 @@ export interface AgentTaskResponse {
   engine_version?: string;
   engine_mode?: string;
   audit_profile?: string;
+  role_model_overrides?: Record<string, string>;
   max_concurrency?: number;
   token_budget?: number | null;
   timeout_seconds?: number | null;
@@ -908,6 +910,13 @@ export interface RegisterRequest {
   email?: string | null;
   password: string;
   full_name: string;
+}
+
+export interface RoleModelOverrides {
+  architect?: string | null;
+  hunter?: string | null;
+  critic?: string | null;
+  verifier?: string | null;
 }
 
 export interface RuntimePerformanceWindowResponse {

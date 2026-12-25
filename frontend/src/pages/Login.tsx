@@ -220,7 +220,6 @@ export default function Login() {
                     name="username"
                     type="text"
                     autoComplete="username"
-                    placeholder={translate("auth:usernameOrEmailPlaceholder")}
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
                     required
@@ -243,7 +242,6 @@ export default function Login() {
                     name="password"
                     type="password"
                     autoComplete="current-password"
-                    placeholder="••••••••"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     required

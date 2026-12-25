@@ -6,12 +6,13 @@ from pathlib import Path
 from time import perf_counter
 
 import pytest
+from tree_sitter_language_pack import get_parser
+
 from app.services.audit_engine.agents.slicer import RiskWeightedSlicer
 from app.services.audit_engine.intelligence import CodeIndex, CodeIntelligenceService
 from app.services.audit_engine.intelligence._grammars import first
 from app.services.audit_engine.sandbox import LocalProcessSandbox
 from app.services.audit_engine.sast.normalizer import make_signal
-from tree_sitter_language_pack import get_parser
 
 GOLDEN = Path(__file__).resolve().parents[2] / "eval/fixtures/golden_v1"
 CASES = json.loads((GOLDEN / "manifest.json").read_text())["cases"]
@@ -654,6 +655,49 @@ def test_exclusions_target_files_wal_reopen_and_atomic_rebuild(tmp_path):
         summary = index.build(exclude_patterns=["custom.py"], target_files=selected)
         assert (summary.total_files, summary.indexed_files, summary.total_symbols) == (1, 1, 1)
         assert index.fts_search("original") == [] and index.read_symbol("replacement")
+
+
+def test_parallel_extraction_matches_sequential(tmp_path):
+    repo = tmp_path / "repo"
+    sources = {}
+    for i in range(40):
+        group = i % 4
+        sources[f"g{group}/unit_{i}.py"] = (
+            f"from .shared import work\n\ndef run_{i}():\n    return work() + {i}\n"
+        )
+    for group in range(4):
+        sources[f"g{group}/shared.py"] = "def work():\n    return 1\n"
+    write_files(repo, sources)
+    seq_db, par_db = tmp_path / "seq.sqlite", tmp_path / "par.sqlite"
+    with CodeIndex(repo, seq_db) as index:
+        sequential = index.build(workers=1)
+    with CodeIndex(repo, par_db) as index:
+        parallel = index.build(workers=2)
+    assert (
+        parallel.total_files,
+        parallel.indexed_files,
+        parallel.total_symbols,
+        parallel.total_call_edges,
+        parallel.languages,
+        parallel.frameworks,
+    ) == (
+        sequential.total_files,
+        sequential.indexed_files,
+        sequential.total_symbols,
+        sequential.total_call_edges,
+        sequential.languages,
+        sequential.frameworks,
+    )
+    with (
+        closing(sqlite3.connect(seq_db)) as left,
+        closing(sqlite3.connect(par_db)) as right,
+    ):
+        for table in ("files", "symbols", "imports", "call_edges"):
+            ncols = len(left.execute(f"SELECT * FROM {table} LIMIT 0").description)
+            order = ",".join(str(i) for i in range(1, ncols + 1))
+            assert left.execute(f"SELECT * FROM {table} ORDER BY {order}").fetchall() == right.execute(
+                f"SELECT * FROM {table} ORDER BY {order}"
+            ).fetchall()
 
 
 def test_1500_file_repository(tmp_path):

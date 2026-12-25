@@ -116,13 +116,13 @@ def make_signal(
     )
 
 
-def normalize_semgrep(report) -> list[SastSignal]:
+def normalize_semgrep(report, *, tool: str = "semgrep") -> list[SastSignal]:
     signals = []
     for item in _json(report)["results"]:
         extra = item.get("extra", {})
         signals.append(
             make_signal(
-                "semgrep",
+                tool,
                 item["check_id"],
                 item["path"],
                 item["start"]["line"],
@@ -134,6 +134,10 @@ def normalize_semgrep(report) -> list[SastSignal]:
             )
         )
     return signals
+
+
+def normalize_opengrep(report) -> list[SastSignal]:
+    return normalize_semgrep(report, tool="opengrep")
 
 
 def normalize_bandit(report) -> list[SastSignal]:
@@ -331,6 +335,7 @@ def normalize_sarif(report) -> list[SastSignal]:
 
 _NORMALIZERS = {
     "semgrep": normalize_semgrep,
+    "opengrep": normalize_opengrep,
     "bandit": normalize_bandit,
     "gitleaks": normalize_gitleaks,
     "osv-scanner": normalize_osv,

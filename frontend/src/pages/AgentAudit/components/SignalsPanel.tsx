@@ -6,7 +6,7 @@ import { Empty, EvidenceCode, FilterSelect, Severity, Tag } from "./WorkbenchUI"
 import { locationLabel, statusLabels } from "../workbench";
 import { formatTitle } from "../utils";
 
-const tools = ["semgrep", "bandit", "gitleaks", "osv-scanner", "joern", "codeql", "custom_rule"];
+const tools = ["semgrep", "opengrep", "bandit", "gitleaks", "osv-scanner", "joern", "codeql", "custom_rule"];
 const triageStatuses = ["confirmed", "false_positive", "duplicate", "pending"];
 
 function SignalRow({ item, focused, onFinding }: { item: AuditSastSignal; focused: boolean; onFinding: (id: string) => void }) {

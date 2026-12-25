@@ -11,6 +11,10 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from fastapi import FastAPI
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
 from app.api import deps
 from app.api.v1.endpoints import agent_tasks
 from app.db.base import Base
@@ -56,9 +60,6 @@ from app.services.audit_engine.pipeline import (
     AuditUsage,
 )
 from app.services.audit_engine.runtime import RuntimeEvent, TaskEventBus
-from fastapi import FastAPI
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 
 @pytest.fixture
@@ -1209,6 +1210,29 @@ async def test_create_unlimited_defaults_and_legacy_profiles(api_env, options, p
         assert row.token_budget is row.timeout_seconds is None
 
 
+async def test_create_task_persists_role_model_overrides(api_env):
+    client, factory = api_env["client"], api_env["session_factory"]
+    resp = await client.post(
+        "/api/v1/agent-tasks/",
+        json={
+            "project_id": api_env["project"].id,
+            "role_model_overrides": {
+                "architect": " flagship ",
+                "critic": "cheap-critic",
+                "verifier": "",
+                "hunter": None,
+            },
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    expected = {"architect": "flagship", "critic": "cheap-critic"}
+    assert data["role_model_overrides"] == expected
+    async with factory() as db:
+        row = await db.get(AgentTask, data["id"])
+        assert row.agent_config == {"role_model_overrides": expected}
+
+
 @pytest.mark.parametrize("seconds", [-1, 0, 1, 86400, 86401])
 def test_create_and_resume_validate_the_same_timeout_range(seconds):
     models = [
@@ -1686,8 +1710,9 @@ async def test_worker_resumes_pipeline_once_and_materializes_each_write(
 async def test_running_sibling_and_ordered_blackboard_deltas_restore_at_historical_checkpoints(
     api_env, tmp_path
 ):
-    from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
     from test_pipeline import ScriptedLLM, submit, tool
+
+    from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
 
     client, factory = api_env["client"], api_env["session_factory"]
     task_id = (

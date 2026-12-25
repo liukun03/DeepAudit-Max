@@ -37,7 +37,7 @@ ARG TARGETARCH
 # 安装 Node.js (用于 JavaScript/TypeScript 代码执行 和 npm audit)
 RUN unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY && \
     case "$TARGETARCH" in amd64) node_arch=x64 ;; arm64) node_arch=arm64 ;; *) exit 1 ;; esac \
-    && curl -fsSL "https://nodejs.org/dist/v20.20.2/node-v20.20.2-linux-${node_arch}.tar.gz" \
+    && curl -fsSL "https://nodejs.org/dist/v24.24.0/node-v24.24.0-linux-${node_arch}.tar.gz" \
         | tar -xz -C /usr/local --strip-components=1 \
     && npm config set registry https://registry.npmmirror.com \
     && rm -rf /var/lib/apt/lists/*
@@ -77,8 +77,9 @@ RUN unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY && \
 
 # 安装 Gitleaks
 RUN unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY && \
-    case "$TARGETARCH" in amd64) gitleaks_arch=x64 ;; arm64) gitleaks_arch=arm64 ;; *) exit 1 ;; esac && \
-    curl -L "https://github.com/gitleaks/gitleaks/releases/download/v8.18.2/gitleaks_8.18.2_linux_${gitleaks_arch}.tar.gz" -o gitleaks.tar.gz && \
+    case "$TARGETARCH" in amd64) gitleaks_arch=x64; gitleaks_sha=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;; arm64) gitleaks_arch=arm64; gitleaks_sha=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;; *) exit 1 ;; esac && \
+    curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_${gitleaks_arch}.tar.gz" -o gitleaks.tar.gz && \
+    echo "$gitleaks_sha  gitleaks.tar.gz" | sha256sum -c - && \
     tar -xzf gitleaks.tar.gz && \
     mv gitleaks /usr/local/bin/ && \
     rm gitleaks.tar.gz
@@ -91,6 +92,13 @@ RUN unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY && \
 RUN unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY && \
     curl -L "https://github.com/google/osv-scanner/releases/download/v1.6.2/osv-scanner_1.6.2_linux_${TARGETARCH}" -o /usr/local/bin/osv-scanner && \
     chmod +x /usr/local/bin/osv-scanner
+
+# 安装 Opengrep
+RUN unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY && \
+    case "$TARGETARCH" in amd64) opengrep_arch=x86; opengrep_sha=c5c4eaa125fb86348107e90faedee4fb8dfcd69b02eede3d035a7dd798e73a74 ;; arm64) opengrep_arch=aarch64; opengrep_sha=135a399a546e555f386dec49fd66ccd4a569245d0e304b0109974c98d97470ca ;; *) exit 1 ;; esac && \
+    curl -fsSL "https://github.com/opengrep/opengrep/releases/download/v2.2.0/opengrep_linux_${opengrep_arch}" -o /usr/local/bin/opengrep && \
+    echo "$opengrep_sha  /usr/local/bin/opengrep" | sha256sum -c - && \
+    chmod +x /usr/local/bin/opengrep
 
 # 创建非 root 用户
 RUN groupadd -g 1000 sandbox && \

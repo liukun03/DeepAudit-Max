@@ -28,6 +28,14 @@ COMMANDS = {
     "cpp": ("clangd",),
     "rust": ("rust-analyzer",),
 }
+#: (startup timeout, request timeout) per language. JVM and clangd cold starts
+#: routinely exceed the regular request budget during the initialize handshake.
+DEFAULT_TIMEOUT = 8.0
+LANGUAGE_TIMEOUTS = {
+    "java": (25.0, DEFAULT_TIMEOUT),
+    "c": (15.0, DEFAULT_TIMEOUT),
+    "cpp": (15.0, DEFAULT_TIMEOUT),
+}
 TransportFactory = Callable[[list[str]], Awaitable[asyncio.subprocess.Process]]
 ROOT_URI = "file:///workspace"
 FOLDERS = [{"uri": ROOT_URI, "name": "workspace"}]
@@ -90,9 +98,16 @@ class _ResponseError(Exception):
 
 
 class _Session:
-    def __init__(self, command: tuple[str, ...], timeout: float):
+    def __init__(
+        self,
+        command: tuple[str, ...],
+        *,
+        timeout: float,
+        startup_timeout: float | None = None,
+    ):
         self.command = command
         self.timeout = timeout
+        self.startup_timeout = timeout if startup_timeout is None else startup_timeout
         self.lock = asyncio.Lock()
         self.process: asyncio.subprocess.Process | None = None
         self.failed = False
@@ -106,8 +121,8 @@ class _Session:
         writer.write(encode_frame({"jsonrpc": "2.0", **message}))
         await writer.drain()
 
-    async def request(self, method: str, params: dict | None = None):
-        async with asyncio.timeout(self.timeout):
+    async def request(self, method: str, params: dict | None = None, *, timeout: float | None = None):
+        async with asyncio.timeout(self.timeout if timeout is None else timeout):
             self.sequence += 1
             request_id = self.sequence
             await self.send({"id": request_id, "method": method, "params": params})
@@ -138,7 +153,7 @@ class _Session:
         await self.send({"id": message["id"], **response})
 
     async def start(self, factory: TransportFactory) -> None:
-        async with asyncio.timeout(self.timeout):
+        async with asyncio.timeout(self.startup_timeout):
             self.process = await factory(list(self.command))
             await self.request(
                 "initialize",
@@ -152,6 +167,7 @@ class _Session:
                         "textDocument": {"definition": {"linkSupport": True}, "callHierarchy": {}},
                     },
                 },
+                timeout=self.startup_timeout,
             )
             await self.send({"method": "initialized", "params": {}})
 
@@ -252,18 +268,24 @@ class LSPBridge:
         sandbox: SandboxProtocol,
         *,
         primary_languages: Iterable[str] | None = None,
-        timeout: float = 8,
+        timeout: float | None = None,
         transport_factory: TransportFactory | None = None,
     ):
-        if timeout <= 0:
+        if timeout is not None and timeout <= 0:
             raise ValueError("Expected a positive LSP timeout")
         self.sandbox = sandbox
-        self.timeout = timeout
+        self._timeout_override = timeout
+        self.timeout = DEFAULT_TIMEOUT if timeout is None else timeout
         self._factory = transport_factory
         self._primary = self._select(primary_languages) if primary_languages is not None else None
         self._selection_lock = asyncio.Lock()
         self._sessions: dict[tuple[str, ...], _Session] = {}
         self._closed = False
+
+    def _session_timeouts(self, lang: str) -> tuple[float, float]:
+        if self._timeout_override is not None:
+            return self._timeout_override, self._timeout_override
+        return LANGUAGE_TIMEOUTS.get(lang, (DEFAULT_TIMEOUT, DEFAULT_TIMEOUT))
 
     @staticmethod
     def _select(ranked: Iterable[str]) -> set[str]:
@@ -356,7 +378,12 @@ class LSPBridge:
             return None
         session = self._sessions.get(command)
         if session is None:
-            session = self._sessions[command] = _Session(command, self.timeout)
+            startup_timeout, request_timeout = self._session_timeouts(lang)
+            session = self._sessions[command] = _Session(
+                command,
+                timeout=request_timeout,
+                startup_timeout=startup_timeout,
+            )
         try:
             await asyncio.wait_for(session.lock.acquire(), self.timeout)
         except TimeoutError:

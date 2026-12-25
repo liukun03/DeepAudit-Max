@@ -64,7 +64,7 @@ IFS=, read -r -a targets <<< "$platforms"
 
 build_profile() {
     local name=$1 image="qzaudit/sandbox-$1:latest" dockerfile="Dockerfile.$1" target
-    local check='python3 --version; node --version'
+    local check='python3 --version; node --version; opengrep --version'
     local args=(--load --platform "$platforms")
     case "$name" in
         base)

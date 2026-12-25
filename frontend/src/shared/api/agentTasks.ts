@@ -14,6 +14,8 @@ import { EventSourceParserStream } from "eventsource-parser/stream";
 
 export type EngineMode = "standard" | "deep_joern" | "deep_codeql";
 export type AuditProfile = "quick" | "standard" | "deep";
+export type AgentModelRole = "architect" | "hunter" | "critic" | "verifier";
+export type RoleModelOverrides = Partial<Record<AgentModelRole, string>>;
 export type VerificationTier = "tier_a_poc" | "tier_b_script" | "tier_c_static" | "legacy_verified" | "unverified";
 export type CriticVerdict = "accepted" | "downgraded" | "rejected_fp";
 
@@ -231,6 +233,7 @@ export interface CreateAgentTaskRequest {
   prompt_template_id?: string;
   engine_mode?: EngineMode;
   audit_profile?: AuditProfile;
+  role_model_overrides?: RoleModelOverrides | null;
   max_concurrency?: number;
   name?: string;
   description?: string;

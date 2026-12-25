@@ -137,7 +137,7 @@ def _coalesce(slices: list[AuditSlice], *, mixed: bool = False) -> list[AuditSli
 
 
 class RiskWeightedSlicer:
-    def __init__(self, audit_profile: str = "deep", *, max_slices: int | None = None):
+    def __init__(self, *, max_slices: int | None = None):
         if max_slices is not None and max_slices < 0:
             raise ValueError("max_slices must be non-negative")
         self.cap = max_slices

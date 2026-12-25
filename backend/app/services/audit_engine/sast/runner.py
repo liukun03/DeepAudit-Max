@@ -19,6 +19,11 @@ from .normalizer import deduplicate_signals, normalize_report
 
 REPORT_BYTES = 16 * 1024 * 1024
 SCAN_TIMEOUT = 120
+# The sandbox container is capped at 2 CPUs. Semgrep takes both slots while the
+# other scanners share the same budget, so semgrep always runs alone.
+CPU_SLOTS = 2
+SEMGREP_JOBS = 2
+SAST_ENGINES = {"semgrep", "opengrep"}
 SKIP_DIRS = EXCLUDE_DIRS | {"fixtures", "testdata", "tests", "test", "__tests__", "spec", "specs"}
 LOCKFILES = {
     "requirements.txt",
@@ -68,7 +73,7 @@ def check_result(tool: str, result: ExecResult, codes: tuple[int, ...] = (0,)) -
         raise RuntimeError(f"{tool} report exceeded the sandbox output limit")
     if result.exit_code not in codes:
         message = result.stderr.strip()
-        if tool == "semgrep":
+        if tool in SAST_ENGINES:
             try:
                 message = "\n".join(_diagnostics(json.loads(result.stdout))) or message
             except (ValueError, AttributeError):
@@ -79,21 +84,30 @@ def check_result(tool: str, result: ExecResult, codes: tuple[int, ...] = (0,)) -
                 for line in message.splitlines()
                 if line.strip() and not line.strip().startswith(("goroutine ", "/"))
             ]
-            panic_idx = next((i for i, l in enumerate(panic_lines) if "panic:" in l), 0)
+            panic_idx = next((i for i, line in enumerate(panic_lines) if "panic:" in line), 0)
             message = " | ".join(panic_lines[panic_idx : panic_idx + 2])[:300]
         raise RuntimeError(message[:2000] or f"{tool} exited with code {result.exit_code}")
 
 
-async def run_semgrep(
+async def run_sast(
     sandbox: SandboxProtocol,
     configs: list[str],
     *,
     baseline: bool,
+    engine: str = "semgrep",
+    interfile: bool = False,
 ) -> ExecResult:
+    if engine not in SAST_ENGINES:
+        raise ValueError(f"Unsupported SAST engine: {engine}")
     args = []
     for config in configs:
         args.extend(["--config", config])
-    args.extend(["--json", "--metrics=off", "--no-git-ignore", "--jobs=1", "--no-rewrite-rule-ids"])
+    args.extend([
+        "--json",
+        "--no-git-ignore",
+        f"--jobs={SEMGREP_JOBS}",
+        "--no-rewrite-rule-ids",
+    ])
     if baseline:
         args.append("--quiet")
         for name in sorted(SKIP_DIRS | {"*.min.js"}):
@@ -105,10 +119,26 @@ async def run_semgrep(
         "workdir": "/work",
         "env": {"SEMGREP_ENABLE_VERSION_CHECK": "0"},
     }
-    result = await sandbox.exec(["semgrep", "--experimental", *args], **options)
+    if engine == "opengrep":
+        command = ["opengrep", "scan"]
+        if interfile:
+            command.append("--enable-interfile")
+        return await sandbox.exec([*command, *args], **options)
+    # Semgrep CE keeps --metrics=off and still uses the experimental flag on older builds.
+    semgrep_args = ["--metrics=off", *args]
+    result = await sandbox.exec(["semgrep", "--experimental", *semgrep_args], **options)
     if baseline and result.exit_code and not result.timed_out:
-        result = await sandbox.exec(["semgrep", *args], **options)
+        result = await sandbox.exec(["semgrep", *semgrep_args], **options)
     return result
+
+
+async def run_semgrep(
+    sandbox: SandboxProtocol,
+    configs: list[str],
+    *,
+    baseline: bool,
+) -> ExecResult:
+    return await run_sast(sandbox, configs, baseline=baseline, engine="semgrep")
 
 
 class _Skip(Exception):
@@ -116,9 +146,20 @@ class _Skip(Exception):
 
 
 class BaselineSastRunner:
-    def __init__(self, sandbox: SandboxProtocol):
+    def __init__(
+        self,
+        sandbox: SandboxProtocol,
+        *,
+        engine: str = "semgrep",
+        interfile: bool = False,
+    ):
+        engine = engine.strip().lower()
+        if engine not in SAST_ENGINES:
+            raise ValueError(f"Unsupported SAST engine: {engine}")
         self.sandbox = sandbox
-        self._slots = asyncio.Semaphore(2)
+        self.engine = engine
+        self.interfile = bool(interfile)
+        self._slots = asyncio.Semaphore(CPU_SLOTS)
         self._gitleaks = asyncio.Lock()
 
     async def _inventory(self):
@@ -133,18 +174,28 @@ class BaselineSastRunner:
                 lockfiles.append(file.as_posix())
         return languages, sorted(lockfiles)
 
-    async def _semgrep(self, languages: set[str]):
+    async def _sast(self, languages: set[str], engine: str):
         listing = await self.sandbox.exec(
             ["find", "/opt/rules/semgrep", "-mindepth", "1", "-maxdepth", "1", "-type", "d"]
         )
         if listing.exit_code:
             raise _Skip("Offline Semgrep rule directory unavailable")
+        # semgrep-rules keeps many shared JavaScript/TypeScript rules under javascript/.
+        wanted = set(languages)
+        if "typescript" in wanted:
+            wanted.add("javascript")
         dirs = sorted(
-            path for path in listing.stdout.splitlines() if PurePosixPath(path).name in languages
+            path for path in listing.stdout.splitlines() if PurePosixPath(path).name in wanted
         )
         if not dirs:
             raise _Skip("No bundled Semgrep rules for the detected languages")
-        return await run_semgrep(self.sandbox, dirs, baseline=True)
+        return await run_sast(
+            self.sandbox,
+            dirs,
+            baseline=True,
+            engine=engine,
+            interfile=self.interfile,
+        )
 
     async def _scan(self, tool: str, languages: set[str], lockfiles: list[str]):
         required = TOOL_LANGUAGES.get(tool)
@@ -157,8 +208,8 @@ class BaselineSastRunner:
             if installed.exit_code:
                 raise _Skip(f"{tool} is unavailable in this sandbox image")
         options = {"timeout": SCAN_TIMEOUT, "max_output_bytes": REPORT_BYTES}
-        if tool == "semgrep":
-            result = await self._semgrep(languages)
+        if tool in SAST_ENGINES:
+            result = await self._sast(languages, tool)
         elif tool == "gitleaks":
             async with self._gitleaks:
                 await self.sandbox.write_work_file("gitleaks.json", "[]")
@@ -248,7 +299,7 @@ class BaselineSastRunner:
                 **options,
             )
         # Bandit, OSV, Gosec and PHPStan use exit 1 for a completed scan with findings.
-        check_result(tool, result, (0,) if tool in {"semgrep", "cppcheck"} else (0, 1))
+        check_result(tool, result, (0,) if tool in {*SAST_ENGINES, "cppcheck"} else (0, 1))
         if tool == "cppcheck":
             return normalize_report(tool, result.stderr), []
         data = json.loads(result.stdout)
@@ -267,8 +318,20 @@ class BaselineSastRunner:
         if "tsx" in detected:
             detected.add("typescript")
 
+        sast_tool = self.engine
+        if sast_tool == "opengrep":
+            installed = await self.sandbox.exec(["sh", "-c", 'command -v "$1"', "sh", "opengrep"])
+            if installed.exit_code or installed.timed_out:
+                report.tools_skipped["opengrep"] = (
+                    "opengrep is unavailable in this sandbox image; falling back to semgrep"
+                )
+                sast_tool = "semgrep"
+
         async def scan(tool: str):
-            async with self._slots:
+            weight = SEMGREP_JOBS if tool in SAST_ENGINES else 1
+            for _ in range(weight):
+                await self._slots.acquire()
+            try:
                 try:
                     signals, errors = await self._scan(tool, detected, lockfiles)
                 except _Skip as exc:
@@ -288,9 +351,12 @@ class BaselineSastRunner:
                     )
                     report.errors.extend(f"{tool}: {msg}" for msg in errors)
                 report.tools_executed.append(tool)
+            finally:
+                for _ in range(weight):
+                    self._slots.release()
 
         await asyncio.gather(
-            *(scan(tool) for tool in ("semgrep", "gitleaks", "osv-scanner", *TOOL_LANGUAGES))
+            *(scan(tool) for tool in (sast_tool, "gitleaks", "osv-scanner", *TOOL_LANGUAGES))
         )
         report.signals = deduplicate_signals(report.signals)
         report.tools_executed.sort()

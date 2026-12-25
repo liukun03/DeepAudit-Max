@@ -6,7 +6,8 @@
 
 | 工具 | 位置 | 在审计中的用途与条件 |
 | :--- | :--- | :--- |
-| Semgrep | `base` | 按语言加载镜像内 `/opt/rules/semgrep` 的安全规则，离线生成有源码位置的信号。 |
+| Opengrep | `base` | 默认启用的 SAST 引擎（`SAST_ENGINE=opengrep`），与 Semgrep 规则兼容；`SAST_INTERFILE=true` 可开启 `interfile` 规则的跨文件 taint 分析。旧镜像缺少该二进制时会自动回退 Semgrep。 |
+| Semgrep | `base` | 与 Opengrep 共用镜像内 `/opt/rules/semgrep` 规则集；可通过 `SAST_ENGINE=semgrep` 回退，或作为旧镜像缺省备份。 |
 | Bandit | `base` | 发现 Python 源文件时运行 Python 静态安全检查。 |
 | Gitleaks | `base` | 检查工作区中的凭据痕迹，报告中的匹配值会脱敏。 |
 | OSV-Scanner | `base` | 对支持的依赖清单或锁文件执行离线检查。需要相应生态的离线漏洞数据库，数据缺失时会记录跳过原因。 |
@@ -17,7 +18,7 @@
 
 ```bash
 bash docker/sandbox/build.sh base
-docker run --rm --network none qzaudit/sandbox-base:latest sh -ec 'semgrep --version && bandit --version && gitleaks version && osv-scanner --version && ast-grep --version && rg --version'
+docker run --rm --network none qzaudit/sandbox-base:latest sh -ec 'semgrep --version && opengrep --version && bandit --version && gitleaks version && osv-scanner --version && ast-grep --version && rg --version'
 ```
 
 Java / Kotlin / Go 项目按需执行 `bash docker/sandbox/build.sh jvm-go`。C / C++ / Rust 项目使用 `bash docker/sandbox/build.sh native`。构建时下载依赖与规则，实际任务使用本地镜像。[镜像路由表](DEPLOYMENT.md#模块化沙箱镜像)、[扫描器实现](../backend/app/services/audit_engine/sast/runner.py)

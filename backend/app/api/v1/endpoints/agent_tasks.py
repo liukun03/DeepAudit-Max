@@ -117,6 +117,23 @@ _VALID_FINDING_STATUSES = {
 # ============ Schemas ============
 
 
+class RoleModelOverrides(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    architect: str | None = None
+    hunter: str | None = None
+    critic: str | None = None
+    verifier: str | None = None
+
+    @field_validator("architect", "hunter", "critic", "verifier", mode="before")
+    @classmethod
+    def clean_model(cls, value):
+        if value is None:
+            return None
+        model = str(value).strip()
+        return model or None
+
+
 class AgentTaskCreate(BaseModel):
     project_id: str = Field(..., description="项目 ID")
     name: str | None = Field(None, description="任务名称")
@@ -124,6 +141,7 @@ class AgentTaskCreate(BaseModel):
     analysis_mode: Literal["agent_audit", "file_scan"] = AnalysisMode.AGENT_AUDIT
     engine_mode: Literal["standard", "deep_joern", "deep_codeql"] = EngineMode.STANDARD
     audit_profile: Literal["quick", "standard", "deep"] | None = AuditProfile.DEEP
+    role_model_overrides: RoleModelOverrides | None = None
     max_concurrency: int = Field(6, ge=1, le=16)
     audit_scope: dict[str, Any] | None = None
     target_vulnerabilities: list[str] | None = None
@@ -171,6 +189,7 @@ class AgentTaskResponse(BaseModel):
     engine_version: str = "v2"
     engine_mode: str = EngineMode.STANDARD
     audit_profile: str = AuditProfile.STANDARD
+    role_model_overrides: dict[str, str] = Field(default_factory=dict)
     max_concurrency: int = 6
     token_budget: int | None = None
     timeout_seconds: int | None = None
@@ -722,6 +741,16 @@ async def create_agent_task(
         resolved_llm_config_id = default_profile.id if default_profile else None
 
     is_file_scan = request.analysis_mode == AnalysisMode.FILE_SCAN
+    role_model_overrides = (
+        {
+            role: model
+            for role, model in (request.role_model_overrides.model_dump().items()
+                                if request.role_model_overrides is not None else ())
+            if model
+        }
+        if not is_file_scan
+        else {}
+    )
     task = AgentTask(
         id=str(uuid4()),
         project_id=project.id,
@@ -736,6 +765,9 @@ async def create_agent_task(
         engine_version="v2",
         engine_mode="standard" if is_file_scan else request.engine_mode,
         audit_profile=AuditProfile.QUICK if is_file_scan else request.audit_profile,
+        agent_config=(
+            {"role_model_overrides": role_model_overrides} if role_model_overrides else None
+        ),
         max_concurrency=request.max_concurrency,
         audit_scope=request.audit_scope,
         target_vulnerabilities=request.target_vulnerabilities,

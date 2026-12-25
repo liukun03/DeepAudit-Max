@@ -7,7 +7,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import docker
 import pytest
+from docker.errors import DockerException, ImageNotFound
+
 from app.services.audit_engine.blackboard import AuditBlackboard
 from app.services.audit_engine.blackboard.models import SastSignal
 from app.services.audit_engine.intelligence import (
@@ -16,7 +19,12 @@ from app.services.audit_engine.intelligence import (
     LSPBridge,
     SandboxSearchEngine,
 )
-from app.services.audit_engine.intelligence.lsp_bridge import COMMANDS, encode_frame, read_frame
+from app.services.audit_engine.intelligence.lsp_bridge import (
+    COMMANDS,
+    _Session,
+    encode_frame,
+    read_frame,
+)
 from app.services.audit_engine.sandbox import (
     ExecResult,
     PersistentSandbox,
@@ -30,10 +38,8 @@ from app.services.audit_engine.sast import (
     deduplicate_signals,
     normalize_report,
 )
+from app.services.audit_engine.sast.runner import run_sast
 from app.services.audit_engine.tools.source import CodeSearchTool
-from docker.errors import DockerException, ImageNotFound
-
-import docker
 
 GOLDEN = Path(__file__).resolve().parents[2] / "eval/fixtures/golden_v1"
 PYTHON = "py_flask_sqli_chain"
@@ -457,6 +463,36 @@ async def test_lsp_cache_methods_language_budget_and_shutdown():
         assert peer.returncode == 0
 
 
+async def test_lsp_language_timeouts_use_cold_start_budget():
+    bridge = LSPBridge(memory_sandbox(), primary_languages=["java", "python"])
+    assert bridge._session_timeouts("java") == (25.0, 8.0)
+    assert bridge._session_timeouts("c") == (15.0, 8.0)
+    assert bridge._session_timeouts("cpp") == (15.0, 8.0)
+    assert bridge._session_timeouts("python") == (8.0, 8.0)
+    override = LSPBridge(memory_sandbox(), timeout=0.05)
+    assert override._session_timeouts("java") == (0.05, 0.05)
+    with pytest.raises(ValueError):
+        LSPBridge(memory_sandbox(), timeout=0)
+
+
+async def test_lsp_initialize_uses_startup_timeout_not_request_timeout():
+    class DelayedInitializePeer(Peer):
+        def write(self, frame):
+            if b'"method":"initialize"' in frame:
+                asyncio.get_running_loop().call_later(0.12, super().write, frame)
+            else:
+                super().write(frame)
+
+    peer = DelayedInitializePeer()
+
+    async def factory(command):
+        return peer
+
+    session = _Session(("basedpyright-langserver", "--stdio"), timeout=0.05, startup_timeout=0.3)
+    await session.start(factory)
+    assert any(m.get("method") == "initialize" for m in peer.messages)
+
+
 @pytest.mark.parametrize("failure", ["missing", "timeout", "eof"])
 async def test_lsp_unavailable_is_cached(failure):
     peer = Peer(stall="textDocument/definition")
@@ -505,9 +541,10 @@ async def test_service_fallback_numbered_reads_and_confinement(tmp_path):
 async def test_optional_tools_offline_database_fallback_and_concurrency():
     active = peak = 0
     calls = []
+    semgrep_overlaps = False
 
     async def execute(cmd, **kwargs):
-        nonlocal active, peak
+        nonlocal active, peak, semgrep_overlaps
         calls.append(cmd)
         active += 1
         peak = max(active, peak)
@@ -525,10 +562,13 @@ async def test_optional_tools_offline_database_fallback_and_concurrency():
                     code=127, stderr="no offline version of the OSV database is available"
                 )
             if cmd[0] == "semgrep":
+                if active > 1:
+                    semgrep_overlaps = True
+                assert "--jobs=2" in cmd
                 if "--experimental" in cmd:
                     return execution(code=2, stderr="Unsupported option")
                 return execution('{"results": [], "errors": []}')
-            assert cmd[0] == "gitleaks"
+            assert cmd[0] == "gitleaks" and cmd[1] == "detect" and "--no-git" in cmd
             return execution()
         finally:
             active -= 1
@@ -541,7 +581,156 @@ async def test_optional_tools_offline_database_fallback_and_concurrency():
     assert set(report.tools_skipped) == {"osv-scanner", "gosec", "phpstan", "cppcheck", "bandit"}
     assert "database" in report.tools_skipped["osv-scanner"]
     assert peak == 2 and len([c for c in calls if c[0] == "semgrep"]) == 2
+    assert not semgrep_overlaps
     assert {c[-1] for c in calls if c[0] == "sh"} == {"gosec", "phpstan", "cppcheck"}
+
+
+async def test_opengrep_engine_flags_and_normalization():
+    calls = []
+    payload = {
+        "results": [
+            {
+                "check_id": "opengrep-rule",
+                "path": "/workspace/src/a.go",
+                "start": {"line": 3},
+                "end": {"line": 4},
+                "extra": {
+                    "message": "tainted query",
+                    "severity": "ERROR",
+                    "lines": "db.Query(sql)",
+                    "metadata": {"cwe": ["CWE-89: SQL Injection"]},
+                },
+            }
+        ],
+        "errors": [],
+    }
+
+    async def execute(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[0] == "rg":
+            return execution("src/a.go\0")
+        if cmd[0] == "find":
+            return execution("/opt/rules/semgrep/go\n")
+        if cmd[0] == "sh":
+            if cmd[-1] == "opengrep":
+                return execution("/usr/local/bin/opengrep\n")
+            return execution(code=1)
+        if cmd[0] == "opengrep":
+            return execution(json.dumps(payload))
+        if cmd[0] == "gitleaks":
+            return execution()
+        raise AssertionError(cmd)
+
+    sandbox = AsyncMock()
+    sandbox.exec.side_effect = execute
+    sandbox.read_work_file.return_value = b"[]"
+    report = await BaselineSastRunner(sandbox, engine="opengrep", interfile=True).run()
+    assert report.errors == [] and report.tools_executed == ["gitleaks", "opengrep"]
+    assert len(report.signals) == 1
+    signal = report.signals[0]
+    assert signal.tool_name == "opengrep" and signal.cwe_id == "CWE-89"
+    assert signal.line_start == 3 and signal.line_end == 4
+    cmd = next(c for c in calls if c[0] == "opengrep")
+    assert cmd[:3] == ["opengrep", "scan", "--enable-interfile"]
+    assert "--metrics=off" not in cmd and "--experimental" not in cmd and "--jobs=2" in cmd
+    assert "--config" in cmd and "/opt/rules/semgrep/go" in cmd
+
+
+async def test_opengrep_missing_falls_back_to_semgrep():
+    calls = []
+
+    async def execute(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[0] == "rg":
+            return execution("src/a.go\0")
+        if cmd[0] == "find":
+            return execution("/opt/rules/semgrep/go\n")
+        if cmd[0] == "sh":
+            return execution(code=1)
+        if cmd[0] == "semgrep":
+            if "--experimental" in cmd:
+                return execution(code=2, stderr="Unsupported option")
+            return execution(
+                json.dumps(
+                    {
+                        "results": [
+                            {
+                                "check_id": "fallback-rule",
+                                "path": "/workspace/src/a.go",
+                                "start": {"line": 1},
+                                "end": {"line": 1},
+                                "extra": {
+                                    "message": "fallback",
+                                    "severity": "WARNING",
+                                    "lines": "x",
+                                    "metadata": {"cwe": "CWE-798"},
+                                },
+                            }
+                        ],
+                        "errors": [],
+                    }
+                )
+            )
+        if cmd[0] == "gitleaks":
+            return execution()
+        raise AssertionError(cmd)
+
+    sandbox = AsyncMock()
+    sandbox.exec.side_effect = execute
+    sandbox.read_work_file.return_value = b"[]"
+    report = await BaselineSastRunner(sandbox, engine="opengrep").run()
+    assert "unavailable" in report.tools_skipped["opengrep"]
+    assert report.tools_executed == ["gitleaks", "semgrep"]
+    assert any(s.tool_name == "semgrep" for s in report.signals)
+    assert not any(c[0] == "opengrep" for c in calls)
+
+
+async def test_typescript_repo_loads_shared_javascript_rules():
+    calls = []
+
+    async def execute(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[0] == "rg":
+            return execution("src/a.ts\0")
+        if cmd[0] == "find":
+            return execution("/opt/rules/semgrep/javascript\n/opt/rules/semgrep/typescript\n")
+        if cmd[0] == "sh" and cmd[-1] == "opengrep":
+            return execution("/usr/local/bin/opengrep\n")
+        if cmd[0] == "opengrep":
+            return execution('{"results": [], "errors": []}')
+        if cmd[0] == "gitleaks":
+            return execution()
+        return execution(code=1)
+
+    sandbox = AsyncMock()
+    sandbox.exec.side_effect = execute
+    sandbox.read_work_file.return_value = b"[]"
+    report = await BaselineSastRunner(sandbox, engine="opengrep").run()
+    assert report.errors == []
+    opengrep_cmd = next(c for c in calls if c[0] == "opengrep")
+    configs = [
+        opengrep_cmd[i + 1]
+        for i, arg in enumerate(opengrep_cmd)
+        if arg == "--config"
+    ]
+    assert configs == [
+        "/opt/rules/semgrep/javascript",
+        "/opt/rules/semgrep/typescript",
+    ]
+
+
+async def test_sast_flag_matrix():
+    sandbox = AsyncMock()
+    sandbox.exec.return_value = execution('{"results": [], "errors": []}')
+    await run_sast(sandbox, ["/cfg"], baseline=True, engine="opengrep", interfile=False)
+    opengrep_cmd = sandbox.exec.await_args.args[0]
+    assert opengrep_cmd[:2] == ["opengrep", "scan"]
+    assert "--enable-interfile" not in opengrep_cmd and "--metrics=off" not in opengrep_cmd
+    await run_sast(sandbox, ["/cfg"], baseline=True, engine="semgrep")
+    semgrep_cmd = sandbox.exec.await_args.args[0]
+    assert semgrep_cmd[:3] == ["semgrep", "--experimental", "--metrics=off"]
+    with pytest.raises(ValueError):
+        BaselineSastRunner(sandbox, engine="invalid")
 
 
 @pytest.fixture(scope="module")
@@ -640,6 +829,24 @@ async def test_docker_offline_baseline(sandbox):
         s.file_path == TARGET and s.cwe_id == "CWE-89" and 17 <= s.line_start <= 22
         for s in report.signals
     ), report.signals
+
+
+@pytest.mark.parametrize("sandbox", ["php_deser_chain"], indirect=True)
+async def test_docker_opengrep_offline_baseline(sandbox):
+    report = await BaselineSastRunner(sandbox, engine="opengrep", interfile=True).run()
+    assert report.errors == []
+    assert "opengrep" in report.tools_executed and "semgrep" not in report.tools_executed
+    assert "opengrep" not in report.tools_skipped
+    opengrep_signals = [s for s in report.signals if s.tool_name == "opengrep"]
+    assert opengrep_signals
+    assert any(
+        s.rule_id == "unserialize-use"
+        and s.file_path == "Helpers/SessionStore.php"
+        and s.line_start == 9
+        and s.cwe_id == "CWE-502"
+        for s in opengrep_signals
+    ), opengrep_signals
+    assert any(s.snippet and s.snippet != "requires login" for s in opengrep_signals)
 
 
 async def test_docker_lsp_timeout_reaps_remote_server_and_worker(sandbox, monkeypatch):

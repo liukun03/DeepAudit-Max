@@ -9,7 +9,7 @@ import os
 import re
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from functools import partial
 from typing import Any
 
@@ -86,6 +86,15 @@ class LLMService:
                     raise
                 self._owned_adapter = LLMFactory.create_adapter(config)
         return self._owned_adapter
+
+    def with_model(self, model: str):
+        """Clone this service with another model while keeping endpoint and auth settings."""
+        clone = LLMService(user_config=self._user_config)
+        clone._config = replace(self.config, model=model.strip())
+        # A default factory is bound to this instance; a custom factory is shared intentionally.
+        if getattr(self.adapter_factory, "__self__", None) is not self:
+            clone.adapter_factory = self.adapter_factory
+        return clone
 
     async def close(self) -> None:
         if self._owned_adapter is not None:
@@ -1096,9 +1105,10 @@ Please analyze the following code:
         rules = None
 
         if db_session:
-            from app.models.prompt_template import PromptTemplate
             from sqlalchemy.future import select
             from sqlalchemy.orm import selectinload
+
+            from app.models.prompt_template import PromptTemplate
 
             # 获取提示词模板
             if prompt_template_id:

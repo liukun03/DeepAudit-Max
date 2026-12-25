@@ -7,6 +7,8 @@ from pathlib import Path, PurePosixPath
 from unittest.mock import AsyncMock
 
 import pytest
+from docker.errors import DockerException
+
 from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
 from app.services.audit_engine.agents import orchestrator, prompts
 from app.services.audit_engine.agents.budget import AuditGateway, AuditTokenBudget
@@ -21,7 +23,6 @@ from app.services.audit_engine.sast.normalizer import make_signal
 from app.services.audit_engine.sast.runner import BaselineScanReport
 from app.services.llm import LLMConfig, LLMProvider, LLMService
 from app.services.llm.tokenizer import TokenEstimator
-from docker.errors import DockerException
 from eval import runner
 from eval.schema import RunConfig, Usage
 
@@ -483,8 +484,6 @@ async def test_full_repository_with_optional_slice_cap_and_bounded_workers(tmp_p
         index.build()
         slices = RiskWeightedSlicer().plan(index, [])
         assert len(slices) == 50 and all(s.status == "pending" for s in slices)
-        for profile in ("quick", "standard", "deep"):
-            assert RiskWeightedSlicer(profile).plan(index, []) == slices
         capped = RiskWeightedSlicer(max_slices=4).plan(index, [])
         assert [s.slice_id for s in capped] == [s.slice_id for s in slices]
         assert [s.status for s in capped] == ["pending"] * 4 + ["skipped_budget"] * 46
@@ -551,7 +550,7 @@ def test_coalescing_preserves_architect_chains_and_nearest_siblings(tmp_path):
     signals = [make_signal("semgrep", "boundary", path, 1, 1, "Review", "high") for path in files]
     with CodeIndex(tmp_path) as index:
         stats = index.build()
-        slicer = RiskWeightedSlicer("quick")
+        slicer = RiskWeightedSlicer()
         slices = slicer.plan(index, [*signals, signals[0]], [proposal, duplicate])
         assert slices == slicer.plan(index, reversed(signals), [duplicate, proposal])
         entries = {
@@ -966,19 +965,19 @@ async def test_iteration_retry_grants_four_turns_and_requests_submission():
         if system == prompts.ARCHITECT_SYSTEM_PROMPT:
             return [plan()]
         turns.append(turn)
-        if turn == 47:
+        if turn == 21:
             assert "Only 3 iterations remain" in messages[-1]["content"]
-        if turn == 50:
+        if turn == 24:
             assert "evidence already gathered" in messages[-1]["content"]
         return [tool("read_code", file_path=DB, start_line=turn + 1, end_line=turn + 1)]
 
     result = await run_standalone_audit(
         AuditPipelineConfig(
-            project_root=FIXTURE, target_files=[DB], audit_profile="standard", use_sandbox=False
+            project_root=FIXTURE, target_files=[DB], audit_profile="deep", use_sandbox=False
         ),
         ScriptedLLM(script),
     )
-    assert turns == list(range(54))
+    assert turns == list(range(28))
     assert result.status == "partial" and result.agent_nodes[-1].status == "max_iterations"
 
 
@@ -1618,3 +1617,46 @@ async def test_quick_profile_caps_slices_iterations_and_skips_verification(tmp_p
     assert orchestrator._iterations(50) == 20
     assert orchestrator._iterations(40) == 15
     assert orchestrator._iterations(900) == 450
+
+
+async def test_profile_iteration_budgets_and_role_model_routing(tmp_path):
+    small_p2 = AuditSlice(
+        slice_id="small",
+        slice_type="entrypoint_module",
+        title="Small P2",
+        priority="P2",
+        target_files=["a.py", "b.py", "c.py"],
+        signal_ids=[],
+    )
+    large_p1 = AuditSlice(
+        slice_id="large",
+        slice_type="entrypoint_module",
+        title="Large P1",
+        priority="P1",
+        target_files=[f"f{i}.py" for i in range(4)],
+        signal_ids=[],
+    )
+    standard_config = AuditPipelineConfig(
+        project_root=tmp_path,
+        audit_profile="standard",
+        role_model_overrides={"critic": "cheap-critic", "verifier": " cheap-verifier "},
+    )
+    standard = orchestrator.AuditOrchestrator(
+        standard_config, ScriptedLLM(lambda *_: [])
+    )
+    assert standard._hunter_iterations(small_p2) == 24
+    assert standard._hunter_iterations(large_p1) == 30
+    assert standard._verifier_iterations(sandbox_dynamic=False) == 12
+    assert standard._verifier_iterations(sandbox_dynamic=True) == 40
+    assert standard.gateway.for_role(ModelRole.CRITIC).config.model == "cheap-critic"
+    assert standard.gateway.for_role(ModelRole.VERIFIER).config.model == "cheap-verifier"
+    assert standard.gateway.for_role(ModelRole.HUNTER).config.model == "gpt-4"
+
+    deep = orchestrator.AuditOrchestrator(
+        AuditPipelineConfig(project_root=tmp_path, audit_profile="deep"),
+        ScriptedLLM(lambda *_: []),
+    )
+    assert deep._hunter_iterations(small_p2) == 24
+    assert deep._hunter_iterations(large_p1) == 50
+    with pytest.raises(ValueError, match="Unsupported model role"):
+        AuditPipelineConfig(project_root=tmp_path, role_model_overrides={"reviewer": "model"})

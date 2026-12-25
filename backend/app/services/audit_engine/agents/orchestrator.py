@@ -15,10 +15,12 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import Literal
 
+from docker.errors import DockerException
+
+from app.core.config import settings
 from app.services.llm import LLMService
 from app.services.llm.types import FatalLLMError
 from app.utils.async_utils import prepare_in_thread
-from docker.errors import DockerException
 
 from ..blackboard import AuditBlackboard, AuditSlice, CustomTaintSpec, HardGateValidator, SastSignal
 from ..blackboard.artifacts import MAX_INLINE_CHARS, MAX_INLINE_LINES
@@ -120,6 +122,7 @@ class AuditOrchestrator:
         config: AuditPipelineConfig,
         llm_service: LLMService,
         *,
+        role_llm_services: dict[ModelRole, LLMService] | None = None,
         event_bus: TaskEventBus | None = None,
         cancel_event: asyncio.Event | None = None,
         on_state_sync: StateSync | None = None,
@@ -142,10 +145,22 @@ class AuditOrchestrator:
         self.baseline_completed = False
         self.architect_completed = False
         self.budget = AuditTokenBudget(config.token_budget or None)
-        self.gateway = AuditGateway(llm_service, self.budget)
+        self._owned_role_services: list[LLMService] = []
+        role_overrides: dict[ModelRole, LLMService] = {}
+        for role, service in (role_llm_services or {}).items():
+            role_overrides[ModelRole(role)] = service
+        for role_name, model in config.role_model_overrides.items():
+            role = ModelRole(role_name)
+            if role in role_overrides:
+                continue
+            clone = llm_service.with_model(model)
+            role_overrides[role] = clone
+            self._owned_role_services.append(clone)
+        self.gateway = AuditGateway(
+            llm_service, self.budget, role_overrides=role_overrides or None
+        )
         self.slots = asyncio.Semaphore(config.max_concurrency)
         self.slicer = RiskWeightedSlicer(
-            config.audit_profile,
             max_slices=6 if config.audit_profile == "quick" else None,
         )
         self.hard_gate = HardGateValidator(self.root)
@@ -178,6 +193,21 @@ class AuditOrchestrator:
         if not self._quick_profile:
             return default
         return max(4, min(default, {30: 12, 40: 15, 50: 20}.get(default, default // 2)))
+
+    def _hunter_iterations(self, slice_: AuditSlice) -> int:
+        if self._quick_profile:
+            return self._iterations(50)
+        small_p2 = (
+            slice_.priority == "P2"
+            and len(slice_.target_files) <= 3
+            and len(slice_.signal_ids) < 12
+        )
+        if small_p2:
+            return 24
+        return 30 if self.config.audit_profile == "standard" else 50
+
+    def _verifier_iterations(self, *, sandbox_dynamic: bool) -> int:
+        return self._iterations(40 if sandbox_dynamic else 12)
 
     async def _event(self, kind, message, **payload):
         await self.bus.publish(
@@ -456,7 +486,11 @@ class AuditOrchestrator:
         await self._save_orchestrator_checkpoint("phase", "baseline_complete")
 
     async def _baseline_scans(self, languages):
-        baseline = await BaselineSastRunner(self.sandbox).run(languages)
+        baseline = await BaselineSastRunner(
+            self.sandbox,
+            engine=settings.SAST_ENGINE,
+            interfile=settings.SAST_INTERFILE,
+        ).run(languages)
         self.repo_stats["baseline_sast"] = {
             "tools_executed": baseline.tools_executed,
             "tools_skipped": baseline.tools_skipped,
@@ -999,7 +1033,7 @@ class AuditOrchestrator:
                 task,
                 parent=parent,
                 slice_=slice_,
-                iterations=self._iterations(50),
+                iterations=self._hunter_iterations(slice_),
                 resume_checkpoint=self.slice_checkpoints.get(slice_.slice_id),
             )
 
@@ -1092,7 +1126,7 @@ class AuditOrchestrator:
                     VERIFIER_SYSTEM_PROMPT,
                     task,
                     finding_ids=ids,
-                    iterations=self._iterations(40),
+                    iterations=self._verifier_iterations(sandbox_dynamic=sandbox_dynamic),
                     resume_checkpoint=checkpoint,
                 )
             else:
@@ -1288,4 +1322,9 @@ class AuditOrchestrator:
                             },
                         )
                     )
+                for service in self._owned_role_services:
+                    try:
+                        await service.close()
+                    except Exception:
+                        pass
         return result

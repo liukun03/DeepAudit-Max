@@ -163,7 +163,11 @@ function Configuration({ projects: available, loading, close, createStaticTask }
           <Label htmlFor="agent-model-config-select" className="block font-mono text-xs font-bold uppercase text-muted-foreground">
             {translate("system:selectModelConfig")}
           </Label>
-          <Select value={selectedLLMConfigId} onValueChange={setSelectedLLMConfigId} disabled={loading || saving || llmConfigs.length === 0}>
+          <Select
+            value={selectedLLMConfigId}
+            onValueChange={setSelectedLLMConfigId}
+            disabled={loading || saving || llmConfigs.length === 0}
+          >
             <SelectTrigger id="agent-model-config-select" aria-label={translate("system:selectModelConfig")} className="h-10 cyber-input font-mono text-sm">
               <SelectValue placeholder={translate(llmConfigs.length ? "system:selectModelConfig" : "system:noEnabledModelConfigs")} />
             </SelectTrigger>
