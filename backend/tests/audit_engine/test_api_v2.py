@@ -21,9 +21,11 @@ from app.db.base import Base
 from app.db.session import get_db
 from app.models.agent_task import (
     AgentCheckpoint,
+    AgentContextArtifact,
     AgentEvent,
     AgentFinding,
     AgentTask,
+    AgentTaskRun,
     AgentTaskStatus,
     AgentTreeNode,
     AnalysisMode,
@@ -256,6 +258,18 @@ async def test_v2_task_delete_removes_all_child_records_and_requires_mutation_pe
                     note_key="note-1",
                     payload={"summary": "delete me"},
                 ),
+                AgentTaskRun(
+                    id="run-delete-me",
+                    task_id=task_id,
+                    status="cancelled",
+                    outcome="cancelled",
+                ),
+                AgentContextArtifact(
+                    id="artifact-delete-me",
+                    task_id=task_id,
+                    content_hash="0" * 64,
+                    content="delete me",
+                ),
             ]
         )
         await db.commit()
@@ -284,6 +298,8 @@ async def test_v2_task_delete_removes_all_child_records_and_requires_mutation_pe
             AuditSliceRecord,
             AuditSastSignal,
             AuditBlackboardNote,
+            AgentTaskRun,
+            AgentContextArtifact,
         ):
             count = (
                 await db.execute(

@@ -31,6 +31,7 @@ export interface InstantAnalysisHistoryPage {
   total: number;
   analyzingCount: number;
   queuedCount: number;
+  nonDeletableCount: number;
 }
 
 export const api = {
@@ -156,6 +157,7 @@ export const api = {
       total: readCount('x-total-count', data.length),
       analyzingCount: readCount('x-analyzing-count', 0),
       queuedCount: readCount('x-queued-count', 0),
+      nonDeletableCount: readCount('x-non-deletable-count', 0),
     };
   },
 
