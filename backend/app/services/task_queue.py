@@ -12,11 +12,13 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.agent_task import AgentTask, AgentTaskRun, AgentTaskStatus
 from app.models.analysis import InstantAnalysis
 from app.models.task_job import TaskJob, TaskJobKind, TaskJobStatus
+from app.services.system_settings import get_instant_analysis_max_concurrent_per_profile
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +43,7 @@ def enqueue_job(
     payload: dict | None = None,
     priority: int = 0,
     available_at: datetime | None = None,
+    resource_key: str | None = None,
 ) -> TaskJob:
     """Add a job in the caller's transaction so task state and queue agree on commit."""
     job = TaskJob(
@@ -50,6 +53,7 @@ def enqueue_job(
         priority=priority,
         status=TaskJobStatus.QUEUED,
         available_at=available_at or datetime.now(UTC),
+        resource_key=resource_key,
     )
     db.add(job)
     return job
@@ -73,9 +77,29 @@ async def cancel_queued_jobs(db: AsyncSession, task_id: str) -> int:
             status=TaskJobStatus.CANCELLED,
             finished_at=datetime.now(UTC),
             last_error="cancelled before execution",
+            resource_slot=None,
         )
     )
     return int(result.rowcount or 0)
+
+
+async def _next_free_resource_slot(db: AsyncSession, resource_key: str, limit: int) -> int | None:
+    rows = (
+        await db.scalars(
+            select(TaskJob.resource_slot).where(
+                TaskJob.status == TaskJobStatus.RUNNING,
+                TaskJob.resource_key == resource_key,
+            )
+        )
+    ).all()
+    running_count = len(rows)
+    if running_count >= limit:
+        return None
+    occupied = {int(slot) for slot in rows if slot is not None}
+    for slot in range(1, limit + 1):
+        if slot not in occupied:
+            return slot
+    return None
 
 
 async def claim_next_job(
@@ -96,37 +120,61 @@ async def claim_next_job(
         return None
     async with session_factory() as db:
         dialect = db.get_bind().dialect.name
-        conditions = [TaskJob.status == TaskJobStatus.QUEUED, TaskJob.available_at <= now]
-        if allowed_kinds is not None:
-            conditions.append(TaskJob.kind.in_(allowed_kinds))
-        stmt = (
-            select(TaskJob)
-            .where(*conditions)
-            .order_by(TaskJob.priority.desc(), TaskJob.created_at, TaskJob.id)
-            .limit(5)
-        )
-        if dialect == "postgresql":
-            stmt = stmt.with_for_update(skip_locked=True)
-        candidates = (await db.scalars(stmt)).all()
-        for candidate in candidates:
-            claimed = await db.execute(
-                update(TaskJob)
-                .where(
-                    TaskJob.id == candidate.id,
-                    TaskJob.status == TaskJobStatus.QUEUED,
-                )
-                .values(
-                    status=TaskJobStatus.RUNNING,
-                    lease_owner=worker_id,
-                    lease_expires_at=now + timedelta(seconds=lease_seconds),
-                    attempts=(candidate.attempts or 0) + 1,
-                    updated_at=now,
-                )
+        for _ in range(10):
+            conditions = [TaskJob.status == TaskJobStatus.QUEUED, TaskJob.available_at <= now]
+            if allowed_kinds is not None:
+                conditions.append(TaskJob.kind.in_(allowed_kinds))
+            stmt = (
+                select(TaskJob)
+                .where(*conditions)
+                .order_by(TaskJob.priority.desc(), TaskJob.created_at, TaskJob.id)
+                .limit(100)
             )
-            if claimed.rowcount == 1:
-                await db.commit()
-                await db.refresh(candidate)
-                return candidate
+            if dialect == "postgresql":
+                stmt = stmt.with_for_update(skip_locked=True)
+            candidates = (await db.scalars(stmt)).all()
+            if not candidates:
+                await db.rollback()
+                return None
+            limit: int | None = None
+            for candidate in candidates:
+                values = {
+                    "status": TaskJobStatus.RUNNING,
+                    "lease_owner": worker_id,
+                    "lease_expires_at": now + timedelta(seconds=lease_seconds),
+                    "attempts": (candidate.attempts or 0) + 1,
+                    "updated_at": now,
+                }
+                if candidate.resource_key:
+                    if limit is None:
+                        limit = await get_instant_analysis_max_concurrent_per_profile(db)
+                    slot = await _next_free_resource_slot(db, candidate.resource_key, limit)
+                    if slot is None:
+                        continue
+                    values["resource_slot"] = slot
+                try:
+                    claimed = await db.execute(
+                        update(TaskJob)
+                        .where(
+                            TaskJob.id == candidate.id,
+                            TaskJob.status == TaskJobStatus.QUEUED,
+                        )
+                        .values(**values)
+                    )
+                    if claimed.rowcount == 1:
+                        await db.commit()
+                        await db.refresh(candidate)
+                        return candidate
+                except IntegrityError:
+                    # Another worker grabbed the same resource slot before our commit.
+                    await db.rollback()
+                    break
+            else:
+                await db.rollback()
+                return None
+            # Retry after a slot collision or an unexpected concurrent state change.
+            if not candidates:
+                return None
         await db.rollback()
         return None
 
@@ -178,6 +226,7 @@ async def finish_job(
                 last_error=(error or "")[:2000] or None,
                 finished_at=now,
                 updated_at=now,
+                resource_slot=None,
             )
         )
         await db.commit()
@@ -226,6 +275,7 @@ def _requeue_job(job: TaskJob, now: datetime, backoff_seconds: float, reason: st
     job.last_error = reason
     job.finished_at = None
     job.updated_at = now
+    job.resource_slot = None
 
 
 async def _finish_task_run(
@@ -250,6 +300,7 @@ def _finish_expired_job(job: TaskJob, status: str, error: str | None, now: datet
     job.last_error = error
     job.finished_at = now
     job.updated_at = now
+    job.resource_slot = None
 
 
 async def _recover_expired_agent(

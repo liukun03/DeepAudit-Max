@@ -3,7 +3,7 @@
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Column, DateTime, Index, Integer, String, Text, func
+from sqlalchemy import JSON, Column, DateTime, Index, Integer, String, Text, func, text
 
 from app.db.base import Base
 
@@ -35,12 +35,22 @@ class TaskJob(Base):
     __tablename__ = "task_jobs"
     __table_args__ = (
         Index("ix_task_jobs_claim", "status", "priority", "available_at", "created_at"),
+        Index(
+            "uq_task_jobs_running_resource_slot",
+            "resource_key",
+            "resource_slot",
+            unique=True,
+            postgresql_where=text("status = 'running'"),
+            sqlite_where=text("status = 'running'"),
+        ),
     )
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     kind = Column(String(40), nullable=False, index=True)
     task_id = Column(String(36), nullable=False, index=True)
     payload = Column(JSON, nullable=True)
+    resource_key = Column(String(255), nullable=True)
+    resource_slot = Column(Integer, nullable=True)
     status = Column(
         String(20),
         nullable=False,
