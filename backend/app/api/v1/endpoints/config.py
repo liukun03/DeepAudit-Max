@@ -320,6 +320,9 @@ async def update_system_settings(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     instant_concurrency = await get_instant_analysis_max_concurrent_per_profile(db)
+    from app.services.instant_analysis import instant_analysis_queue
+
+    instant_analysis_queue.notify_settings_changed()
     return SystemSettingsResponse(
         publicRegistrationEnabled=public_registration,
         registrationApprovalRequired=registration_approval,
