@@ -8,11 +8,10 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from sqlalchemy import and_, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent_task import AgentEvent, AgentTask, AgentTreeNode
 from app.utils.redaction import redact_log_value
+from sqlalchemy import and_, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 _EVENT_EXPORT_BATCH_SIZE = 250
 

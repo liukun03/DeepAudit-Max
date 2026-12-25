@@ -3,7 +3,6 @@
 import json
 
 import pytest
-
 from app.core import security
 from app.core.security import create_access_token
 from app.models import AgentTask, InstantAnalysis, Project, SystemSetting, User

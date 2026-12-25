@@ -5,9 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from sqlalchemy import select
-
 from app.models.agent_task import AgentTask, AgentTaskStatus
+from sqlalchemy import select
 
 logger = logging.getLogger(__name__)
 

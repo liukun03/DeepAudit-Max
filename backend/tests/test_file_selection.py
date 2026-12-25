@@ -284,6 +284,7 @@ class TestAPIEndpoints:
         assert isinstance(parsed_patterns, list)
         assert "*.log" in parsed_patterns
 
+
 class TestEdgeCases:
     """边界情况测试"""
 

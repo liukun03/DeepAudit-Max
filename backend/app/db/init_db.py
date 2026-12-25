@@ -355,9 +355,7 @@ async def create_demo_data(db: AsyncSession, user: User) -> None:
     tasks = []
     for index, tdata in enumerate(tasks_data):
         task_time = now - timedelta(days=tdata["days_ago"])
-        analysis_mode = (
-            AnalysisMode.FILE_SCAN if index % 3 == 2 else AnalysisMode.AGENT_AUDIT
-        )
+        analysis_mode = AnalysisMode.FILE_SCAN if index % 3 == 2 else AnalysisMode.AGENT_AUDIT
         project = projects[tdata["project_idx"]]
         task = AgentTask(
             project_id=project.id,

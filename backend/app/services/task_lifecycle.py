@@ -6,9 +6,6 @@ from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import delete, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import is_queue_execution_mode
 from app.models.agent_task import (
     AgentCheckpoint,
@@ -28,6 +25,8 @@ from app.models.task_job import TaskJobKind, TaskJobPriority
 from app.services.audit_engine.persistence import _cancel_events, worker_identity
 from app.services.realtime import publish_control
 from app.services.task_queue import cancel_queued_jobs, enqueue_job, has_active_job
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 _TERMINAL_TASK_STATUSES = {
     AgentTaskStatus.COMPLETED,

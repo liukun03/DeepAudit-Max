@@ -5,12 +5,11 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from sqlalchemy import case, or_, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.encryption import SENSITIVE_LLM_FIELDS, decrypt_config, encrypt_config
 from app.models.llm_config import LLMConfigProfile
 from app.models.user_config import UserConfig
+from sqlalchemy import case, or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 
 class LLMConfigAccessError(Exception):

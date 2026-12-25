@@ -4,9 +4,6 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 from app.db.base import Base
 from app.models.agent_task import (
     AgentEvent,
@@ -20,6 +17,8 @@ from app.models.agent_task import (
 from app.models.project import Project
 from app.models.user import User
 from app.services.audit_engine import fast_scan
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
 async def _sessions(tmp_path):

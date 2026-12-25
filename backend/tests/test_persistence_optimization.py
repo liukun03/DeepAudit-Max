@@ -3,8 +3,6 @@
 import json
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import BigInteger, event, select
-
 from app.models.agent_task import (
     AgentCheckpoint,
     AgentContextArtifact,
@@ -35,6 +33,7 @@ from app.services.audit_engine.pipeline import (
 )
 from app.services.audit_engine.runtime import RuntimeEvent
 from app.services.task_retention import purge_expired_task_data
+from sqlalchemy import BigInteger, event, select
 
 
 def _snapshot(*, slices, signals, findings, status="running") -> AuditPipelineResult:

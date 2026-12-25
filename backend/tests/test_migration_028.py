@@ -5,11 +5,10 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from sqlalchemy.exc import IntegrityError
-
-from alembic import command
 
 PREVIOUS = "027_worker_instance_bigint"
 REVISION = "028_task_job_resource_slots"

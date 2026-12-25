@@ -1,3 +1,4 @@
+# ruff: noqa: F811
 import asyncio
 import json
 import logging
@@ -12,8 +13,6 @@ from zipfile import ZipFile
 
 import httpx
 import pytest
-from fastapi import FastAPI, HTTPException, UploadFile
-
 from app.api import deps
 from app.api.v1.endpoints import agent_tasks, projects
 from app.core.security import create_access_token
@@ -21,15 +20,28 @@ from app.db.session import get_db
 from app.models.agent_task import AgentEvent, AgentTask
 from app.services import zip_storage
 from app.services.audit_engine import persistence
-from app.services.llm import LLMConfig, LLMError, LLMMessage, LLMProvider, LLMRequest, LLMResponse, LLMService
+from app.services.llm import (
+    LLMConfig,
+    LLMError,
+    LLMMessage,
+    LLMProvider,
+    LLMRequest,
+    LLMResponse,
+    LLMService,
+)
 from app.services.llm.adapters import BaiduAdapter
 from app.services.llm.factory import LLMFactory
-from audit_engine.test_api_v2 import api_env
+from audit_engine.test_api_v2 import api_env  # noqa: F401
+from fastapi import FastAPI, HTTPException, UploadFile
 
 
 async def test_baidu_form_credentials_and_httpx_log_redaction(caplog):
-    config = LLMConfig(LLMProvider.BAIDU, "form-client:form-secret&+", "ERNIE-4.0",
-                       custom_headers={"X-Relay": "relay", "Content-Type": "application/json"})
+    config = LLMConfig(
+        LLMProvider.BAIDU,
+        "form-client:form-secret&+",
+        "ERNIE-4.0",
+        custom_headers={"X-Relay": "relay", "Content-Type": "application/json"},
+    )
     adapter = BaiduAdapter(config)
     requests = []
 
@@ -56,20 +68,32 @@ async def test_baidu_form_credentials_and_httpx_log_redaction(caplog):
     assert oauth.headers["content-type"] == "application/x-www-form-urlencoded"
     assert oauth.headers["x-relay"] == "relay"
     assert parse_qs(oauth.content.decode()) == {
-        "grant_type": ["client_credentials"], "client_id": ["form-client"], "client_secret": ["form-secret&+"],
+        "grant_type": ["client_credentials"],
+        "client_id": ["form-client"],
+        "client_secret": ["form-secret&+"],
     }
     assert chat.url.params["access_token"] == "issued-token&+"
     assert "access_token=[REDACTED]" in caplog.text and "keep=visible" in caplog.text
     for record in caplog.records:
-        for secret in ("form-client", "form-secret", "issued-token", "log-secret", "log-api", "log-key",
-                       "log-fragment", "log-encoded"):
+        for secret in (
+            "form-client",
+            "form-secret",
+            "issued-token",
+            "log-secret",
+            "log-api",
+            "log-key",
+            "log-fragment",
+            "log-encoded",
+        ):
             assert secret not in record.getMessage() and secret not in repr(record.args)
 
 
 @pytest.mark.parametrize("status", [400, 200])
 async def test_baidu_token_errors_omit_echoed_credentials(status):
     adapter = BaiduAdapter(LLMConfig(LLMProvider.BAIDU, "echoed-id:echoed-secret", "ERNIE-4.0"))
-    response = httpx.Response(status, json={"error_description": "echoed-id echoed-secret access_token=other-token"})
+    response = httpx.Response(
+        status, json={"error_description": "echoed-id echoed-secret access_token=other-token"}
+    )
     async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: response)) as client:
         adapter._client = client
         with pytest.raises(LLMError) as exc:
@@ -94,7 +118,9 @@ async def upload(api_env, file):
         )
 
 
-async def test_oversize_zip_stops_reading_and_removes_partial_copy(api_env, upload_dir, monkeypatch):
+async def test_oversize_zip_stops_reading_and_removes_partial_copy(
+    api_env, upload_dir, monkeypatch
+):
     chunk = 64 * 1024
     monkeypatch.setattr(projects, "MAX_ARCHIVE_BYTES", chunk)
     save = AsyncMock()
@@ -138,8 +164,12 @@ async def test_zip_at_limit_persists_copy_and_removes_staging(api_env, upload_di
 
 
 @pytest.mark.parametrize("cancel_first", [False, True])
-async def test_overlapping_workers_close_only_their_own_adapter(api_env, tmp_path, monkeypatch, cancel_first):
-    bundle = {"llmConfig": {"llmProvider": "baidu", "llmApiKey": "test:key", "llmModel": "ERNIE-4.0"}}
+async def test_overlapping_workers_close_only_their_own_adapter(
+    api_env, tmp_path, monkeypatch, cancel_first
+):
+    bundle = {
+        "llmConfig": {"llmProvider": "baidu", "llmApiKey": "test:key", "llmModel": "ERNIE-4.0"}
+    }
     monkeypatch.setattr(persistence, "_load_user_config_bundle", AsyncMock(return_value=bundle))
     monkeypatch.setattr(LLMFactory, "_adapters", {})
     calls = defaultdict(list)
@@ -161,7 +191,9 @@ async def test_overlapping_workers_close_only_their_own_adapter(api_env, tmp_pat
     factory = api_env["session_factory"]
     task_ids = []
     for _ in range(2):
-        response = await api_env["client"].post("/api/v1/agent-tasks/", json={"project_id": api_env["project"].id})
+        response = await api_env["client"].post(
+            "/api/v1/agent-tasks/", json={"project_id": api_env["project"].id}
+        )
         assert response.status_code == 200
         task_ids.append(response.json()["id"])
     first, second = task_ids
@@ -169,7 +201,9 @@ async def test_overlapping_workers_close_only_their_own_adapter(api_env, tmp_pat
 
     async def run(pipeline, service, **kwargs):
         messages = [{"role": "user", "content": pipeline.task_id}]
-        await asyncio.gather(service.chat_completion(messages), service.chat_completion_raw(messages))
+        await asyncio.gather(
+            service.chat_completion(messages), service.chat_completion_raw(messages)
+        )
         if pipeline.task_id == second:
             second_ready.set()
             await release_second.wait()
@@ -180,7 +214,9 @@ async def test_overlapping_workers_close_only_their_own_adapter(api_env, tmp_pat
 
     monkeypatch.setattr(persistence, "run_standalone_audit", run)
     loader = AsyncMock(return_value=tmp_path)
-    second_worker = asyncio.create_task(persistence.run_v2_task_worker(second, factory, workspace_loader=loader))
+    second_worker = asyncio.create_task(
+        persistence.run_v2_task_worker(second, factory, workspace_loader=loader)
+    )
     try:
         await asyncio.wait_for(second_ready.wait(), timeout=5)
         first_worker = persistence.run_v2_task_worker(first, factory, workspace_loader=loader)
@@ -207,11 +243,23 @@ async def test_paginated_sse_releases_auth_and_replay_sessions(api_env, monkeypa
     factory = api_env["session_factory"]
     task_id = "replay"
     async with factory() as db:
-        db.add(AgentTask(id=task_id, project_id=api_env["project"].id, created_by=api_env["owner"].id,
-                         status="completed"))
+        db.add(
+            AgentTask(
+                id=task_id,
+                project_id=api_env["project"].id,
+                created_by=api_env["owner"].id,
+                status="completed",
+            )
+        )
         await db.flush()
-        for key, seq, kind in [("a", 1, "info"), ("b", 3, "info"), ("c", 4, "task_error"),
-                               ("d", 4, "info"), ("e", 8, "info"), ("f", 9, "task_complete")]:
+        for key, seq, kind in [
+            ("a", 1, "info"),
+            ("b", 3, "info"),
+            ("c", 4, "task_error"),
+            ("d", 4, "info"),
+            ("e", 8, "info"),
+            ("f", 9, "task_complete"),
+        ]:
             db.add(AgentEvent(id=key, task_id=task_id, sequence=seq, event_type=kind))
         await db.commit()
 
@@ -253,7 +301,9 @@ async def test_paginated_sse_releases_auth_and_replay_sessions(api_env, monkeypa
 
         await app(scope, receive, observe_send)
 
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=observe_stream), base_url="http://test") as client:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=observe_stream), base_url="http://test"
+    ) as client:
         url = f"/{task_id}/events?after_sequence=1"
         assert (await client.get(url)).status_code == 401
         for user, expected in [(api_env["other"], 403), (api_env["owner"], 200)]:

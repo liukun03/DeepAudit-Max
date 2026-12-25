@@ -7,8 +7,6 @@ from pathlib import Path, PurePosixPath
 from unittest.mock import AsyncMock
 
 import pytest
-from docker.errors import DockerException
-
 from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
 from app.services.audit_engine.agents import orchestrator, prompts
 from app.services.audit_engine.agents.budget import AuditGateway, AuditTokenBudget
@@ -23,22 +21,23 @@ from app.services.audit_engine.sast.normalizer import make_signal
 from app.services.audit_engine.sast.runner import BaselineScanReport
 from app.services.llm import LLMConfig, LLMProvider, LLMService
 from app.services.llm.tokenizer import TokenEstimator
+from docker.errors import DockerException
 from eval import runner
 from eval.schema import RunConfig, Usage
 
 FIXTURE = Path(__file__).resolve().parents[2] / "eval/fixtures/golden_v1/py_flask_sqli_chain"
 DB = "db/query_builder.py"
 SERVICE = "services/user_service.py"
-DEFENSE = dict(
-    id="bind-id",
-    name="Bound user ID",
-    category="orm",
-    file_path=DB,
-    line_start=13,
-    scope="QueryBuilder.fetch_by_id",
-    description="The ID is a bound SQL argument.",
-    confidence=1,
-)
+DEFENSE = {
+    "id": "bind-id",
+    "name": "Bound user ID",
+    "category": "orm",
+    "file_path": DB,
+    "line_start": 13,
+    "scope": "QueryBuilder.fetch_by_id",
+    "description": "The ID is a bound SQL argument.",
+    "confidence": 1,
+}
 SPEC = {"sources": [{"symbol": "list_by_department"}], "sinks": [{"symbol": "run_report_query"}]}
 
 
@@ -214,30 +213,30 @@ def finding(safe=False):
     chain = []
     for i, (path, line, symbol) in enumerate(locations, 1):
         chain.append(
-            dict(
-                step=i,
-                role="source" if i == 1 else "sink" if i == len(locations) else "propagator",
-                file_path=path,
-                line_start=line,
-                line_end=line,
-                symbol=symbol,
-                code_snippet=(FIXTURE / path).read_text().splitlines()[line - 1],
-                explanation=f"Inspect argument handling in {symbol}.",
-            )
+            {
+                "step": i,
+                "role": "source" if i == 1 else "sink" if i == len(locations) else "propagator",
+                "file_path": path,
+                "line_start": line,
+                "line_end": line,
+                "symbol": symbol,
+                "code_snippet": (FIXTURE / path).read_text().splitlines()[line - 1],
+                "explanation": f"Inspect argument handling in {symbol}.",
+            }
         )
     _, line, symbol = locations[-1]
-    return dict(
-        finding_id="safe-id" if safe else "department",
-        title="Check " + symbol,
-        vulnerability_type="sql_injection",
-        cwe_id="CWE-89",
-        severity="high",
-        symbol_name=symbol,
-        file_path=DB,
-        line_start=line,
-        line_end=line,
-        evidence_chain=chain,
-    )
+    return {
+        "finding_id": "safe-id" if safe else "department",
+        "title": "Check " + symbol,
+        "vulnerability_type": "sql_injection",
+        "cwe_id": "CWE-89",
+        "severity": "high",
+        "symbol_name": symbol,
+        "file_path": DB,
+        "line_start": line,
+        "line_end": line,
+        "evidence_chain": chain,
+    }
 
 
 def read_chain():
@@ -273,13 +272,13 @@ async def golden_script(system, task, turn, messages):
         return [
             plan(
                 [
-                    dict(
-                        slice_id="reports",
-                        slice_type="entrypoint_module",
-                        title="Report routes",
-                        priority="P0",
-                        target_files=["app.py", SERVICE, DB],
-                    )
+                    {
+                        "slice_id": "reports",
+                        "slice_type": "entrypoint_module",
+                        "title": "Report routes",
+                        "priority": "P0",
+                        "target_files": ["app.py", SERVICE, DB],
+                    }
                 ],
                 [DEFENSE],
                 SPEC,
@@ -405,15 +404,15 @@ async def test_golden_pipeline_and_eval_adapter(resources, monkeypatch):
     assert states[1].blackboard_notes["defense_primitives"]["bind-id"] == DEFENSE
     assert "QueryBuilder.fetch_by_id" in result.blackboard_notes["function_summaries"]
     assert all(f.critic_verdict is None for f in states[2].findings)
-    assert result.coverage.model_dump() == dict(
-        slices_total=1,
-        slices_completed=1,
-        slices_skipped_budget=0,
-        signals_total=len(result.signals),
-        signals_triaged=len(result.signals),
-        findings_confirmed=1,
-        findings_rejected_fp=1,
-    )
+    assert result.coverage.model_dump() == {
+        "slices_total": 1,
+        "slices_completed": 1,
+        "slices_skipped_budget": 0,
+        "signals_total": len(result.signals),
+        "signals_triaged": len(result.signals),
+        "findings_confirmed": 1,
+        "findings_rejected_fp": 1,
+    }
     by_id = {f.finding_id: f for f in result.findings}
     assert set(by_id) == {"department", "safe-id"} and all(
         f.hard_gate_passed for f in result.findings
@@ -598,7 +597,7 @@ def test_coalescing_across_types_obeys_priority_and_signal_limits(tmp_path):
     signals = [
         make_signal("bandit", f"check-{i}", path, i + 1, i + 1, "Review", severity)
         for path, count, severity in zip(
-            paths[1:], (1, 22, 12, 1, 1), ("medium", "low", "low", "high", "medium")
+            paths[1:], (1, 22, 12, 1, 1), ("medium", "low", "low", "high", "medium"), strict=False
         )
         for i in range(count)
     ]
@@ -684,14 +683,14 @@ async def test_scope_filters_all_signal_sources_and_assignments(
             return [
                 plan(
                     [
-                        dict(
-                            slice_id="inputs",
-                            title="Inputs",
-                            target_files=paths,
-                            entry_points=[f"{p}:1 request_handler" for p in paths],
-                            slice_type="entrypoint_module",
-                            priority="P1",
-                        )
+                        {
+                            "slice_id": "inputs",
+                            "title": "Inputs",
+                            "target_files": paths,
+                            "entry_points": [f"{p}:1 request_handler" for p in paths],
+                            "slice_type": "entrypoint_module",
+                            "priority": "P1",
+                        }
                     ]
                 )
             ]
@@ -1050,13 +1049,13 @@ async def test_resume_interrupted_hunt_keeps_completed_slices_reviews_and_score(
         if system == prompts.ARCHITECT_SYSTEM_PROMPT and turn == 2:
             actions = await golden_script(system, task, turn, messages)
             actions[0][1]["payload"]["slices"].append(
-                dict(
-                    slice_id="followup",
-                    title="Follow up",
-                    slice_type="entrypoint_module",
-                    priority="P1",
-                    target_files=["followup.py"],
-                )
+                {
+                    "slice_id": "followup",
+                    "title": "Follow up",
+                    "slice_type": "entrypoint_module",
+                    "priority": "P1",
+                    "target_files": ["followup.py"],
+                }
             )
             return actions
         if task.get("slice", {}).get("slice_id") == "followup":
@@ -1135,15 +1134,15 @@ async def test_resumed_successors_supersede_only_fully_covered_attempts(resource
         ("old-verifier", "verifier", "cancelled", None, ["department"]),
         ("other-verifier", "verifier", "failed", None, ["safe-id"]),
     ]:
-        nodes[aid] = dict(
-            agent_id=aid,
-            name=aid,
-            role=role,
-            status=status,
-            slice_id=slice_id,
-            parent_agent_id="orchestrator",
-            checkpoint_state={"finding_ids": ids},
-        )
+        nodes[aid] = {
+            "agent_id": aid,
+            "name": aid,
+            "role": role,
+            "status": status,
+            "slice_id": slice_id,
+            "parent_agent_id": "orchestrator",
+            "checkpoint_state": {"finding_ids": ids},
+        }
     config = AuditPipelineConfig(
         project_root=FIXTURE,
         task_id="retry",
@@ -1270,15 +1269,15 @@ async def test_legacy_pending_hunter_submission_resumes_once_with_the_same_agent
     ckpt["context"]["messages"][0]["content"] = "Use the legacy submit_artifact tool."
     ckpt["context"]["messages"][-1]["tool_calls"] = [call]
     state["slice_checkpoints"][ckpt["slice_id"]] = ckpt
-    state["nodes"][ckpt["agent_id"]] = dict(
-        agent_id=ckpt["agent_id"],
-        parent_agent_id="orchestrator",
-        depth=1,
-        name="Hunter",
-        role="hunter",
-        slice_id=ckpt["slice_id"],
-        checkpoint_state=ckpt,
-    )
+    state["nodes"][ckpt["agent_id"]] = {
+        "agent_id": ckpt["agent_id"],
+        "parent_agent_id": "orchestrator",
+        "depth": 1,
+        "name": "Hunter",
+        "role": "hunter",
+        "slice_id": ckpt["slice_id"],
+        "checkpoint_state": ckpt,
+    }
     restored = ScriptedLLM(script)
     resumed = await run_standalone_audit(
         config.model_copy(update={"resume_state": state}), restored
@@ -1335,12 +1334,12 @@ async def test_existing_regression_test_evidence_is_observed(tmp_path, resources
         if system != prompts.VERIFIER_SYSTEM_PROMPT:
             return await golden_script(system, task, turn, messages)
         assert task["sandbox_tests_available"] and task["candidate_test_files"] == [test_path]
-        record = dict(
-            finding_id="department",
-            verification_tier="tier_b_script",
-            verification_status="inconclusive",
-            remediation_guide="Bind the department value.",
-        )
+        record = {
+            "finding_id": "department",
+            "verification_tier": "tier_b_script",
+            "verification_status": "inconclusive",
+            "remediation_guide": "Bind the department value.",
+        }
         if turn == 0:
             return [submit("verification_record", **record)]
         if turn == 1:

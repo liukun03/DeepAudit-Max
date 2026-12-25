@@ -4,13 +4,11 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from alembic import command, context
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.util import CommandError
-from sqlalchemy.orm import Session
-
-from alembic import command, context
 from app.models import (
     AgentEvent,
     AgentFinding,
@@ -25,6 +23,7 @@ from app.models import (
     EngineMode,
     VerificationTier,
 )
+from sqlalchemy.orm import Session
 
 V1 = "009_encrypt_embedding_keys"
 V2 = "010_audit_v2_evolution"

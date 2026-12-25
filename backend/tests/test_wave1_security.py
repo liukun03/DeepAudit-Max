@@ -16,7 +16,7 @@ from fastapi import HTTPException, UploadFile
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 # isort: split
-from app.api.v1.endpoints import database, projects, scan, ssh_keys
+from app.api.v1.endpoints import database, projects, ssh_keys
 from app.db.base import Base
 from app.models.agent_task import AgentTask
 from app.models.project import Project

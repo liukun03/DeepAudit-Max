@@ -7,9 +7,8 @@ from html.parser import HTMLParser
 from unittest.mock import patch
 
 import pytest
-from jinja2 import Template
-
 from app.services.report_generator import ReportGenerator
+from jinja2 import Template
 
 
 def test_task_pdf_renders_untrusted_values_as_text_and_only_fetches_its_logo():

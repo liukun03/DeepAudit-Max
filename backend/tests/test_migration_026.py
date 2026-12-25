@@ -3,10 +3,9 @@
 from pathlib import Path
 
 import sqlalchemy as sa
+from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
-
-from alembic import command
 
 PREVIOUS = "025_file_scan_mode"
 REVISION = "026_drop_legacy_audit_tables"

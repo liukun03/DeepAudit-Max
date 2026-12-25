@@ -10,7 +10,6 @@ from typing import Any
 from urllib.parse import quote, urljoin, urlparse
 
 import httpx
-
 from app.core.config import settings
 from app.services.git_ssh_service import (
     CheckoutFile,
@@ -158,9 +157,7 @@ async def bitbucket_api(url: str, token: str | None = None) -> Any:
         try:
             response = await client.get(url, headers=headers)
         except httpx.RequestError:
-            raise RepositoryInputError(
-                "无法连接 Bitbucket API，请检查仓库来源和网络连接"
-            ) from None
+            raise RepositoryInputError("无法连接 Bitbucket API，请检查仓库来源和网络连接") from None
     if response.status_code == 404:
         raise FileNotFoundError("Bitbucket API 404")
     if response.status_code in (401, 403):
@@ -454,8 +451,7 @@ async def get_gitea_files(
         {
             "path": item["path"],
             "url": (
-                f"{base_url}/repos/{owner}/{repo}/raw/"
-                f"{quote(item['path'])}?ref={quote(branch)}"
+                f"{base_url}/repos/{owner}/{repo}/raw/{quote(item['path'])}?ref={quote(branch)}"
             ),
             "token": token,
         }

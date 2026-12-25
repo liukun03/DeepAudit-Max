@@ -6,8 +6,6 @@ import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select
-
 import app.core.config as core_config
 from app.models.agent_task import (
     AgentCheckpoint,
@@ -15,6 +13,7 @@ from app.models.agent_task import (
     AgentTask,
     AgentTaskStatus,
 )
+from sqlalchemy import delete, select
 
 logger = logging.getLogger(__name__)
 

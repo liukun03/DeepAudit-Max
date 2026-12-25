@@ -1,7 +1,6 @@
 import asyncio
 import json
 import os
-import shutil
 import tempfile
 import uuid
 import zipfile
@@ -681,9 +680,6 @@ async def upload_project_zip(
                 if received > MAX_ARCHIVE_BYTES:
                     raise HTTPException(status_code=400, detail="文件大小不能超过500MB")
                 buffer.write(chunk)
-
-        # 检查文件大小
-        file_size = os.path.getsize(temp_file_path)
 
         # 保存到持久化存储
         meta = await save_project_zip(id, temp_file_path, file.filename, owner_id=project.owner_id)

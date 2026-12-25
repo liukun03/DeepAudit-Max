@@ -6,10 +6,9 @@ import hashlib
 import logging
 from typing import Any
 
+from app.models.agent_task import AgentContextArtifact
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.models.agent_task import AgentContextArtifact
 
 logger = logging.getLogger(__name__)
 
