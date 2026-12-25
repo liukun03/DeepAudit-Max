@@ -69,10 +69,10 @@ class TaskLifecycleService:
         """Enqueue a job when running in queue mode; return whether queue mode is active."""
         if not _queue_enabled():
             return False
-        payload: dict[str, Any] = {}
-        if resume:
-            payload = {"resume": True, "checkpoint_id": checkpoint_id}
         is_file_scan = analysis_mode == AnalysisMode.FILE_SCAN
+        payload: dict[str, Any] = {}
+        if resume and not is_file_scan:
+            payload = {"resume": True, "checkpoint_id": checkpoint_id}
         enqueue_job(
             db,
             kind=TaskJobKind.FILE_SCAN if is_file_scan else TaskJobKind.AGENT_AUDIT,
@@ -109,6 +109,9 @@ class TaskLifecycleService:
     ) -> dict[str, Any]:
         """Validate resume eligibility and compute the conditional update values."""
         plan = task.audit_plan or {}
+        file_scan = task.analysis_mode == AnalysisMode.FILE_SCAN
+        if file_scan and body.checkpoint_id is not None:
+            raise TaskLifecycleError(400, "快速扫描不支持检查点，请重新扫描")
         if task.status == AgentTaskStatus.COMPLETED:
             incomplete = await db.scalar(
                 select(AuditSlice.id)
@@ -124,15 +127,25 @@ class TaskLifecycleService:
                 or plan.get("resumable")
                 or (task.slices_completed or 0) < (task.slices_total or 0)
             ):
-                raise TaskLifecycleError(400, "任务已完整完成，无需断点续跑")
+                raise TaskLifecycleError(
+                    400,
+                    "任务已完整完成，无需重新扫描" if file_scan else "任务已完整完成，无需断点续跑",
+                )
         elif task.status not in {
             AgentTaskStatus.FAILED,
             AgentTaskStatus.CANCELLED,
             AgentTaskStatus.PAUSED,
         }:
-            raise TaskLifecycleError(400, f"当前状态无法断点续跑: {task.status}")
+            raise TaskLifecycleError(
+                400,
+                (
+                    f"当前状态无法重新扫描: {task.status}"
+                    if file_scan
+                    else f"当前状态无法断点续跑: {task.status}"
+                ),
+            )
 
-        if body.checkpoint_id is not None:
+        if not file_scan and body.checkpoint_id is not None:
             exists = await db.scalar(
                 select(AgentCheckpoint.id).where(
                     AgentCheckpoint.task_id == task.id,
@@ -161,15 +174,27 @@ class TaskLifecycleService:
             ):
                 budget = spent + 20_000_000
 
-        queued_plan = {
-            **plan,
-            **worker_identity(),
-            "auto_retry_count": 0,
-            "run_id": None,
-            "run_started_at": datetime.now(UTC).isoformat(),
-            "resume_requested": True,
-            "requested_checkpoint_id": body.checkpoint_id,
-        }
+        queued_plan = (
+            {
+                **plan,
+                **worker_identity(),
+                "auto_retry_count": 0,
+                "run_id": None,
+                "run_started_at": datetime.now(UTC).isoformat(),
+                "resume_requested": False,
+                "rescan_requested": True,
+            }
+            if file_scan
+            else {
+                **plan,
+                **worker_identity(),
+                "auto_retry_count": 0,
+                "run_id": None,
+                "run_started_at": datetime.now(UTC).isoformat(),
+                "resume_requested": True,
+                "requested_checkpoint_id": body.checkpoint_id,
+            }
+        )
         values = {
             "status": AgentTaskStatus.RUNNING,
             "error_message": None,

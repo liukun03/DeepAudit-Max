@@ -453,6 +453,27 @@ async def _run_agent_task(
     """Thin hook for task execution (patchable by unit/reliability tests)."""
     del timeout_seconds
     run_id = _scheduled_run_id.get() or str(uuid4())
+    async with async_session_factory() as db:
+        task = await db.get(AgentTask, task_id)
+        if task is None:
+            return
+        file_scan = task.analysis_mode == AnalysisMode.FILE_SCAN
+        project = await db.get(Project, task.project_id) if file_scan else None
+
+    if file_scan:
+        if project is None:
+            return
+        from app.services.audit_engine.fast_scan import run_file_scan_task
+
+        loader = partial(_get_project_root, workspace_id=run_id)
+        await run_file_scan_task(
+            task_id,
+            async_session_factory,
+            workspace_loader=loader,
+            cancel_event=None,
+        )
+        return
+
     loader = partial(_get_project_root, workspace_id=run_id, with_fingerprint=True)
     await run_v2_task_worker(
         task_id,
@@ -881,6 +902,7 @@ async def resume_agent_task(
         prepared = await TaskLifecycleService.prepare_resume(db, task, body)
     except TaskLifecycleError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    file_scan = task.analysis_mode == AnalysisMode.FILE_SCAN
     if not await TaskLifecycleService.apply_resume(db, task, prepared):
         return {"message": "任务状态已更新", "task_id": task_id}
     queue_mode = await TaskLifecycleService.enqueue_resume(
@@ -891,15 +913,18 @@ async def resume_agent_task(
     )
     await db.commit()
     if not queue_mode:
-        TaskLifecycleService.schedule_embedded(
-            background_tasks,
-            _execute_agent_task,
-            task_id,
-            resume=True,
-            checkpoint_id=body.checkpoint_id,
-        )
+        if file_scan:
+            TaskLifecycleService.schedule_embedded(background_tasks, _execute_agent_task, task_id)
+        else:
+            TaskLifecycleService.schedule_embedded(
+                background_tasks,
+                _execute_agent_task,
+                task_id,
+                resume=True,
+                checkpoint_id=body.checkpoint_id,
+            )
     return {
-        "message": "已从最近检查点恢复任务",
+        "message": ("已开始重新扫描" if file_scan else "已从最近检查点恢复任务"),
         "task_id": task_id,
         "token_budget": prepared["budget"],
     }
@@ -1575,6 +1600,9 @@ async def generate_audit_report(
         compact=compact,
     )
     task, project = await _get_readable_task(db, task_id, current_user)
+    filename_prefix = (
+        "quick-scan" if task.analysis_mode == AnalysisMode.FILE_SCAN else "audit-report"
+    )
     sev_rank = case(
         (func.lower(AgentFinding.severity) == "critical", 1),
         (func.lower(AgentFinding.severity) == "high", 2),
@@ -1602,7 +1630,7 @@ async def generate_audit_report(
             content=html_report.encode("utf-8"),
             media_type="text/html; charset=utf-8",
             headers={
-                "Content-Disposition": f'attachment; filename="audit-report-{task.id[:8]}.html"'
+                "Content-Disposition": f'attachment; filename="{filename_prefix}-{task.id[:8]}.html"'
             },
         )
 
@@ -1632,9 +1660,11 @@ async def generate_audit_report(
                 "id": task.id,
                 "engine_version": task.engine_version,
                 "engine_mode": task.engine_mode,
+                "analysis_mode": task.analysis_mode,
                 "security_score": task.security_score,
                 "quality_score": task.quality_score,
                 "analyzed_files": task.analyzed_files,
+                "total_files": task.total_files or 0,
             },
             active_dicts,
             project=project.name,
@@ -1644,7 +1674,7 @@ async def generate_audit_report(
             content=pdf_bytes,
             media_type="application/pdf",
             headers={
-                "Content-Disposition": f'attachment; filename="audit-report-{task.id[:8]}.pdf"'
+                "Content-Disposition": f'attachment; filename="{filename_prefix}-{task.id[:8]}.pdf"'
             },
         )
 
@@ -1652,7 +1682,9 @@ async def generate_audit_report(
     return Response(
         content=markdown.encode("utf-8"),
         media_type="text/markdown; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="audit-report-{task.id[:8]}.md"'},
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename_prefix}-{task.id[:8]}.md"'
+        },
     )
 
 

@@ -173,6 +173,83 @@ def test_markdown_report_uses_english_labels():
     assert "漏洞明细" not in markdown
 
 
+def test_file_scan_markdown_report_uses_scan_language_without_agent_review():
+    markdown = build_markdown_report(
+        _task(
+            analysis_mode="file_scan",
+            analyzed_files=2,
+            total_files=3,
+            slices_completed=2,
+            slices_total=3,
+        ),
+        "Small Change",
+        [
+            _finding(
+                title="Unsafe eval",
+                description="User input reaches eval.",
+                suggestion="Replace eval with an allowlisted parser.",
+                critic_verdict=None,
+                verification_tier=VerificationTier.UNVERIFIED,
+                is_verified=False,
+            )
+        ],
+    )
+
+    assert markdown.startswith("# QZAUDIT 快速扫描报告 — Small Change\n")
+    assert "| 扫描模式 | 快速扫描 / 全仓快速扫描 |" in markdown
+    assert "| 扫描文件 | 2 / 3 |" in markdown
+    assert "| 扫描发现数 | 1 |" in markdown
+    assert "本次快速扫描发现 **1** 个代码问题。" in markdown
+    assert "## 问题总览" in markdown
+    assert "| # | 严重度 | 问题 | 位置 |" in markdown
+    assert "## 问题明细" in markdown
+    assert "Replace eval with an allowlisted parser." in markdown
+    for forbidden in (
+        "Critic",
+        "验证级别",
+        "切片覆盖率",
+        "SAST 信号处理",
+        "审计结论",
+        "漏洞明细",
+        "跨文件证据链",
+    ):
+        assert forbidden not in markdown
+
+
+def test_file_scan_markdown_report_uses_english_scan_labels():
+    markdown = build_markdown_report(
+        _task(analysis_mode="file_scan", analyzed_files=2, total_files=3),
+        "Payments API",
+        [
+            _finding(
+                title="Unsafe eval",
+                critic_verdict=None,
+                suggestion="Replace eval with a safe parser.",
+            )
+        ],
+        locale="en-US",
+    )
+
+    assert markdown.startswith("# QZAUDIT Quick Scan Report — Payments API\n")
+    assert "| Scan Mode | Quick Scan / Quick Repository Scan |" in markdown
+    assert "| Scanned Files | 2 / 3 |" in markdown
+    assert "| Scan Findings | 1 |" in markdown
+    assert "## Issues Overview" in markdown
+    assert "## Issue Details" in markdown
+    assert "Remediation" in markdown
+    for forbidden in (
+        "Critic Verdict",
+        "Critic Filtered",
+        "Critic Confidence",
+        "Verification Tier",
+        "Slice Coverage",
+        "SAST Signal Triage",
+        "Cross-File Evidence Chain",
+    ):
+        assert forbidden not in markdown
+    assert "快速扫描" not in markdown
+
+
 def test_markdown_report_keeps_complete_structure_without_active_findings():
     markdown = build_markdown_report(
         _task(
@@ -350,3 +427,32 @@ def test_html_report_escapes_untrusted_values_and_applies_options():
     assert "snippet()" not in filtered
     assert "chain()" not in filtered
     assert "fix()" not in filtered
+
+
+def test_file_scan_html_report_uses_scan_language_without_agent_review():
+    html = build_html_report(
+        _task(analysis_mode="file_scan", analyzed_files=2, total_files=3),
+        "Small Change",
+        [
+            _finding(
+                critic_verdict=None,
+                verification_tier=VerificationTier.UNVERIFIED,
+                is_verified=False,
+            )
+        ],
+    )
+
+    assert "<h1>QZAUDIT 快速扫描报告 — Small Change</h1>" in html
+    assert "扫描模式" in html and "快速扫描 / 全仓快速扫描" in html
+    assert "扫描文件" in html and "2 / 3" in html
+    assert "扫描发现数" in html
+    assert "问题总览" in html and "问题明细" in html
+    for forbidden in (
+        "Critic",
+        "验证级别",
+        "切片覆盖率",
+        "SAST 信号处理",
+        "漏洞明细",
+        "跨文件证据链",
+    ):
+        assert forbidden not in html

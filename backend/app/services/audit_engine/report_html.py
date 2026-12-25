@@ -64,7 +64,12 @@ def build_html_report(
     metadata = document.get("report_metadata") or {}
     summary = document.get("summary") or {}
     items = document.get("findings") or []
-    title = t("安全审计报告", "Security Audit Report")
+    file_scan = metadata.get("analysis_mode") == "file_scan"
+    title = (
+        t("快速扫描报告", "Quick Scan Report")
+        if file_scan
+        else t("安全审计报告", "Security Audit Report")
+    )
     project = metadata.get("project_name") or project_name
     severity_labels = {
         "critical": t("严重", "Critical"),
@@ -82,6 +87,13 @@ def build_html_report(
     ]
 
     if metadata:
+        file_scope = (
+            t("指定文件快速扫描", "Selected Files Quick Scan")
+            if task.target_files
+            else t("全仓快速扫描", "Quick Repository Scan")
+        )
+        analyzed_files = summary.get("total_files_analyzed", 0)
+        total_files = task.total_files or 0
         rows = [
             (t("项目", "Project"), project),
             (t("任务 ID", "Task ID"), metadata.get("task_id")),
@@ -89,12 +101,22 @@ def build_html_report(
                 t("引擎版本", "Engine Version"),
                 metadata.get("engine_version") or "v1",
             ),
-            (
-                t("审计模式", "Audit Mode"),
-                f"{metadata.get('engine_mode') or 'standard'} / {metadata.get('audit_profile') or 'standard'}",
+            *(
+                [(t("扫描模式", "Scan Mode"), f"{t('快速扫描', 'Quick Scan')} / {file_scope}")]
+                if file_scan
+                else [
+                    (
+                        t("审计模式", "Audit Mode"),
+                        f"{metadata.get('engine_mode') or 'standard'} / {metadata.get('audit_profile') or 'standard'}",
+                    )
+                ]
             ),
             (t("任务状态", "Task Status"), metadata.get("task_status")),
-            (t("分析文件", "Files Analyzed"), summary.get("total_files_analyzed", 0)),
+            (
+                (t("扫描文件", "Scanned Files"), f"{analyzed_files} / {total_files}")
+                if file_scan
+                else (t("分析文件", "Files Analyzed"), analyzed_files)
+            ),
             (t("报告生成时间", "Report Generated"), metadata.get("generated_at")),
         ]
         if metadata.get("task_note"):
@@ -107,24 +129,31 @@ def build_html_report(
     active_count = len(items)
     verified = sum(1 for item in items if item.get("is_verified"))
     parts.append(f"<h2>{_cell(t('执行摘要', 'Execution Summary'))}</h2>")
-    parts.append(
-        _kv_table(
-            [
-                (t("安全评分", "Security Score"), score_text),
-                (t("有效漏洞数", "Active Findings"), summary.get("total_findings", active_count)),
-                (t("已验证漏洞", "Verified Findings"), verified),
-                (t("Critic 拦截项", "Critic Filtered"), summary.get("findings_rejected_fp", 0)),
-                (
-                    t("切片覆盖率", "Slice Coverage"),
-                    f"{summary.get('slices_completed', 0)}/{summary.get('slices_total', 0)}",
-                ),
-                (
-                    t("SAST 信号处理", "SAST Signal Triage"),
-                    f"{summary.get('signals_triaged', 0)}/{summary.get('signals_total', 0)}",
-                ),
-            ]
-        )
-    )
+    if file_scan:
+        summary_rows = [
+            (t("扫描评分", "Scan Score"), score_text),
+            (t("扫描发现数", "Scan Findings"), active_count),
+            (
+                t("扫描文件", "Scanned Files"),
+                f"{summary.get('total_files_analyzed', 0)} / {task.total_files or 0}",
+            ),
+        ]
+    else:
+        summary_rows = [
+            (t("安全评分", "Security Score"), score_text),
+            (t("有效漏洞数", "Active Findings"), summary.get("total_findings", active_count)),
+            (t("已验证漏洞", "Verified Findings"), verified),
+            (t("Critic 拦截项", "Critic Filtered"), summary.get("findings_rejected_fp", 0)),
+            (
+                t("切片覆盖率", "Slice Coverage"),
+                f"{summary.get('slices_completed', 0)}/{summary.get('slices_total', 0)}",
+            ),
+            (
+                t("SAST 信号处理", "SAST Signal Triage"),
+                f"{summary.get('signals_triaged', 0)}/{summary.get('signals_total', 0)}",
+            ),
+        ]
+    parts.append(_kv_table(summary_rows))
 
     severity_distribution = summary.get("severity_distribution") or {}
     if severity_distribution:
@@ -139,20 +168,29 @@ def build_html_report(
         )
 
     if items:
-        parts.append(f"<h2>{_cell(t('发现总览', 'Findings Overview'))}</h2>")
+        parts.append(
+            f"<h2>{_cell(t('问题总览', 'Issues Overview') if file_scan else t('发现总览', 'Findings Overview'))}</h2>"
+        )
+        columns = (
+            (
+                "#",
+                t("严重度", "Severity"),
+                t("问题", "Issue"),
+                t("位置", "Location"),
+            )
+            if file_scan
+            else (
+                "#",
+                t("严重度", "Severity"),
+                t("发现", "Finding"),
+                t("主位置", "Primary Location"),
+                t("验证级别", "Verification Tier"),
+                t("Critic 裁决", "Critic Verdict"),
+            )
+        )
         parts.append(
             "<table><thead><tr>"
-            + "".join(
-                f"<th>{_cell(label)}</th>"
-                for label in (
-                    "#",
-                    t("严重度", "Severity"),
-                    t("发现", "Finding"),
-                    t("主位置", "Primary Location"),
-                    t("验证级别", "Verification Tier"),
-                    t("Critic 裁决", "Critic Verdict"),
-                )
-            )
+            + "".join(f"<th>{_cell(label)}</th>" for label in columns)
             + "</tr></thead><tbody>"
         )
         for index, item in enumerate(items, 1):
@@ -162,22 +200,34 @@ def build_html_report(
                 if item.get("file_path") and item.get("line_start")
                 else (item.get("file_path") or "N/A")
             )
-            parts.append(
-                "<tr>"
-                f"<td>{index}</td>"
-                f'<td class="severity-{escape(severity)}">{_cell(severity_labels.get(severity, severity.upper()))}</td>'
-                f"<td>{_cell(item.get('title'))}</td>"
-                f"<td><code>{_cell(location)}</code></td>"
-                f"<td>{_cell(item.get('verification_tier') or 'unverified')}</td>"
-                f"<td>{_cell(item.get('critic_verdict') or 'N/A')}</td>"
-                "</tr>"
-            )
+            if file_scan:
+                parts.append(
+                    "<tr>"
+                    f"<td>{index}</td>"
+                    f'<td class="severity-{escape(severity)}">{_cell(severity_labels.get(severity, severity.upper()))}</td>'
+                    f"<td>{_cell(item.get('title'))}</td>"
+                    f"<td><code>{_cell(location)}</code></td>"
+                    "</tr>"
+                )
+            else:
+                parts.append(
+                    "<tr>"
+                    f"<td>{index}</td>"
+                    f'<td class="severity-{escape(severity)}">{_cell(severity_labels.get(severity, severity.upper()))}</td>'
+                    f"<td>{_cell(item.get('title'))}</td>"
+                    f"<td><code>{_cell(location)}</code></td>"
+                    f"<td>{_cell(item.get('verification_tier') or 'unverified')}</td>"
+                    f"<td>{_cell(item.get('critic_verdict') or 'N/A')}</td>"
+                    "</tr>"
+                )
         parts.append("</tbody></table>")
 
-    parts.append(f"<h2>{_cell(t('漏洞明细', 'Finding Details'))}</h2>")
+    parts.append(
+        f"<h2>{_cell(t('问题明细', 'Issue Details') if file_scan else t('漏洞明细', 'Finding Details'))}</h2>"
+    )
     if not items:
         parts.append(
-            f'<p class="muted">{_cell(t("本次报告没有需要展开的有效漏洞。", "No active findings require detail in this report."))}</p>'
+            f'<p class="muted">{_cell(t("本次快速扫描未发现问题。", "No issues were identified in this quick scan.") if file_scan else t("本次报告没有需要展开的有效漏洞。", "No active findings require detail in this report."))}</p>'
         )
     for index, item in enumerate(items, 1):
         severity = str(item.get("severity") or "low").lower()
@@ -193,31 +243,48 @@ def build_html_report(
                 (item.get("vulnerability_type") or "—")
                 + (f" ({item.get('cwe_id')})" if item.get("cwe_id") else ""),
             ),
-            (t("验证级别", "Verification Tier"), item.get("verification_tier") or "unverified"),
-            (t("Critic 裁决", "Critic Verdict"), item.get("critic_verdict") or "N/A"),
         ]
-        if item.get("critic_confidence") is not None:
-            confidence = max(0.0, min(1.0, float(item["critic_confidence"])))
-            facts.append((t("Critic 置信度", "Critic Confidence"), f"{confidence:.0%}"))
-        if item.get("file_path"):
-            location = (
-                f"{item.get('file_path')}:{item.get('line_start')}"
-                if item.get("line_start")
-                else item.get("file_path")
+        if file_scan:
+            if item.get("file_path"):
+                location = (
+                    f"{item.get('file_path')}:{item.get('line_start')}"
+                    if item.get("line_start")
+                    else item.get("file_path")
+                )
+                facts.append((t("位置", "Location"), location))
+            parts.append(_kv_table(facts))
+        else:
+            facts.extend(
+                [
+                    (
+                        t("验证级别", "Verification Tier"),
+                        item.get("verification_tier") or "unverified",
+                    ),
+                    (t("Critic 裁决", "Critic Verdict"), item.get("critic_verdict") or "N/A"),
+                ]
             )
-            facts.insert(2, (t("主位置", "Primary Location"), location))
-        parts.append(_kv_table(facts))
+            if item.get("critic_confidence") is not None:
+                confidence = max(0.0, min(1.0, float(item["critic_confidence"])))
+                facts.append((t("Critic 置信度", "Critic Confidence"), f"{confidence:.0%}"))
+            if item.get("file_path"):
+                location = (
+                    f"{item.get('file_path')}:{item.get('line_start')}"
+                    if item.get("line_start")
+                    else item.get("file_path")
+                )
+                facts.insert(2, (t("主位置", "Primary Location"), location))
+            parts.append(_kv_table(facts))
 
         if item.get("description"):
             parts.append(
-                f"<h4>{_cell(t('漏洞说明', 'Description'))}</h4><p>{_cell(item.get('description'))}</p>"
+                f"<h4>{_cell(t('问题说明', 'Description') if file_scan else t('漏洞说明', 'Description'))}</h4><p>{_cell(item.get('description'))}</p>"
             )
-        if item.get("critic_reasoning"):
+        if not file_scan and item.get("critic_reasoning"):
             parts.append(
                 f"<h4>{_cell(t('红蓝对抗审查结论', 'Adversarial Review'))}</h4>"
                 f"<p>{_cell(item.get('critic_reasoning'))}</p>"
             )
-        chain = item.get("evidence_chain") or []
+        chain = [] if file_scan else (item.get("evidence_chain") or [])
         if chain:
             parts.append(f"<h4>{_cell(t('跨文件证据链', 'Cross-File Evidence Chain'))}</h4><ol>")
             for step in chain:

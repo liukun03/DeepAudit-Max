@@ -6,7 +6,7 @@ import asyncio
 import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import httpx
@@ -26,6 +26,7 @@ from app.models.agent_task import (
     AgentTask,
     AgentTaskStatus,
     AgentTreeNode,
+    AnalysisMode,
     AuditBlackboardNote,
     AuditSastSignal,
     CriticVerdict,
@@ -666,6 +667,185 @@ async def test_sync_pipeline_state_workbench_endpoints_and_reports(api_env):
             sys.modules["app.services.report_generator"] = prior_rg
         else:
             sys.modules.pop("app.services.report_generator", None)
+
+
+async def test_file_scan_reports_use_scan_metadata_and_download_names(api_env):
+    client, factory = api_env["client"], api_env["session_factory"]
+    resp = await client.post(
+        "/api/v1/agent-tasks/",
+        json={
+            "project_id": api_env["project"].id,
+            "analysis_mode": "file_scan",
+            "target_files": ["changed.py"],
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    task_id = resp.json()["id"]
+    assert resp.json()["analysis_mode"] == "file_scan"
+
+    async with factory() as db:
+        task = await db.get(AgentTask, task_id)
+        task.status = AgentTaskStatus.COMPLETED
+        task.analyzed_files = 1
+        task.total_files = 2
+        task.slices_completed = 1
+        task.slices_total = 2
+        db.add(
+            AgentFinding(
+                id="scan-finding",
+                task_id=task_id,
+                vulnerability_type="code_quality",
+                severity="high",
+                title="Unsafe eval",
+                description="Input reaches eval.",
+                file_path="changed.py",
+                line_start=3,
+                verification_tier=VerificationTier.UNVERIFIED,
+                is_verified=False,
+                critic_verdict=None,
+                suggestion="Remove eval.",
+            )
+        )
+        await db.commit()
+
+    json_report = await client.get(
+        f"/api/v1/agent-tasks/{task_id}/report", params={"format": "json"}
+    )
+    assert json_report.status_code == 200
+    assert json_report.json()["report_metadata"]["analysis_mode"] == "file_scan"
+
+    markdown = await client.get(
+        f"/api/v1/agent-tasks/{task_id}/report", params={"format": "markdown"}
+    )
+    assert markdown.status_code == 200
+    assert markdown.headers["content-disposition"] == (
+        f'attachment; filename="quick-scan-{task_id[:8]}.md"'
+    )
+    assert markdown.text.startswith("# QZAUDIT 快速扫描报告")
+
+    html_report = await client.get(
+        f"/api/v1/agent-tasks/{task_id}/report", params={"format": "html"}
+    )
+    assert html_report.status_code == 200
+    assert html_report.headers["content-disposition"] == (
+        f'attachment; filename="quick-scan-{task_id[:8]}.html"'
+    )
+    assert "<h1>QZAUDIT 快速扫描报告" in html_report.text
+
+    with patch(
+        "app.services.report_generator.ReportGenerator.generate_agent_report",
+        return_value=b"%PDF-1.7\n%mock\n",
+    ) as render_pdf:
+        pdf = await client.get(
+            f"/api/v1/agent-tasks/{task_id}/report",
+            params={"format": "pdf", "locale": "en-US"},
+        )
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF-")
+    assert pdf.headers["content-disposition"] == (
+        f'attachment; filename="quick-scan-{task_id[:8]}.pdf"'
+    )
+    task_payload = render_pdf.call_args.args[0]
+    assert task_payload["analysis_mode"] == "file_scan"
+    assert task_payload["total_files"] == 2
+    assert render_pdf.call_args.kwargs["locale"] == "en-US"
+
+
+async def test_file_scan_resume_restarts_scan_without_checkpoint_semantics(api_env, monkeypatch):
+    client, factory = api_env["client"], api_env["session_factory"]
+    resp = await client.post(
+        "/api/v1/agent-tasks/",
+        json={"project_id": api_env["project"].id, "analysis_mode": "file_scan"},
+    )
+    task_id = resp.json()["id"]
+    async with factory() as db:
+        task = await db.get(AgentTask, task_id)
+        task.status = AgentTaskStatus.FAILED
+        task.error_message = "scan failed"
+        task.slices_total = 2
+        task.slices_completed = 1
+        await db.commit()
+
+    execute = AsyncMock()
+    monkeypatch.setattr(agent_tasks, "_execute_agent_task", execute)
+    rescan = await client.post(f"/api/v1/agent-tasks/{task_id}/resume")
+
+    assert rescan.status_code == 200
+    assert "重新扫描" in rescan.json()["message"]
+    assert "检查点" not in rescan.json()["message"]
+    execute.assert_awaited_once_with(task_id)
+    async with factory() as db:
+        task = await db.get(AgentTask, task_id)
+        assert task.status == AgentTaskStatus.RUNNING
+        assert task.error_message is None
+
+
+async def test_file_scan_resume_messages_use_rescan_semantics(api_env):
+    client, factory = api_env["client"], api_env["session_factory"]
+    resp = await client.post(
+        "/api/v1/agent-tasks/",
+        json={"project_id": api_env["project"].id, "analysis_mode": "file_scan"},
+    )
+    task_id = resp.json()["id"]
+    async with factory() as db:
+        task = await db.get(AgentTask, task_id)
+        task.status = AgentTaskStatus.COMPLETED
+        task.slices_total = 1
+        task.slices_completed = 1
+        await db.commit()
+
+    completed = await client.post(f"/api/v1/agent-tasks/{task_id}/resume")
+    assert completed.status_code == 400
+    assert completed.json()["detail"] == "任务已完整完成，无需重新扫描"
+
+    async with factory() as db:
+        task = await db.get(AgentTask, task_id)
+        task.status = AgentTaskStatus.FAILED
+        await db.commit()
+    checkpoint = await client.post(
+        f"/api/v1/agent-tasks/{task_id}/resume",
+        json={"checkpoint_id": "not-supported"},
+    )
+    assert checkpoint.status_code == 400
+    assert "快速扫描不支持检查点" in checkpoint.json()["detail"]
+
+
+async def test_embedded_executor_dispatches_file_scan_to_quick_runner(api_env, monkeypatch):
+    client = api_env["client"]
+    resp = await client.post(
+        "/api/v1/agent-tasks/",
+        json={"project_id": api_env["project"].id, "analysis_mode": "file_scan"},
+    )
+    task_id = resp.json()["id"]
+    assert AnalysisMode.FILE_SCAN == "file_scan"
+
+    captured = {}
+
+    async def fake_root(project, target_task_id, *, with_fingerprint=False, **kwargs):
+        del project, target_task_id, kwargs
+        return ("/tmp/staged", "fingerprint") if with_fingerprint else "/tmp/staged"
+
+    async def fake_file_scan(scan_task_id, session_factory, *, workspace_loader, cancel_event):
+        del cancel_event
+        captured["task_id"] = scan_task_id
+        captured["session_factory"] = session_factory
+        captured["workspace"] = await workspace_loader(api_env["project"], scan_task_id)
+
+    worker = AsyncMock()
+    monkeypatch.setattr(agent_tasks, "_get_project_root", fake_root)
+    monkeypatch.setattr(
+        "app.services.audit_engine.fast_scan.run_file_scan_task",
+        fake_file_scan,
+    )
+    monkeypatch.setattr(agent_tasks, "run_v2_task_worker", worker)
+
+    await agent_tasks._run_agent_task(task_id, None)
+
+    worker.assert_not_awaited()
+    assert captured == {
+        "task_id": task_id,
+        "session_factory": api_env["session_factory"],
+        "workspace": "/tmp/staged",
+    }
 
 
 @pytest.mark.parametrize(

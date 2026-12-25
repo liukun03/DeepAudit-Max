@@ -34,6 +34,7 @@ def build_json_report(
             "engine_version": task.engine_version or "v1",
             "engine_mode": task.engine_mode or "standard",
             "audit_profile": task.audit_profile or "standard",
+            "analysis_mode": task.analysis_mode or "agent_audit",
             "generated_at": datetime.now(UTC).isoformat(),
             "task_status": task.status,
             "task_note": task.error_message,
@@ -143,13 +144,30 @@ def build_markdown_report(
     """Build a presentation-friendly Markdown audit report with evidence chains."""
     options = options or ReportOptions()
     t = ReportLocale(locale)
+    file_scan = getattr(task, "analysis_mode", None) == "file_scan"
     scope = (
-        t("定向深扫", "Targeted Scan")
+        (
+            t("指定文件快速扫描", "Selected Files Quick Scan")
+            if file_scan
+            else t("定向深扫", "Targeted Scan")
+        )
         if task.target_files
-        else t("全仓深扫", "Full Repository Scan")
+        else (
+            t("全仓快速扫描", "Quick Repository Scan")
+            if file_scan
+            else t("全仓深扫", "Full Repository Scan")
+        )
     )
-    active = [f for f in findings if f.critic_verdict != CriticVerdict.REJECTED_FP]
-    rejected_count = sum(1 for f in findings if f.critic_verdict == CriticVerdict.REJECTED_FP)
+    active = (
+        findings
+        if file_scan
+        else [f for f in findings if f.critic_verdict != CriticVerdict.REJECTED_FP]
+    )
+    rejected_count = (
+        0
+        if file_scan
+        else sum(1 for f in findings if f.critic_verdict == CriticVerdict.REJECTED_FP)
+    )
     verified_count = sum(1 for f in active if f.is_verified)
     severity_order = ("critical", "high", "medium", "low")
     severity_counts = {
@@ -176,13 +194,29 @@ def build_markdown_report(
         CriticVerdict.REJECTED_FP: t("已拦截", "Filtered"),
     }
 
-    if total:
+    if total and file_scan:
+        conclusion = t(
+            "本次快速扫描发现 **{total}** 个代码问题。",
+            "This quick scan identified **{total}** code issue(s).",
+        ).format(total=total)
+    elif total:
         conclusion = t(
             "本次审计识别出 **{total}** 个有效漏洞，其中 **{verified}** 个已完成验证；"
             "Critic 在候选阶段拦截了 **{rejected}** 个不可复现项。",
             "This audit identified **{total}** active findings, with **{verified}** verified; "
             "the Critic filtered **{rejected}** candidates before they became findings.",
         ).format(total=total, verified=verified_count, rejected=rejected_count)
+    elif file_scan and (task.slices_completed or 0) == 0 and (task.slices_total or 0) > 0:
+        conclusion = t(
+            "本次快速扫描未能完成任何文件，请检查任务提示；当前不能据此作出扫描结论。",
+            "No files were completed. Check the task note; "
+            "the current run does not support a scan conclusion.",
+        )
+    elif file_scan:
+        conclusion = t(
+            "本次快速扫描未发现问题。",
+            "This quick scan found no issues.",
+        )
     elif (task.slices_completed or 0) == 0 and (task.slices_total or 0) > 0:
         conclusion = t(
             "本次审计未能完成任何切片，请检查 Token 预算或任务提示；当前不能据此作出漏洞结论。",
@@ -195,9 +229,12 @@ def build_markdown_report(
             "No active security findings were identified in this audit.",
         )
 
-    lines = [
-        f"# QZAUDIT {t('安全审计报告', 'Security Audit Report')} — {_markdown_line(project_name)}"
-    ]
+    report_title = (
+        t("快速扫描报告", "Quick Scan Report")
+        if file_scan
+        else t("安全审计报告", "Security Audit Report")
+    )
+    lines = [f"# QZAUDIT {report_title} — {_markdown_line(project_name)}"]
     if options.include_metadata:
         lines.extend(
             [
@@ -208,30 +245,58 @@ def build_markdown_report(
                 "| --- | --- |",
                 f"| {t('任务 ID', 'Task ID')} | {_markdown_inline_code(task.id, in_table=True)} |",
                 f"| {t('引擎版本', 'Engine Version')} | {_markdown_inline_code(task.engine_version or 'v1', in_table=True)} |",
-                f"| {t('审计模式', 'Audit Mode')} | {_markdown_inline_code(f'{engine_mode} / {scope}', in_table=True)} |",
+                (
+                    f"| {t('扫描模式', 'Scan Mode')} | "
+                    f"{_markdown_cell(f'{t("快速扫描", "Quick Scan")} / {scope}')} |"
+                    if file_scan
+                    else f"| {t('审计模式', 'Audit Mode')} | {_markdown_inline_code(f'{engine_mode} / {scope}', in_table=True)} |"
+                ),
                 f"| {t('任务状态', 'Task Status')} | {_markdown_inline_code(task.status, in_table=True)} |",
-                f"| {t('分析文件', 'Files Analyzed')} | {task.analyzed_files or 0} / {task.total_files or 0} |",
+                (
+                    f"| {t('扫描文件', 'Scanned Files')} | {task.analyzed_files or 0} / {task.total_files or 0} |"
+                    if file_scan
+                    else f"| {t('分析文件', 'Files Analyzed')} | {task.analyzed_files or 0} / {task.total_files or 0} |"
+                ),
                 f"| {t('报告生成时间', 'Report Generated')} | {generated_at} |",
             ]
         )
         if task.error_message:
             lines.append(f"| {t('任务提示', 'Task Note')} | {_markdown_cell(task.error_message)} |")
 
-    lines.extend(
+    summary_lines = [
+        "",
+        f"## {t('执行摘要', 'Execution Summary')}",
+        "",
+        (
+            f"> **{t('扫描摘要', 'Scan Summary')}**: {conclusion}"
+            if file_scan
+            else f"> **{t('审计结论', 'Audit Conclusion')}**: {conclusion}"
+        ),
+        "",
+        f"| {t('指标', 'Metric')} | {t('结果', 'Result')} |",
+        "| --- | --- |",
+        (
+            f"| {t('扫描评分', 'Scan Score')} | {score} |"
+            if file_scan
+            else f"| {t('安全评分', 'Security Score')} | {score} |"
+        ),
+        (
+            f"| {t('扫描发现数', 'Scan Findings')} | {total} |"
+            if file_scan
+            else f"| {t('有效漏洞数', 'Active Findings')} | {total} |"
+        ),
+    ]
+    if not file_scan:
+        summary_lines.extend(
+            [
+                f"| {t('已验证漏洞', 'Verified Findings')} | {_markdown_ratio(verified_count, total)} |",
+                f"| {t('Critic 拦截项', 'Critic Filtered')} | {rejected_count} |",
+                f"| {t('切片覆盖率', 'Slice Coverage')} | {_markdown_ratio(task.slices_completed or 0, task.slices_total or 0)} |",
+                f"| {t('SAST 信号处理', 'SAST Signal Triage')} | {_markdown_ratio(task.signals_triaged or 0, task.signals_total or 0)} |",
+            ]
+        )
+    summary_lines.extend(
         [
-            "",
-            f"## {t('执行摘要', 'Execution Summary')}",
-            "",
-            f"> **{t('审计结论', 'Audit Conclusion')}**: {conclusion}",
-            "",
-            f"| {t('指标', 'Metric')} | {t('结果', 'Result')} |",
-            "| --- | --- |",
-            f"| {t('安全评分', 'Security Score')} | {score} |",
-            f"| {t('有效漏洞数', 'Active Findings')} | {total} |",
-            f"| {t('已验证漏洞', 'Verified Findings')} | {_markdown_ratio(verified_count, total)} |",
-            f"| {t('Critic 拦截项', 'Critic Filtered')} | {rejected_count} |",
-            f"| {t('切片覆盖率', 'Slice Coverage')} | {_markdown_ratio(task.slices_completed or 0, task.slices_total or 0)} |",
-            f"| {t('SAST 信号处理', 'SAST Signal Triage')} | {_markdown_ratio(task.signals_triaged or 0, task.signals_total or 0)} |",
             "",
             f"## {t('严重程度分布', 'Severity Distribution')}",
             "",
@@ -243,17 +308,36 @@ def build_markdown_report(
             f"| {severity_labels['low']} | {severity_counts['low']} |",
         ]
     )
+    lines.extend(summary_lines)
     if other_findings:
         lines.append(f"| {t('其他', 'Other')} | {other_findings} |")
 
     if active:
-        lines.extend(["", f"## {t('发现总览', 'Findings Overview')}", ""])
         lines.extend(
             [
-                f"| # | {t('严重度', 'Severity')} | {t('发现', 'Finding')} | {t('主位置', 'Primary Location')} | {t('验证级别', 'Verification Tier')} | {t('Critic 裁决', 'Critic Verdict')} |",
-                "| ---: | --- | --- | --- | --- | --- |",
+                "",
+                (
+                    f"## {t('问题总览', 'Issues Overview')}"
+                    if file_scan
+                    else f"## {t('发现总览', 'Findings Overview')}"
+                ),
+                "",
             ]
         )
+        if file_scan:
+            lines.extend(
+                [
+                    f"| # | {t('严重度', 'Severity')} | {t('问题', 'Issue')} | {t('位置', 'Location')} |",
+                    "| ---: | --- | --- | --- |",
+                ]
+            )
+        else:
+            lines.extend(
+                [
+                    f"| # | {t('严重度', 'Severity')} | {t('发现', 'Finding')} | {t('主位置', 'Primary Location')} | {t('验证级别', 'Verification Tier')} | {t('Critic 裁决', 'Critic Verdict')} |",
+                    "| ---: | --- | --- | --- | --- | --- |",
+                ]
+            )
         for idx, finding in enumerate(active, start=1):
             severity = (finding.severity or "low").lower()
             severity_label = severity_labels.get(severity, severity.upper())
@@ -264,30 +348,41 @@ def build_markdown_report(
                     finding.file_path if options.include_metadata and finding.file_path else "N/A"
                 )
             )
-            verdict = finding.critic_verdict or "N/A"
-            verdict_label = verdict_labels.get(verdict)
-            if verdict_label is None:
-                verdict_label = (
-                    _markdown_inline_code(verdict, in_table=True) if verdict != "N/A" else verdict
+            if file_scan:
+                lines.append(
+                    f"| {idx} | {severity_label} | {_markdown_cell(finding.title)} | "
+                    f"{_markdown_inline_code(location, in_table=True)} |"
                 )
-            lines.append(
-                "| {idx} | {severity} | {title} | {location} | {tier} | {verdict} |".format(
-                    idx=idx,
-                    severity=severity_label,
-                    title=_markdown_cell(finding.title),
-                    location=_markdown_inline_code(location, in_table=True),
-                    tier=_markdown_inline_code(
-                        finding.verification_tier or "unverified", in_table=True
-                    ),
-                    verdict=verdict_label,
+            else:
+                verdict = finding.critic_verdict or "N/A"
+                verdict_label = verdict_labels.get(verdict)
+                if verdict_label is None:
+                    verdict_label = (
+                        _markdown_inline_code(verdict, in_table=True)
+                        if verdict != "N/A"
+                        else verdict
+                    )
+                lines.append(
+                    "| {idx} | {severity} | {title} | {location} | {tier} | {verdict} |".format(
+                        idx=idx,
+                        severity=severity_label,
+                        title=_markdown_cell(finding.title),
+                        location=_markdown_inline_code(location, in_table=True),
+                        tier=_markdown_inline_code(
+                            finding.verification_tier or "unverified", in_table=True
+                        ),
+                        verdict=verdict_label,
+                    )
                 )
-            )
         lines.append("")
 
-    lines.extend([f"## {t('漏洞明细', 'Finding Details')}", ""])
+    detail_title = t("问题明细", "Issue Details") if file_scan else t("漏洞明细", "Finding Details")
+    lines.extend([f"## {detail_title}", ""])
     if not active:
         lines.append(
-            t(
+            t("本次快速扫描未发现问题。", "No issues were identified in this quick scan.")
+            if file_scan
+            else t(
                 "本次报告没有需要展开的有效漏洞。",
                 "No active findings require detail in this report.",
             )
@@ -305,40 +400,47 @@ def build_markdown_report(
             if options.include_metadata and finding.file_path and finding.line_start
             else (finding.file_path if options.include_metadata and finding.file_path else "N/A")
         )
-        verdict = finding.critic_verdict or "N/A"
-        verdict_label = verdict_labels.get(verdict)
-        if verdict_label:
-            verdict_display = f"{verdict_label} ({_markdown_inline_code(verdict)})"
-        elif verdict != "N/A":
-            verdict_display = _markdown_inline_code(verdict)
-        else:
-            verdict_display = verdict
-        lines.extend(
-            [
-                f"### {idx}. {severity_token} {_markdown_line(finding.title)}",
-                "",
-                f"- **{t('严重程度', 'Severity')}**: {severity_label}",
-                f"- **{t('类型 / CWE', 'Type / CWE')}**: "
-                f"{_markdown_inline_code(finding.vulnerability_type)}"
-                + (f" ({_markdown_inline_code(finding.cwe_id)})" if finding.cwe_id else ""),
-                *(
-                    [f"- **{t('主位置', 'Primary Location')}**: {_markdown_inline_code(location)}"]
-                    if options.include_metadata
-                    else []
-                ),
-                f"- **{t('验证级别', 'Verification Tier')}**: "
-                f"{_markdown_inline_code(finding.verification_tier or 'unverified')}",
-                f"- **{t('Critic 裁决', 'Critic Verdict')}**: {verdict_display}",
-            ]
-        )
-        if finding.critic_confidence is not None:
+        item_lines = [
+            f"### {idx}. {severity_token} {_markdown_line(finding.title)}",
+            "",
+            f"- **{t('严重程度', 'Severity')}**: {severity_label}",
+            f"- **{t('类型 / CWE', 'Type / CWE')}**: "
+            f"{_markdown_inline_code(finding.vulnerability_type)}"
+            + (f" ({_markdown_inline_code(finding.cwe_id)})" if finding.cwe_id else ""),
+            *(
+                [f"- **{t('主位置', 'Primary Location')}**: {_markdown_inline_code(location)}"]
+                if options.include_metadata
+                else []
+            ),
+        ]
+        if not file_scan:
+            verdict = finding.critic_verdict or "N/A"
+            verdict_label = verdict_labels.get(verdict)
+            if verdict_label:
+                verdict_display = f"{verdict_label} ({_markdown_inline_code(verdict)})"
+            elif verdict != "N/A":
+                verdict_display = _markdown_inline_code(verdict)
+            else:
+                verdict_display = verdict
+            item_lines.extend(
+                [
+                    f"- **{t('验证级别', 'Verification Tier')}**: "
+                    f"{_markdown_inline_code(finding.verification_tier or 'unverified')}",
+                    f"- **{t('Critic 裁决', 'Critic Verdict')}**: {verdict_display}",
+                ]
+            )
+        lines.extend(item_lines)
+        if not file_scan and finding.critic_confidence is not None:
             confidence = max(0.0, min(1.0, finding.critic_confidence))
             lines.append(f"- **{t('Critic 置信度', 'Critic Confidence')}**: {confidence:.0%}")
         lines.append("")
 
         if finding.description:
-            lines.extend([f"#### {t('漏洞说明', 'Description')}", "", str(finding.description), ""])
-        if finding.critic_reasoning:
+            description_heading = (
+                t("问题说明", "Description") if file_scan else t("漏洞说明", "Description")
+            )
+            lines.extend([f"#### {description_heading}", "", str(finding.description), ""])
+        if not file_scan and finding.critic_reasoning:
             lines.extend(
                 [
                     f"#### {t('红蓝对抗审查结论', 'Adversarial Review')}",
@@ -347,7 +449,7 @@ def build_markdown_report(
                     "",
                 ]
             )
-        chain = finding.evidence_chain or []
+        chain = [] if file_scan else (finding.evidence_chain or [])
         if chain:
             lines.extend([f"#### {t('跨文件证据链', 'Cross-File Evidence Chain')}", ""])
             for step in chain:

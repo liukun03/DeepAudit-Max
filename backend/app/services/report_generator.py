@@ -15,10 +15,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from app.services.report_locale import ReportLocale
-from app.services.task_markdown_report import build_task_markdown_report
 from jinja2 import Template
 from markupsafe import Markup
+
+from app.services.report_locale import ReportLocale
+from app.services.task_markdown_report import build_task_markdown_report
 
 logger = logging.getLogger(__name__)
 
@@ -314,7 +315,7 @@ class ReportGenerator:
         <!-- 概览区域 -->
         <div class="score-box">
             <div class="score-left">
-                <span style="font-size: 10pt; font-weight: bold; margin-right: 10px; vertical-align: middle;">{{ t('代码质量评分', 'Code Quality Score') }}</span>
+                <span style="font-size: 10pt; font-weight: bold; margin-right: 10px; vertical-align: middle;">{{ score_label }}</span>
                 <span class="score-val" style="vertical-align: middle;">{{ score|int }}</span>
                 <span style="font-size: 10pt; color: #666; margin-left: 5px; vertical-align: middle;">/ 100</span>
             </div>
@@ -334,7 +335,7 @@ class ReportGenerator:
 
         <!-- 问题详情 -->
         {% if issues %}
-        <div class="section-header">{{ t('审计发现明细', 'Audit Findings') }} ({{ issues|length }})</div>
+        <div class="section-header">{{ findings_heading }} ({{ issues|length }})</div>
 
         <div class="issue-list">
             {% for issue in issues %}
@@ -359,13 +360,13 @@ class ReportGenerator:
                 <div class="code-snippet mono">{{ issue.code_snippet }}</div>
                 {% endif %}
 
-                {% if issue.critic_reasoning %}
+                {% if not file_scan and issue.critic_reasoning %}
                 <div class="suggestion">
                     <strong>{{ t('Critic 审查', 'Critic Review') }}:</strong> [{{ issue.critic_verdict or 'reviewed' }}] {{ issue.critic_reasoning }}
                 </div>
                 {% endif %}
 
-                {% if issue.evidence_chain %}
+                {% if not file_scan and issue.evidence_chain %}
                 <div style="margin: 6px 0; font-size: 8.5pt;">
                     <strong>{{ t('跨文件证据链', 'Cross-File Evidence Chain') }}:</strong>
                     {% for step in issue.evidence_chain %}
@@ -393,8 +394,8 @@ class ReportGenerator:
         </div>
         {% else %}
         <div style="padding: 20px; text-align: center; border: 1px dashed #ccc; margin-top: 20px;">
-            <strong>{{ t('未发现代码问题', 'No Code Issues Found') }}</strong>
-            <p style="font-size: 9pt; color: #666; margin-top: 5px;">{{ t('本次扫描未发现任何违规或潜在风险，代码质量符合标准。', 'This scan found no violations or potential risks. The code meets the quality standards.') }}</p>
+            <strong>{{ empty_title }}</strong>
+            <p style="font-size: 9pt; color: #666; margin-top: 5px;">{{ empty_description }}</p>
         </div>
         {% endif %}
 
@@ -608,6 +609,14 @@ class ReportGenerator:
             "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "report_id": f"INST-{int(datetime.now().timestamp())}",
             "score": score,
+            "file_scan": False,
+            "score_label": t("代码质量评分", "Code Quality Score"),
+            "findings_heading": t("审计发现明细", "Audit Findings"),
+            "empty_title": t("未发现代码问题", "No Code Issues Found"),
+            "empty_description": t(
+                "本次扫描未发现任何违规或潜在风险，代码质量符合标准。",
+                "This scan found no violations or potential risks. The code meets the quality standards.",
+            ),
             "stats": [
                 (t("问题总数", "Total Issues"), len(issues)),
                 (t("耗时", "Duration"), f"{time:.2f}s"),
@@ -638,6 +647,14 @@ class ReportGenerator:
             "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "report_id": f"TASK-{task.get('id', '')[:8]}",
             "score": score,
+            "file_scan": False,
+            "score_label": t("代码质量评分", "Code Quality Score"),
+            "findings_heading": t("审计发现明细", "Audit Findings"),
+            "empty_title": t("未发现代码问题", "No Code Issues Found"),
+            "empty_description": t(
+                "本次扫描未发现任何违规或潜在风险，代码质量符合标准。",
+                "This scan found no violations or potential risks. The code meets the quality standards.",
+            ),
             "stats": [
                 (t("扫描文件", "Files Scanned"), task.get("scanned_files", 0)),
                 (t("代码行数", "Lines of Code"), f"{task.get('total_lines', 0):,}"),
@@ -661,20 +678,69 @@ class ReportGenerator:
             score = task.get("quality_score", 0)
         engine_label = task.get("engine_version", "v2")
         mode_label = task.get("engine_mode", "standard")
+        file_scan = task.get("analysis_mode") == "file_scan"
         t = ReportLocale(locale)
         project = project or t("项目", "Project")
         context = {
             "t": t,
-            "title": t("Agent 白盒安全审计报告", "Agent White-Box Security Audit Report"),
-            "subtitle": f"{t('项目', 'Project')}: {project} | {t('引擎', 'Engine')}: {engine_label} ({mode_label})",
+            "file_scan": file_scan,
+            "title": (
+                t("快速扫描报告", "Quick Scan Report")
+                if file_scan
+                else t("Agent 白盒安全审计报告", "Agent White-Box Security Audit Report")
+            ),
+            "subtitle": (
+                f"{t('扫描模式', 'Scan Mode')}: {t('快速扫描', 'Quick Scan')} | "
+                f"{t('项目', 'Project')}: {project}"
+                if file_scan
+                else f"{t('项目', 'Project')}: {project} | {t('引擎', 'Engine')}: {engine_label} ({mode_label})"
+            ),
             "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            "report_id": f"AGENT-{str(task.get('id', ''))[:8]}",
+            "report_id": (
+                f"SCAN-{str(task.get('id', ''))[:8]}"
+                if file_scan
+                else f"AGENT-{str(task.get('id', ''))[:8]}"
+            ),
             "score": score or 0,
-            "stats": [
-                (t("有效漏洞", "Active Findings"), len(findings)),
-                (t("已验证", "Verified"), sum(1 for f in findings if f.get("is_verified"))),
-                (t("分析文件", "Files Analyzed"), task.get("analyzed_files", 0)),
-            ],
+            "score_label": (
+                t("扫描评分", "Scan Score")
+                if file_scan
+                else t("代码质量评分", "Code Quality Score")
+            ),
+            "findings_heading": (
+                t("扫描发现", "Scan Findings") if file_scan else t("审计发现明细", "Audit Findings")
+            ),
+            "empty_title": (
+                t("快速扫描未发现问题", "No Issues Found in Quick Scan")
+                if file_scan
+                else t("未发现代码问题", "No Code Issues Found")
+            ),
+            "empty_description": (
+                t(
+                    "本次快速扫描未发现问题，可扩大文件范围后重新扫描。",
+                    "No issues were found in this quick scan. Scan a broader file set if more coverage is needed.",
+                )
+                if file_scan
+                else t(
+                    "本次扫描未发现任何违规或潜在风险，代码质量符合标准。",
+                    "This scan found no violations or potential risks. The code meets the quality standards.",
+                )
+            ),
+            "stats": (
+                [
+                    (t("扫描发现", "Scan Findings"), len(findings)),
+                    (
+                        t("扫描文件", "Scanned Files"),
+                        f"{task.get('analyzed_files', 0)} / {task.get('total_files', 0)}",
+                    ),
+                ]
+                if file_scan
+                else [
+                    (t("有效漏洞", "Active Findings"), len(findings)),
+                    (t("已验证", "Verified"), sum(1 for f in findings if f.get("is_verified"))),
+                    (t("分析文件", "Files Analyzed"), task.get("analyzed_files", 0)),
+                ]
+            ),
             "issues": cls._process_issues(findings),
         }
         return cls._render_pdf(context)
