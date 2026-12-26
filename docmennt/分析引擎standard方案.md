@@ -141,6 +141,7 @@
    - 需先 profile 确认大仓库下全量快照是瓶颈，再考虑在 `AuditBlackboard` 内做脏记录跟踪。
 6. **Verifier `tier_c_static` 校验硬化**
    - 当前 Verifier payload 无 `evidence_chain` / counter-check 字段；需先设计 schema 与确定性校验流程。
+   - 2026-12-26 部分实施：动态确认必须有一次命中的 `expect_output`；`tier_c_static` 确认单独记为“静态确认”，`inconclusive` 归为“待复核”（见第五节第 1 项）。`tier_c_static` 的 evidence_chain / 反证字段仍未设计。
 
 ---
 
@@ -170,3 +171,55 @@
 - 前端 `npm run type-check` 通过；任务创建弹窗相关测试通过
 - Ruff 检查所有修改的后端文件：**All checks passed**
 - `frontend/src/shared/api/generated.ts` 已由 `backend/scripts/export_openapi_types.py` 重新生成并通过 OpenAPI 同步测试
+
+---
+
+## 五、实施记录（2026-12-26：验证可信度、工具超时、自动重试、沙箱限额）
+
+### 1. “已验证”只给有动态证据的确认（发现状态分三档）
+
+**问题**
+
+- Tier A 只要求沙箱里成功执行过一条命令并有输出，不检查输出内容；模型自填的 `poc_output` 不与真实输出核对。一条 `echo` 就能支撑“已验证”。
+- 状态映射只看 `verification_status == "confirmed"`，不看等级：纯静态复核与跑通 PoC 都是 `verified`；`inconclusive` 停在 `new`；`needs_review` 已定义但无人赋值；`task.verified_count` 同样不看等级。
+
+**实现**
+
+- `tools/sandbox.py`：`sandbox_exec` / `sandbox_http` 新增 `expect_output`（Python 正则，非法正则在执行前以 `invalid_arguments` 拒绝）；结果中返回 `expect_output_matched`。
+- `agents/assignments.py`：`_SandboxEvidence` 保存每次真实输出，观察记录带 `met` 标记。确认 Tier A/B 必须有一次命中的预期（否则 `missing_expected_evidence`）；模型填写的 `poc_output` 必须引用本次验证的真实输出（否则 `poc_output_mismatch`）；确认时自动填充的 `poc_output` 取命中预期的那次观察。断点续跑时从对话历史恢复证据与预期。
+- `persistence.py`：`_is_dynamically_verified` 与 `_review_status` 统一判定，发现状态分三档：Tier A/B 确认为 `verified`（已验证）；`tier_c_static` 确认为 `static_confirmed`（静态确认，读代码认为成立但没有执行证据）；`inconclusive` 为 `needs_review`（待复核）。未验证保持 `new`；人工标记的 `fixed` / `wont_fix` 保留。`task.verified_count` 只统计动态证据。
+- `alembic/versions/029_finding_needs_review_split.py`：回填历史数据。`verified + tier_c_static` 改为 `static_confirmed` 并清除 `is_verified`；`new` 且带验证等级的记录改为 `needs_review`。降级可精确还原。
+- 报告与工作台：Markdown / HTML / JSON 报告增加“静态确认”计数，结论句改为“X 个已动态验证、Y 个静态确认”。工作台“漏洞与证据链”按 已验证 / 静态确认 / 待复核 / 误报 分组，进度面板同时显示已验证与静态确认数量，处置状态筛选增加“静态确认”。
+- `agents/prompts.py`：Verifier 提示词说明 `expect_output` 的用法与拒绝条件。
+
+**边界**
+
+引擎只能确认“声明的预期被真实输出命中”，无法判断 PoC 逻辑本身是否成立（模型仍可无条件打印标记）。这一层抬高的是“已验证”的门槛，不是对 PoC 语义的证明。
+
+### 2. 沙箱工具使用自己的时限
+
+`ToolSpec.self_timed`：`sandbox_exec`（130 秒）与 `sandbox_http`（65 秒）保留各自的类时限，不再被任务级工具超时（默认 60 秒）截断；其它工具仍继承任务级超时。
+
+### 3. 自动重试次数
+
+编排器按 `max_auto_retries` 循环重试（原来写死只重试 1 次），告警显示 `(当前次数/上限)`。默认值 1 的行为不变。
+
+### 4. 沙箱限额进入 Web 系统设置
+
+- `services/system_settings.py`：`sandbox_memory_limit_mb`（256–65536，默认 1024）、`sandbox_cpu_limit`（0.5–16，默认 2.0）、`sandbox_pids_limit`（32–4096，默认 256）。校验在任何写入之前完成，非法更新不产生部分写入；存储值损坏时回退默认值。
+- `GET/PUT /api/v1/config/system-settings` 增加三个字段；`AuditPipelineConfig` 增加对应字段；worker 每次运行读取一次，编排器创建沙箱时写入 `SandboxSpec`。因此保存后对新启动的任务生效，运行中的任务保持创建时的限额。
+- 前端：系统配置新增「沙箱资源」页签（内存、CPU、进程数，含生效时机与容量建议说明）；`generated.ts` 重新生成。
+- 删除从未生效的环境变量 `SANDBOX_MEMORY_LIMIT`、`SANDBOX_CPU_LIMIT`（`env.example` 中为 512m / 1.0，若让其生效会让照示例部署的环境资源减半）。
+- 保持固定、不对外配置：断网、以非 root 用户运行、丢弃全部 Linux 能力、禁止提权。
+- 同日删除另外四个从未被代码读取的环境变量：`SANDBOX_TIMEOUT`（真实超时由 Verifier 每次调用的参数和扫描器各自的时限决定，一个全局值对不上任何一处）、`SANDBOX_NETWORK_MODE`、`SANDBOX_CAP_DROP`（其 12 项清单比写死的 `ALL` 更宽松）、`SANDBOX_NO_NEW_PRIVILEGES`。`env.example` 与三份 compose 中同样不生效的 `SANDBOX_ENABLED`、`SANDBOX_NETWORK_DISABLED` 一并删除，`scripts/setup_security_tools.{sh,ps1}` 不再写入这些变量。运行行为不变。保留两个口子：需要放宽 120 秒上限时做成“沙箱命令超时上限”放进同一个页签；需要联网的准备阶段单独做一个带白名单的容器。
+
+### 验证结果（2026-12-26）
+
+- 与本次改动直接相关的测试（`test_verifier_sandbox.py`、`test_pipeline.py`、`test_tools.py`、`test_runtime.py`、`test_markdown_report.py`、`test_api_v2.py` 的两个同步用例、`tests/test_sandbox_resource_limits.py`、`tests/test_system_settings.py`、`tests/test_migration_029.py`、`tests/test_openapi_types.py`、`tests/test_ruff_ci.py`）：**240 passed**
+- 后端全量 `pytest tests`（含 Docker 集成测试，三档状态调整后重跑）：**1525 passed, 6 skipped, 1 failed**。失败项 `tests/test_wave3_engine.py::test_osv_lockfile_identity_includes_all_dependency_coordinates` 来自工作区中另一批未提交的 `sast/normalizer.py` 改动（OSV 每个清单的信号上限），在干净的 `HEAD` 上通过，与本次改动无关。
+- 新增用例：预期未命中不得确认、编造 `poc_output` 被拒、非法正则不执行、续跑后从对话历史恢复证据、沙箱工具时限、重试次数 1/2/3 次、三档状态映射（含人工决定保留）、迁移 029 的升级与精确降级、报告中的静态确认计数、限额校验/原子更新/损坏回退、限额从系统设置经 worker 与 `AuditPipelineConfig` 传到 `SandboxSpec`、前端沙箱页签的保存/校验/重置/后端报错展示、工作台三档分组与计数。
+- 前端：`npm run type-check` 通过；`src/pages/AgentAudit` 与 `src/components/audit` **160 passed**，系统配置与本地化 **24 passed**；`vitest` 全量 592 passed, 4 failed（与后端全量同时运行时测得），失败项均与本次改动无关（`config.test.ts` 期望默认应用标识为 `qzaudit` 而本地 `.env` 为 `deepaudit`；`UserManagement` 两个用例与 `reportExport` 单独运行通过，属于高负载下的偶发）。
+- Ruff：本次修改的文件无新增问题（`tool_protocol.py` 的 `UP046` 在 `HEAD` 上已存在）。
+- 本地开发库已执行 `alembic upgrade head`（028 → 029）；库内 9 条发现均不在回填条件内，没有行被改动。
+- 已知偶发（干净 `HEAD` 上同样出现，非本次引入）：`test_api_v2.py::test_worker_resumes_pipeline_once_and_materializes_each_write` 单独运行时偶发失败。
+- 未改动：`eval/v2.py` 的基准评测输出仍把任何 `confirmed` 记为 `is_verified`，以保证历史基准结果可比。

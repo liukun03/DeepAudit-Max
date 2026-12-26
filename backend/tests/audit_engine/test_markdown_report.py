@@ -100,6 +100,7 @@ def test_markdown_report_has_readable_structure_and_escaped_cells():
             line_start=20,
             critic_verdict=CriticVerdict.DOWNGRADED,
             verification_tier=VerificationTier.TIER_C_STATIC,
+            status="static_confirmed",
         ),
     ]
 
@@ -119,6 +120,7 @@ def test_markdown_report_has_readable_structure_and_escaped_cells():
     assert "| 任务提示 | Token 预算 不足 \\| 请重试 |" in markdown
     assert "| 有效漏洞数 | 2 |" in markdown
     assert "| 已验证漏洞 | 1/2 (50%) |" in markdown
+    assert "| 静态确认漏洞 | 1/2 (50%) |" in markdown
     assert "| Critic 拦截项 | 1 |" in markdown
     assert "| 切片覆盖率 | 4/4 (100%) |" in markdown
     assert "| SAST 信号处理 | 9/10 (90%) |" in markdown

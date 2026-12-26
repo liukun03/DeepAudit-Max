@@ -56,7 +56,6 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
       - AGENT_ENABLED=true
-      - SANDBOX_ENABLED=true
       - SANDBOX_IMAGE=qzaudit/sandbox-base:latest  # v2 轻量基础沙箱镜像（扩展档位可用 docker/sandbox/build.sh 按需构建）
       # 禁用代理设置，防止容器内无法连接外部 API
       - HTTP_PROXY=

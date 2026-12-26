@@ -177,10 +177,14 @@ def normalize_gitleaks(report) -> list[SastSignal]:
     ]
 
 
+OSV_MAX_SIGNALS_PER_MANIFEST = 12
+
+
 def normalize_osv(report) -> list[SastSignal]:
     signals = []
     for result in _json(report)["results"] or ():
         path = result["source"]["path"]
+        candidates = []
         for package in result.get("packages", ()):
             dep = package["package"]
             groups = {
@@ -188,19 +192,79 @@ def normalize_osv(report) -> list[SastSignal]:
                 for group in package.get("groups", ())
                 for alias in group.get("ids", ())
             }
-            for vuln in package.get("vulnerabilities", ()):
+            entries = []
+            for vuln in package.get("vulnerabilities", ()) or ():
                 advisory = vuln["id"]
-                details = vuln.get("database_specific", {})
+                details = vuln.get("database_specific") or {}
                 severity = groups.get(advisory) or details.get("severity")
-                message = vuln.get("summary") or advisory
-                signal = make_signal(
-                    "osv-scanner", advisory, path, 1, 1,
-                    f"{dep['name']} {dep.get('version', '')}: {message}", severity, details.get("cwe_ids"),
+                entries.append(
+                    (
+                        advisory,
+                        severity,
+                        vuln.get("summary") or advisory,
+                        details.get("cwe_ids"),
+                    )
                 )
-                identity = json.dumps([signal.tool_name, signal.file_path, dep.get("ecosystem"),
-                                       dep["name"], dep.get("version"), advisory], ensure_ascii=False)
-                signal.signal_id = signal.cluster_key = sha256(identity.encode()).hexdigest()
-                signals.append(signal)
+            if not entries:
+                continue
+            entries.sort(key=lambda item: (-LEVELS.index(_level(item[1])), item[0]))
+            worst_id, worst_severity, worst_summary, worst_cwe = entries[0]
+            if not worst_cwe:
+                worst_cwe = next((item[3] for item in entries if item[3]), None)
+            if len(entries) == 1:
+                message = f"{dep['name']} {dep.get('version', '')}: {worst_summary}"
+            else:
+                top_ids = ", ".join(item[0] for item in entries[:3])
+                more = f" (+{len(entries) - 3} more)" if len(entries) > 3 else ""
+                message = (
+                    f"{dep['name']} {dep.get('version', '')}: {len(entries)} known vulnerabilities "
+                    f"(highest {worst_id}: {worst_summary}; top: {top_ids}{more})"
+                )[:1000]
+            signal = make_signal(
+                "osv-scanner",
+                worst_id,
+                path,
+                1,
+                1,
+                message,
+                worst_severity,
+                worst_cwe,
+            )
+            identity = json.dumps(
+                [
+                    signal.tool_name,
+                    signal.file_path,
+                    dep.get("ecosystem"),
+                    dep["name"],
+                    dep.get("version", ""),
+                ],
+                ensure_ascii=False,
+            )
+            signal.signal_id = signal.cluster_key = sha256(identity.encode()).hexdigest()
+            candidates.append(signal)
+        candidates.sort(key=lambda s: (-LEVELS.index(s.severity), s.rule_id, s.message))
+        if len(candidates) > OSV_MAX_SIGNALS_PER_MANIFEST:
+            kept = candidates[:OSV_MAX_SIGNALS_PER_MANIFEST]
+            rest = candidates[OSV_MAX_SIGNALS_PER_MANIFEST:]
+            top_names = ", ".join(s.message.split(":", 1)[0] for s in rest[:3])
+            more = f" (+{len(rest) - 3} more)" if len(rest) > 3 else ""
+            summary = make_signal(
+                "osv-scanner",
+                "osv-additional-packages",
+                path,
+                1,
+                1,
+                f"{len(rest)} additional vulnerable packages: {top_names}{more}",
+                rest[0].severity,
+                rest[0].cwe_id,
+            )
+            identity = json.dumps(
+                [summary.tool_name, summary.file_path, "additional-packages"], ensure_ascii=False
+            )
+            summary.signal_id = summary.cluster_key = sha256(identity.encode()).hexdigest()
+            kept.append(summary)
+            candidates = kept
+        signals.extend(candidates)
     return signals
 
 
@@ -276,7 +340,11 @@ def _sarif_path(artifact, run):
     return uri if uri.startswith("file:") else unquote(uri)
 
 
-def normalize_sarif(report) -> list[SastSignal]:
+def normalize_flawfinder(report) -> list[SastSignal]:
+    return normalize_sarif(report, tool_name="flawfinder")
+
+
+def normalize_sarif(report, *, tool_name: str | None = None) -> list[SastSignal]:
     signals = []
     for run in _json(report)["runs"]:
         driver = run["tool"]["driver"]
@@ -319,7 +387,7 @@ def normalize_sarif(report) -> list[SastSignal]:
                     region = physical.get("region", {})
                     signals.append(
                         make_signal(
-                            driver["name"],
+                            tool_name or driver["name"],
                             rule_id,
                             path,
                             region.get("startLine"),
@@ -340,6 +408,7 @@ _NORMALIZERS = {
     "gitleaks": normalize_gitleaks,
     "osv-scanner": normalize_osv,
     "gosec": normalize_gosec,
+    "flawfinder": normalize_flawfinder,
     "cppcheck": normalize_cppcheck,
     "phpstan": normalize_phpstan,
     "sarif": normalize_sarif,

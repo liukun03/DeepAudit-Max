@@ -993,6 +993,9 @@ export interface SystemSettingsResponse {
   registrationApprovalRequired: boolean;
   modelAllowedEndpoints: Array<string>;
   instantAnalysisMaxConcurrentPerProfile: number;
+  sandboxMemoryLimitMb: number;
+  sandboxCpuLimit: number;
+  sandboxPidsLimit: number;
 }
 
 export interface SystemSettingsUpdate {
@@ -1000,6 +1003,9 @@ export interface SystemSettingsUpdate {
   registrationApprovalRequired?: boolean | null;
   modelAllowedEndpoints?: Array<string> | null;
   instantAnalysisMaxConcurrentPerProfile?: unknown;
+  sandboxMemoryLimitMb?: unknown;
+  sandboxCpuLimit?: unknown;
+  sandboxPidsLimit?: unknown;
 }
 
 export interface TaskSummaryResponse {

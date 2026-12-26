@@ -25,6 +25,9 @@ export interface SystemSettings {
   registrationApprovalRequired: boolean;
   modelAllowedEndpoints: string[];
   instantAnalysisMaxConcurrentPerProfile: number;
+  sandboxMemoryLimitMb: number;
+  sandboxCpuLimit: number;
+  sandboxPidsLimit: number;
 }
 
 export interface InstantAnalysisHistoryPage {

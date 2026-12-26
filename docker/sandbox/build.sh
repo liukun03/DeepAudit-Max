@@ -68,6 +68,7 @@ build_profile() {
     local args=(--load --platform "$platforms")
     case "$name" in
         base)
+            check='python3 --version; node --version; opengrep --version; cppcheck --version; flawfinder --version'
             if [[ $tag_legacy == true ]]; then
                 args+=(-t qzaudit/sandbox:latest)
             fi

@@ -88,10 +88,23 @@ RUN unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY && \
 RUN unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY && \
     curl -sSfL https://raw.githubusercontent.com/trufflesecurity/trufflehog/main/scripts/install.sh | sh -s -- -b /usr/local/bin
 
+ARG OSV_DB_ECOSYSTEMS="PyPI npm Go Maven crates.io RubyGems Packagist NuGet"
+
 # 安装 OSV-Scanner
 RUN unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY && \
-    curl -L "https://github.com/google/osv-scanner/releases/download/v1.6.2/osv-scanner_1.6.2_linux_${TARGETARCH}" -o /usr/local/bin/osv-scanner && \
+    case "$TARGETARCH" in amd64) osv_sha=57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f ;; arm64) osv_sha=883a9bd165b837e92a745ec87d7a307d663420009f553d1a78415a399a7d63fc ;; *) exit 1 ;; esac && \
+    curl -fsSL "https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_${TARGETARCH}" -o /usr/local/bin/osv-scanner && \
+    echo "$osv_sha  /usr/local/bin/osv-scanner" | sha256sum -c - && \
     chmod +x /usr/local/bin/osv-scanner
+
+# 下载 OSV 离线漏洞数据库（可按需通过 --build-arg OSV_DB_ECOSYSTEMS 缩小）
+RUN unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY && \
+    for eco in $OSV_DB_ECOSYSTEMS; do \
+      mkdir -p "/opt/osv-db/osv-scalibr/$eco" && \
+      curl -fsSL --retry 3 "https://osv-vulnerabilities.storage.googleapis.com/$eco/all.zip" -o "/opt/osv-db/osv-scalibr/$eco/all.zip" && \
+      test -s "/opt/osv-db/osv-scalibr/$eco/all.zip" && \
+      python3 -m zipfile -l "/opt/osv-db/osv-scalibr/$eco/all.zip" >/dev/null; \
+    done
 
 # 安装 Opengrep
 RUN unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY && \
@@ -113,6 +126,7 @@ ENV HOME=/home/sandbox
 ENV PATH=/home/sandbox/.local/bin:$PATH
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+ENV OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/opt/osv-db
 
 # 限制 Python 导入路径
 ENV PYTHONPATH=/workspace

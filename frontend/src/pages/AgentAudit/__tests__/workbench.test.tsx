@@ -96,13 +96,20 @@ describe("audit presentation", () => {
   });
 
   it("requires both a confirmed tier and a positive Critic verdict", () => {
-    for (const tier of ["tier_a_poc", "tier_b_script", "tier_c_static"] as const) {
+    for (const tier of ["tier_a_poc", "tier_b_script"] as const) {
       for (const verdict of ["accepted", "downgraded"] as const) {
         expect(findingGroup(finding({ verification_tier: tier, critic_verdict: verdict }), false)).toBe("confirmed");
       }
       expect(findingGroup(finding({ verification_tier: tier, critic_verdict: null }), false)).toBe("review");
       expect(findingGroup(finding({ verification_tier: tier, critic_verdict: "rejected_fp" }), false)).toBe("rejected");
     }
+    // A static confirmation is a tier of its own: confirmed by reading code, not by a run
+    for (const verdict of ["accepted", "downgraded"] as const) {
+      expect(findingGroup(finding({ verification_tier: "tier_c_static", critic_verdict: verdict }), false)).toBe("static");
+    }
+    expect(findingGroup(finding({ verification_tier: "tier_c_static", critic_verdict: null }), false)).toBe("review");
+    expect(findingGroup(finding({ verification_tier: "tier_c_static", critic_verdict: "rejected_fp" }), false)).toBe("rejected");
+    expect(findingGroup(finding({ verification_tier: "unverified", critic_verdict: "accepted" }), false)).toBe("review");
     expect(tierLabel("tier_b_script")).toContain("B 级");
     expect(tierLabel("unverified")).toBe("待验证");
     expect(verdictLabel("rejected_fp")).toBe("拦截误报");
@@ -257,7 +264,8 @@ describe("workbench route", () => {
     expect(screen.queryByText("Critic 审查")).toBeNull();
     expect(screen.getByRole("button", { name: "确认漏洞" })).toBeEnabled();
     expect(screen.getByText("扫描发现 1")).toBeVisible();
-    expect(screen.queryByText("已确证 0")).toBeNull();
+    expect(screen.queryByText("已验证 0")).toBeNull();
+    expect(screen.queryByText("静态确认 0")).toBeNull();
   });
 
   it.each([
@@ -496,6 +504,13 @@ describe("workbench route", () => {
     expect(screen.getByRole("meter", { name: "切片覆盖率" })).toHaveAttribute("aria-valuenow", "75");
     expect(screen.getByText("Prompt 缓存命中率 25%")).toBeVisible();
     expect(screen.getByLabelText("审计阶段").children).toHaveLength(6);
+    // Three tiers: a statically confirmed finding is neither verified nor awaiting review
+    expect(screen.getByRole("button", { name: /^已验证 0$/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^静态确认 1$/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /^待复核 0$/ })).toBeVisible();
+    // The progress panel shows the same verified and statically confirmed counts
+    expect(screen.getByText("已验证 0")).toBeVisible();
+    expect(screen.getByText("静态确认 1")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: /Critic 已拦截误报.*1/ }));
     expect(screen.getByText("已有校验")).toBeVisible();
     expect(screen.getByText("0%")).toBeVisible();
@@ -533,7 +548,7 @@ describe("workbench route", () => {
     await user.selectOptions(status, "needs_review");
     expect(screen.getByText("Amount limit")).toBeVisible();
     expect(screen.queryByText("Legacy input")).toBeNull();
-    expect(screen.getByRole("button", { name: /已确证高置信.*1/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /静态确认.*1/ })).toHaveAttribute("aria-pressed", "true");
     await user.selectOptions(severity, "high");
     await user.type(search, "cWe-99");
     expect(screen.getByText("当前筛选下没有发现")).toBeVisible();

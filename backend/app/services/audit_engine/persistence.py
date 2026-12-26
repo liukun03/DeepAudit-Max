@@ -48,6 +48,7 @@ from app.services.llm.config_profiles import (
 from app.services.llm.factory import LLMFactory
 from app.services.llm.types import FatalLLMError
 from app.services.realtime import TaskEventPublisher, get_broker
+from app.services.system_settings import get_sandbox_resource_limits
 from app.utils.repo_utils import repository_token
 
 from .activity_log import stream_activity_log as _stream_activity_log
@@ -234,6 +235,31 @@ def _clamp(value: str | None, limit: int) -> str | None:
         return None
     cleaned = str(value).replace("\x00", "")
     return cleaned[:limit] if len(cleaned) > limit else cleaned
+
+
+def _is_dynamically_verified(cand: board_models.CandidateFinding) -> bool:
+    """Only a confirmation at a dynamic tier, where the run had to match an expectation, is proof."""
+    return cand.verification_status == "confirmed" and cand.verification_tier in {
+        VerificationTier.TIER_A_POC,
+        VerificationTier.TIER_B_SCRIPT,
+    }
+
+
+def _review_status(cand: board_models.CandidateFinding) -> str | None:
+    """Status a Verifier review earns, or None when the finding was never verified."""
+    if _is_dynamically_verified(cand):
+        return FindingStatus.VERIFIED
+    if cand.verification_status == "confirmed":
+        # Only tier_c_static is a static confirmation; a confirmation at any other
+        # non-dynamic tier carries no usable evidence.
+        return (
+            FindingStatus.STATIC_CONFIRMED
+            if cand.verification_tier == VerificationTier.TIER_C_STATIC
+            else FindingStatus.NEEDS_REVIEW
+        )
+    if cand.verification_status == "inconclusive":
+        return FindingStatus.NEEDS_REVIEW
+    return None
 
 
 async def _add_checkpoint(db, task: AgentTask, record: dict) -> None:
@@ -750,17 +776,19 @@ async def sync_pipeline_state(
                 if isinstance(cand.attack_preconditions, list)
                 else cand.attack_preconditions
             )
-            is_verified = cand.verification_status == "confirmed"
+            # Three tiers: dynamic proof is verified, a static confirmation has its own
+            # status, and anything the Verifier could not prove is left for a human.
+            is_verified = _is_dynamically_verified(cand)
+            reviewed = _review_status(cand)
             if cand.critic_verdict == CriticVerdict.REJECTED_FP:
                 status = FindingStatus.FALSE_POSITIVE
-            elif is_verified:
-                status = FindingStatus.VERIFIED
             else:
-                status = (
-                    row.status
-                    if row.status in {FindingStatus.FIXED, FindingStatus.WONT_FIX}
-                    else FindingStatus.NEW
-                )
+                status = reviewed or FindingStatus.NEW
+                if (
+                    status != FindingStatus.VERIFIED
+                    and row.status in {FindingStatus.FIXED, FindingStatus.WONT_FIX}
+                ):
+                    status = row.status
 
             row.vulnerability_type = _clamp(cand.vulnerability_type, 100) or "other"
             row.severity = _clamp(cand.severity.lower(), 20) or "medium"
@@ -881,9 +909,7 @@ async def sync_pipeline_state(
         task.signals_triaged = snapshot.coverage.signals_triaged
 
         task.findings_count = len(active_findings)
-        task.verified_count = sum(
-            1 for f in active_findings if f.verification_status == "confirmed"
-        )
+        task.verified_count = sum(1 for f in active_findings if _is_dynamically_verified(f))
         task.false_positive_count = len(rejected_findings)
         task.findings_rejected_fp = len(rejected_findings)
         task.critical_count = sum(1 for f in active_findings if f.severity.lower() == "critical")
@@ -1579,9 +1605,12 @@ async def run_v2_task_worker(
             role_model_overrides = agent_config.get("role_model_overrides")
             if not isinstance(role_model_overrides, dict):
                 role_model_overrides = {}
+            # Read once per run so every sandbox this task starts uses the same limits.
+            sandbox_limits = await get_sandbox_resource_limits(db)
 
             task_meta = {
                 "role_model_overrides": role_model_overrides,
+                "sandbox_limits": sandbox_limits,
                 "engine_mode": task.engine_mode or "standard",
                 "audit_profile": task.audit_profile or "deep",
                 "max_concurrency": task.max_concurrency or 6,
@@ -1695,6 +1724,9 @@ async def run_v2_task_worker(
                     audit_profile=task_meta["audit_profile"],
                     engine_mode=task_meta["engine_mode"],
                     role_model_overrides=task_meta["role_model_overrides"],
+                    sandbox_memory_limit_mb=task_meta["sandbox_limits"].memory_limit_mb,
+                    sandbox_cpu_limit=task_meta["sandbox_limits"].cpu_limit,
+                    sandbox_pids_limit=task_meta["sandbox_limits"].pids_limit,
                     verification_level=task_meta["verification_level"],
                     max_concurrency=task_meta["max_concurrency"],
                     token_budget=task_meta["token_budget"],

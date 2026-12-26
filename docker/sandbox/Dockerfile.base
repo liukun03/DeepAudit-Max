@@ -18,7 +18,7 @@ ENV VIRTUAL_ENV=/opt/audit-venv \
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates curl fd-find git jq php-cli ripgrep \
+        ca-certificates curl fd-find git jq php-cli ripgrep cppcheck flawfinder \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/* \
     && ln -s /usr/bin/fdfind /usr/local/bin/fd
@@ -55,13 +55,13 @@ case "$TARGETARCH" in
     amd64)
         leaks_arch=x64
         leaks_sha=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-        osv_sha=b8440f451509ea4a4f12b363352659e7c37718d8e170d537ffdd481b031cfd41
+        osv_sha=57f5f728d1d2e5fe74c38e9e900d3ce707316b206360cfc3a798eb997d183b1f
         opengrep_arch=x86
         opengrep_sha=c5c4eaa125fb86348107e90faedee4fb8dfcd69b02eede3d035a7dd798e73a74 ;;
     arm64)
         leaks_arch=arm64
         leaks_sha=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080
-        osv_sha=57821f223373d259469d5d08bd7710cd228e7c056aaa5ab70045ba3f9d32c991
+        osv_sha=883a9bd165b837e92a745ec87d7a307d663420009f553d1a78415a399a7d63fc
         opengrep_arch=aarch64
         opengrep_sha=135a399a546e555f386dec49fd66ccd4a569245d0e304b0109974c98d97470ca ;;
     *) echo "Unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;;
@@ -71,12 +71,27 @@ curl -fsSL --retry 3 "https://github.com/gitleaks/gitleaks/releases/download/v8.
 echo "$leaks_sha  /tmp/gitleaks.tar.gz" | sha256sum -c -
 tar -xzf /tmp/gitleaks.tar.gz -C /out/bin gitleaks
 rm /tmp/gitleaks.tar.gz
-curl -fsSL --retry 3 "https://github.com/google/osv-scanner/releases/download/v1.6.2/osv-scanner_1.6.2_linux_${TARGETARCH}" -o /out/bin/osv-scanner
+curl -fsSL --retry 3 "https://github.com/google/osv-scanner/releases/download/v2.8.1/osv-scanner_linux_${TARGETARCH}" -o /out/bin/osv-scanner
 echo "$osv_sha  /out/bin/osv-scanner" | sha256sum -c -
 chmod 0755 /out/bin/osv-scanner
 curl -fsSL --retry 3 "https://github.com/opengrep/opengrep/releases/download/v2.2.0/opengrep_linux_${opengrep_arch}" -o /out/bin/opengrep
 echo "$opengrep_sha  /out/bin/opengrep" | sha256sum -c -
 chmod 0755 /out/bin/opengrep
+SH
+
+FROM runtime AS osv-db
+ARG OSV_DB_ECOSYSTEMS="PyPI npm Go Maven crates.io RubyGems Packagist NuGet"
+
+RUN <<'SH'
+set -eu
+mkdir -p /out/osv-scalibr
+for eco in $OSV_DB_ECOSYSTEMS; do
+    mkdir -p "/out/osv-scalibr/$eco"
+    curl -fsSL --retry 3 "https://osv-vulnerabilities.storage.googleapis.com/${eco}/all.zip" \
+        -o "/out/osv-scalibr/$eco/all.zip"
+    test -s "/out/osv-scalibr/$eco/all.zip"
+    python3 -m zipfile -l "/out/osv-scalibr/$eco/all.zip" >/dev/null
+done
 SH
 
 FROM runtime AS rules
@@ -97,7 +112,19 @@ test -s "$(find /opt/rules/semgrep/python -type f -print -quit)" || {
     exit 1
 }
 install -Dm644 LICENSE /usr/local/share/doc/semgrep-rules/LICENSE
+# C/C++ rules: 0xdea/semgrep-rules (MIT), pinned commit; exclude two noisy rules.
+git init /tmp/cpp-rules
+cd /tmp/cpp-rules
+git remote add origin https://github.com/0xdea/semgrep-rules.git
+git fetch --depth 1 origin aa9026a6d1bb17284c4a588dcd06d57178de4b4d
+git checkout FETCH_HEAD
+mkdir -p /opt/rules/semgrep/cpp
+cp rules/c/*.yaml /opt/rules/semgrep/cpp/
+rm -f /opt/rules/semgrep/cpp/interesting-api-calls.yaml /opt/rules/semgrep/cpp/high-entropy-assignment.yaml
+test -s /opt/rules/semgrep/cpp/command-injection.yaml
+install -Dm644 LICENSE /usr/local/share/doc/semgrep-rules/LICENSE-0xdea
 cd /
+rm -rf /tmp/cpp-rules
 rm -rf /tmp/semgrep-rules
 SH
 
@@ -105,6 +132,7 @@ FROM runtime
 COPY --from=javascript /opt/node/ /usr/local/
 COPY --from=compact-venv /opt/audit-venv/ /opt/audit-venv/
 COPY --from=scanners /out/bin/ /usr/local/bin/
+COPY --from=osv-db /out/osv-scalibr/ /opt/osv-db/osv-scalibr/
 COPY --from=rules /opt/rules/semgrep/ /opt/rules/semgrep/
 COPY --from=rules /usr/local/share/doc/semgrep-rules/ /usr/local/share/doc/semgrep-rules/
 
@@ -112,7 +140,8 @@ RUN groupadd --gid 1000 sandbox \
     && useradd --uid 1000 --gid sandbox --create-home --shell /bin/bash sandbox \
     && install -d -o sandbox -g sandbox /workspace /work
 
-ENV HOME=/home/sandbox
+ENV HOME=/home/sandbox \
+    OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/opt/osv-db
 USER sandbox
 WORKDIR /workspace
 RUN --network=none --mount=type=tmpfs,target=/tmp <<'SH'
@@ -122,6 +151,10 @@ export HOME
 cd "$HOME"
 ast-grep --version
 opengrep --version
+cppcheck --version
+flawfinder --version
+test -s /opt/osv-db/osv-scalibr/PyPI/all.zip
+test -s /opt/rules/semgrep/cpp/command-injection.yaml
 echo 'print(42)' > check.py
 semgrep --quiet --config /opt/rules/semgrep/python --no-git-ignore --metrics=off --json check.py > report.json
 jq -e '.errors == [] and .paths.scanned == ["check.py"]' report.json

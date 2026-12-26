@@ -518,7 +518,8 @@ class FindingStatus:
 
     NEW = "new"  # 新发现
     ANALYZING = "analyzing"  # 分析中
-    VERIFIED = "verified"  # 已验证
+    VERIFIED = "verified"  # 已验证（动态证据）
+    STATIC_CONFIRMED = "static_confirmed"  # 静态确认（Verifier 读代码确认，无动态证据）
     FALSE_POSITIVE = "false_positive"  # 误报
     NEEDS_REVIEW = "needs_review"  # 需要人工审核
     FIXED = "fixed"  # 已修复

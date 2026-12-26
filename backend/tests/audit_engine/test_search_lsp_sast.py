@@ -557,7 +557,9 @@ async def test_optional_tools_offline_database_fallback_and_concurrency():
             if cmd[0] == "sh":
                 return execution(code=1)
             if cmd[0] == "osv-scanner":
-                assert "--experimental-offline" in cmd
+                assert cmd[:3] == ["osv-scanner", "scan", "source"]
+                assert "--offline" in cmd and "--experimental-offline" not in cmd
+                assert "--skip-git" not in cmd
                 return execution(
                     code=127, stderr="no offline version of the OSV database is available"
                 )
@@ -578,11 +580,285 @@ async def test_optional_tools_offline_database_fallback_and_concurrency():
     sandbox.read_work_file.return_value = b"[]"
     report = await BaselineSastRunner(sandbox).run()
     assert report.errors == [] and report.tools_executed == ["gitleaks", "semgrep"]
-    assert set(report.tools_skipped) == {"osv-scanner", "gosec", "phpstan", "cppcheck", "bandit"}
+    assert set(report.tools_skipped) == {
+        "osv-scanner",
+        "gosec",
+        "phpstan",
+        "cppcheck",
+        "flawfinder",
+        "bandit",
+    }
     assert "database" in report.tools_skipped["osv-scanner"]
+    assert report.workspace_files == 4
+    assert report.tool_stats["semgrep"]["signals"] == 0
     assert peak == 2 and len([c for c in calls if c[0] == "semgrep"]) == 2
     assert not semgrep_overlaps
-    assert {c[-1] for c in calls if c[0] == "sh"} == {"gosec", "phpstan", "cppcheck"}
+    assert {c[-1] for c in calls if c[0] == "sh"} == {"gosec", "phpstan", "cppcheck", "flawfinder"}
+
+
+def test_osv_aggregates_package_vulnerabilities_and_caps_manifest():
+    from app.services.audit_engine.sast.normalizer import OSV_MAX_SIGNALS_PER_MANIFEST
+
+    report = {
+        "results": [
+            {
+                "source": {"path": "/workspace/requirements.txt"},
+                "packages": [
+                    {
+                        "package": {"name": "requests", "version": "2.31.0", "ecosystem": "PyPI"},
+                        "groups": [
+                            {"ids": ["A-1"], "max_severity": "5.6"},
+                            {"ids": ["A-2"], "max_severity": "9.8"},
+                            {"ids": ["A-3"], "max_severity": "4.0"},
+                        ],
+                        "vulnerabilities": [
+                            {"id": "A-1", "summary": "one", "database_specific": {"cwe_ids": ["CWE-1"]}},
+                            {"id": "A-2", "summary": "two", "database_specific": {"cwe_ids": ["CWE-89"]}},
+                            {"id": "A-3", "summary": "three", "database_specific": None},
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    (signal,) = normalize_report("osv-scanner", report)
+    assert signal.rule_id == "A-2" and signal.severity == "critical" and signal.cwe_id == "CWE-89"
+    assert "3 known vulnerabilities" in signal.message and "A-2" in signal.message
+    assert signal.file_path == "requirements.txt"
+
+    packages = [
+        {
+            "package": {"name": f"pkg-{i}", "version": "1.0", "ecosystem": "PyPI"},
+            "groups": [{"ids": [f"B-{i}"], "max_severity": f"{3 + i % 5}.0"}],
+            "vulnerabilities": [
+                {
+                    "id": f"B-{i}",
+                    "summary": f"issue {i}",
+                    "database_specific": {"cwe_ids": ["CWE-79"]},
+                }
+            ],
+        }
+        for i in range(20)
+    ]
+    capped = normalize_report(
+        "osv-scanner",
+        {"results": [{"source": {"path": "/workspace/requirements.txt"}, "packages": packages}]},
+    )
+    assert len(capped) == OSV_MAX_SIGNALS_PER_MANIFEST + 1
+    assert capped[-1].rule_id == "osv-additional-packages"
+    assert "8 additional vulnerable packages" in capped[-1].message
+    assert all(s.tool_name == "osv-scanner" for s in capped)
+
+
+async def test_osv_v2_offline_command_and_normalization():
+    calls = []
+    payload = {
+        "results": [
+            {
+                "source": {"path": "/workspace/requirements.txt", "type": "lockfile"},
+                "packages": [
+                    {
+                        "package": {
+                            "name": "requests",
+                            "version": "2.31.0",
+                            "ecosystem": "PyPI",
+                        },
+                        "groups": [{"ids": ["PYSEC-2026-1873"], "max_severity": "5.6"}],
+                        "vulnerabilities": [
+                            {
+                                "id": "PYSEC-2026-1873",
+                                "summary": "Requests issue",
+                                "database_specific": None,
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+        "errors": [],
+    }
+
+    async def execute(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[0] == "rg":
+            return execution("requirements.txt\0")
+        if cmd[0] == "find":
+            return execution("/opt/rules/semgrep/python\n")
+        if cmd[0] == "osv-scanner":
+            return execution(json.dumps(payload))
+        if cmd[0] == "semgrep":
+            return execution(code=2, stderr="Unsupported option")
+        if cmd[0] == "gitleaks":
+            return execution()
+        return execution(code=1)
+
+    sandbox = AsyncMock()
+    sandbox.exec.side_effect = execute
+    sandbox.read_work_file.return_value = b"[]"
+    report = await BaselineSastRunner(sandbox).run()
+    assert report.errors == []
+    osv_cmd = next(c for c in calls if c[0] == "osv-scanner")
+    assert osv_cmd[:3] == ["osv-scanner", "scan", "source"]
+    assert "--offline" in osv_cmd and "--lockfile" in osv_cmd
+    assert osv_cmd[osv_cmd.index("--lockfile") + 1] == "/workspace/requirements.txt"
+    osv_signals = [s for s in report.signals if s.tool_name == "osv-scanner"]
+    assert len(osv_signals) == 1
+    assert osv_signals[0].rule_id == "PYSEC-2026-1873"
+    assert osv_signals[0].file_path == "requirements.txt"
+    assert osv_signals[0].severity == "medium"
+
+
+async def test_flawfinder_runner_and_sarif_normalization():
+    sarif = {
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "Flawfinder",
+                        "rules": [
+                            {
+                                "id": "FF1001",
+                                "defaultConfiguration": {"level": "error"},
+                                "relationships": [
+                                    {
+                                        "target": {
+                                            "id": "CWE-120",
+                                            "toolComponent": {"name": "CWE"},
+                                        }
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                },
+                "results": [
+                    {
+                        "ruleId": "FF1001",
+                        "level": "error",
+                        "message": {"text": "buffer overflow"},
+                        "locations": [
+                            {
+                                "physicalLocation": {
+                                    "artifactLocation": {"uri": "/workspace/a.c"},
+                                    "region": {
+                                        "startLine": 5,
+                                        "endLine": 5,
+                                        "snippet": {"text": "strcpy(buf, user);"},
+                                    },
+                                }
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    (signal,) = normalize_report("flawfinder", sarif)
+    assert signal.tool_name == "flawfinder" and signal.rule_id == "FF1001"
+    assert signal.cwe_id == "CWE-120" and signal.severity == "high"
+    assert (signal.file_path, signal.line_start, signal.snippet) == (
+        "a.c",
+        5,
+        "strcpy(buf, user);",
+    )
+
+    async def execute(cmd, **kwargs):
+        if cmd[0] == "rg":
+            return execution("a.c\0")
+        if cmd[0] == "find":
+            return execution(code=1)
+        if cmd[0] == "sh":
+            return execution("/usr/bin/flawfinder\n") if cmd[-1] == "flawfinder" else execution(code=1)
+        if cmd[0] == "flawfinder":
+            return execution(json.dumps(sarif))
+        if cmd[0] == "gitleaks":
+            return execution()
+        raise AssertionError(cmd)
+
+    sandbox = AsyncMock()
+    sandbox.exec.side_effect = execute
+    sandbox.read_work_file.return_value = b"[]"
+    report = await BaselineSastRunner(sandbox).run()
+    assert report.errors == []
+    assert "flawfinder" in report.tools_executed
+    flaw_signals = [s for s in report.signals if s.tool_name == "flawfinder"]
+    assert len(flaw_signals) == 1 and flaw_signals[0].rule_id == "FF1001"
+
+
+async def test_sast_timeout_splits_configs_and_keeps_partial_results():
+    calls = []
+
+    def result_for(config: str) -> ExecResult:
+        lang = config.rsplit("/", 1)[-1]
+        path = "src/a.go" if lang == "go" else "src/a.py"
+        return ExecResult(
+            exit_code=0,
+            stdout=json.dumps(
+                {
+                    "results": [
+                        {
+                            "check_id": f"rule-{lang}",
+                            "path": f"/workspace/{path}",
+                            "start": {"line": 2},
+                            "end": {"line": 2},
+                            "extra": {
+                                "message": "finding",
+                                "severity": "WARNING",
+                                "lines": "x",
+                                "metadata": {"cwe": "CWE-79"},
+                            },
+                        }
+                    ],
+                    "errors": [],
+                }
+            ),
+            stderr="",
+            duration_ms=5,
+            timed_out=False,
+            truncated=False,
+        )
+
+    async def execute(cmd, **kwargs):
+        calls.append(cmd)
+        if cmd[0] == "rg":
+            return execution("src/a.go\0src/a.py\0")
+        if cmd[0] == "find":
+            return execution("/opt/rules/semgrep/go\n/opt/rules/semgrep/python\n")
+        if cmd[0] == "sh":
+            return (
+                execution("/usr/local/bin/opengrep\n")
+                if cmd[-1] == "opengrep"
+                else execution(code=1)
+            )
+        if cmd[0] == "bandit":
+            return execution('{"results": []}')
+        if cmd[0] == "opengrep":
+            if cmd[-1] == "--config" or cmd.count("--config") > 1:
+                return ExecResult(
+                    exit_code=0,
+                    stdout="",
+                    stderr="",
+                    duration_ms=300000,
+                    timed_out=True,
+                    truncated=False,
+                )
+            config = cmd[cmd.index("--config") + 1]
+            return result_for(config)
+        if cmd[0] == "gitleaks":
+            return execution()
+        raise AssertionError(cmd)
+
+    sandbox = AsyncMock()
+    sandbox.exec.side_effect = execute
+    sandbox.read_work_file.return_value = b"[]"
+    report = await BaselineSastRunner(sandbox, engine="opengrep").run()
+    assert report.errors == []
+    assert report.tools_executed == ["bandit", "gitleaks", "opengrep"]
+    rule_ids = {s.rule_id for s in report.signals}
+    assert rule_ids == {"rule-go", "rule-python"}
+    opengrep_calls = [c for c in calls if c[0] == "opengrep"]
+    assert len(opengrep_calls) == 3
+    assert report.tool_stats["opengrep"]["signals"] == 2
 
 
 async def test_opengrep_engine_flags_and_normalization():
@@ -847,6 +1123,88 @@ async def test_docker_opengrep_offline_baseline(sandbox):
         for s in opengrep_signals
     ), opengrep_signals
     assert any(s.snippet and s.snippet != "requires login" for s in opengrep_signals)
+
+
+async def test_docker_osv_v2_offline_database(docker_client, tmp_path):
+    (tmp_path / "requirements.txt").write_text("requests==2.31.0\n", encoding="utf-8")
+    task = f"search-lsp-sast-{uuid4().hex}"
+    spec = SandboxSpec(task_id=task, labels={"qzaudit.test_suite": "search_lsp_sast"})
+    filters = {"label": f"qzaudit.task_id={task}"}
+    try:
+        async with PersistentSandbox(spec, tmp_path, client=docker_client) as box:
+            report = await BaselineSastRunner(box, engine="opengrep").run()
+    finally:
+        assert docker_client.containers.list(all=True, filters=filters) == []
+    assert report.errors == []
+    assert "osv-scanner" in report.tools_executed
+    assert "osv-scanner" not in report.tools_skipped
+    osv_signals = [s for s in report.signals if s.tool_name == "osv-scanner"]
+    assert osv_signals
+    assert any(s.file_path == "requirements.txt" and "requests" in s.message for s in osv_signals)
+
+
+@pytest.mark.parametrize("sandbox", ["cpp_parser_overflow"], indirect=True)
+async def test_docker_flawfinder_and_cppcheck_baseline(sandbox):
+    report = await BaselineSastRunner(sandbox, engine="opengrep").run()
+    assert report.errors == []
+    assert "flawfinder" in report.tools_executed
+    assert "cppcheck" in report.tools_executed
+    assert "opengrep" in report.tools_executed
+    flaw_signals = [s for s in report.signals if s.tool_name == "flawfinder"]
+    assert flaw_signals
+    assert any(
+        s.rule_id == "FF1004" and s.file_path == "src/parser/header.cpp" and s.cwe_id == "CWE-120"
+        for s in flaw_signals
+    ), flaw_signals
+    assert report.workspace_files >= 5
+    assert report.tool_stats["flawfinder"]["signals"] >= 1
+    assert report.tool_stats["opengrep"]["errors"] == 0
+
+
+async def test_docker_cpp_opengrep_rules(tmp_path, docker_client):
+    (tmp_path / "main.cpp").write_text(
+        "#include <cstdlib>\n"
+        "#include <cstdio>\n"
+        "#include <cstring>\n"
+        "int main(int argc, char **argv) {\n"
+        "    char buf[16];\n"
+        "    strcpy(buf, argv[1]);\n"
+        "    FILE *f = popen(argv[1], \"r\");\n"
+        "    if (f) pclose(f);\n"
+        "    return system(argv[1]);\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    task = f"search-lsp-sast-{uuid4().hex}"
+    spec = SandboxSpec(task_id=task, labels={"qzaudit.test_suite": "search_lsp_sast"})
+    filters = {"label": f"qzaudit.task_id={task}"}
+    try:
+        async with PersistentSandbox(spec, tmp_path, client=docker_client) as box:
+            report = await BaselineSastRunner(box, engine="opengrep").run()
+    finally:
+        assert docker_client.containers.list(all=True, filters=filters) == []
+    assert report.errors == []
+    assert "opengrep" in report.tools_executed
+    opengrep_signals = [s for s in report.signals if s.tool_name == "opengrep"]
+    assert opengrep_signals
+    assert any(
+        s.rule_id in {
+            "raptor-insecure-api-strcpy-strcat",
+            "raptor-write-into-stack-buffer",
+        }
+        and s.file_path == "main.cpp"
+        for s in opengrep_signals
+    ), opengrep_signals
+    # Cross-tool dedup may merge the command-injection rule into Flawfinder's FF1043.
+    assert any(
+        s.rule_id == "raptor-command-injection" or "raptor-command-injection" in s.message
+        for s in report.signals
+    ), report.signals
+    assert any(s.snippet and s.snippet != "requires login" for s in opengrep_signals)
+    assert not any(
+        s.rule_id in {"raptor-interesting-api-calls", "raptor-high-entropy-assignment"}
+        for s in report.signals
+    )
 
 
 async def test_docker_lsp_timeout_reaps_remote_server_and_worker(sandbox, monkeypatch):

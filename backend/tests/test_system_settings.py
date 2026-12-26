@@ -3,6 +3,7 @@
 import json
 
 import pytest
+
 from app.core import security
 from app.core.security import create_access_token
 from app.models import AgentTask, InstantAnalysis, Project, SystemSetting, User
@@ -11,10 +12,17 @@ from app.services.llm.types import trusted_model_endpoint
 from app.services.system_settings import (
     INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE_KEY,
     MODEL_ALLOWED_ENDPOINTS_KEY,
+    SANDBOX_CPU_LIMIT_KEY,
+    SANDBOX_MEMORY_LIMIT_MB_KEY,
+    SANDBOX_PIDS_LIMIT_KEY,
     get_instant_analysis_max_concurrent_per_profile,
+    get_sandbox_resource_limits,
     load_runtime_model_allowed_endpoints,
     normalize_instant_analysis_max_concurrent_per_profile,
     normalize_model_allowed_endpoints,
+    normalize_sandbox_cpu_limit,
+    normalize_sandbox_memory_limit_mb,
+    normalize_sandbox_pids_limit,
 )
 
 
@@ -130,6 +138,9 @@ async def test_registration_approval_setting_permissions_defaults_and_partial_up
         "registrationApprovalRequired": False,
         "modelAllowedEndpoints": [],
         "instantAnalysisMaxConcurrentPerProfile": 1,
+        "sandboxMemoryLimitMb": 1024,
+        "sandboxCpuLimit": 2.0,
+        "sandboxPidsLimit": 256,
     }
 
     approval_enabled = await rbac_client.put(
@@ -141,6 +152,9 @@ async def test_registration_approval_setting_permissions_defaults_and_partial_up
         "registrationApprovalRequired": True,
         "modelAllowedEndpoints": [],
         "instantAnalysisMaxConcurrentPerProfile": 1,
+        "sandboxMemoryLimitMb": 1024,
+        "sandboxCpuLimit": 2.0,
+        "sandboxPidsLimit": 256,
     }
     defaults = (await rbac_client.get("/config/defaults")).json()
     assert defaults["publicRegistrationEnabled"] is True
@@ -155,6 +169,9 @@ async def test_registration_approval_setting_permissions_defaults_and_partial_up
         "registrationApprovalRequired": True,
         "modelAllowedEndpoints": [],
         "instantAnalysisMaxConcurrentPerProfile": 1,
+        "sandboxMemoryLimitMb": 1024,
+        "sandboxCpuLimit": 2.0,
+        "sandboxPidsLimit": 256,
     }
 
 
@@ -281,6 +298,9 @@ async def test_admin_manages_model_allowlist_and_it_applies_without_restart(
             "https://relay.example.com/v1",
         ],
         "instantAnalysisMaxConcurrentPerProfile": 1,
+        "sandboxMemoryLimitMb": 1024,
+        "sandboxCpuLimit": 2.0,
+        "sandboxPidsLimit": 256,
     }
     assert trusted_model_endpoint(private_endpoint + "/") == private_endpoint
     with pytest.raises(ValueError):
@@ -480,3 +500,169 @@ async def test_database_health_is_admin_only_and_global_while_personal_data_stay
     exported = await rbac_client.get("/database/export", headers=member_headers)
     assert exported.status_code == 200, exported.text
     assert [project["id"] for project in exported.json()["data"]["projects"]] == ["member-project"]
+
+
+def _limits(payload: dict) -> tuple:
+    return (
+        payload["sandboxMemoryLimitMb"],
+        payload["sandboxCpuLimit"],
+        payload["sandboxPidsLimit"],
+    )
+
+
+async def test_admin_configures_sandbox_resource_limits(rbac_client, rbac_sessions):
+    member_headers = _headers("member")
+    assert (
+        await rbac_client.get("/config/system-settings", headers=member_headers)
+    ).status_code == 403
+    assert (
+        await rbac_client.put(
+            "/config/system-settings",
+            json={"sandboxMemoryLimitMb": 2048},
+            headers=member_headers,
+        )
+    ).status_code == 403
+
+    initial = await rbac_client.get("/config/system-settings")
+    assert initial.status_code == 200
+    assert _limits(initial.json()) == (1024, 2.0, 256)
+
+    saved = await rbac_client.put(
+        "/config/system-settings",
+        json={"sandboxMemoryLimitMb": 4096, "sandboxCpuLimit": 3.5, "sandboxPidsLimit": 512},
+    )
+    assert saved.status_code == 200, saved.text
+    assert _limits(saved.json()) == (4096, 3.5, 512)
+    current = await rbac_client.get("/config/system-settings")
+    assert _limits(current.json()) == (4096, 3.5, 512)
+    # Sending only the limits leaves the other system settings as they were
+    for key in (
+        "publicRegistrationEnabled",
+        "registrationApprovalRequired",
+        "modelAllowedEndpoints",
+        "instantAnalysisMaxConcurrentPerProfile",
+    ):
+        assert current.json()[key] == initial.json()[key]
+
+    async with rbac_sessions() as db:
+        limits = await get_sandbox_resource_limits(db)
+    assert (limits.memory_limit_mb, limits.cpu_limit, limits.pids_limit) == (4096, 3.5, 512)
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"sandboxMemoryLimitMb": 255},
+        {"sandboxMemoryLimitMb": 65537},
+        {"sandboxMemoryLimitMb": 2048.5},
+        {"sandboxMemoryLimitMb": True},
+        {"sandboxMemoryLimitMb": "2048"},
+        {"sandboxCpuLimit": 0.49},
+        {"sandboxCpuLimit": 16.01},
+        {"sandboxCpuLimit": True},
+        {"sandboxCpuLimit": "two"},
+        {"sandboxPidsLimit": 31},
+        {"sandboxPidsLimit": 4097},
+        {"sandboxPidsLimit": 2.5},
+        {"sandboxPidsLimit": True},
+    ],
+)
+async def test_invalid_sandbox_limit_is_rejected_without_partial_updates(rbac_client, patch):
+    before = await rbac_client.put(
+        "/config/system-settings",
+        json={"sandboxMemoryLimitMb": 2048, "sandboxCpuLimit": 2, "sandboxPidsLimit": 300},
+    )
+    assert before.status_code == 200, before.text
+
+    rejected = await rbac_client.put(
+        "/config/system-settings",
+        json={
+            "sandboxMemoryLimitMb": 4096,
+            "sandboxCpuLimit": 4,
+            "sandboxPidsLimit": 400,
+            **patch,
+        },
+    )
+    assert rejected.status_code == 400
+    assert "沙箱" in rejected.json()["detail"]
+    current = await rbac_client.get("/config/system-settings")
+    assert current.json() == before.json()
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, True, "2048", 2048.0, 255, 65537],
+)
+def test_sandbox_memory_limit_normalizer_is_strict(value):
+    with pytest.raises(ValueError):
+        normalize_sandbox_memory_limit_mb(value)
+
+
+@pytest.mark.parametrize("value", [None, True, "2", "two", 0.25, 16.5, float("inf"), float("nan")])
+def test_sandbox_cpu_limit_normalizer_is_strict(value):
+    with pytest.raises(ValueError):
+        normalize_sandbox_cpu_limit(value)
+
+
+@pytest.mark.parametrize("value", [None, True, "256", 256.0, 31, 4097])
+def test_sandbox_pids_limit_normalizer_is_strict(value):
+    with pytest.raises(ValueError):
+        normalize_sandbox_pids_limit(value)
+
+
+def test_sandbox_cpu_limit_accepts_whole_and_fractional_cores():
+    assert normalize_sandbox_cpu_limit(2) == 2.0
+    assert normalize_sandbox_cpu_limit(0.5) == 0.5
+    assert normalize_sandbox_cpu_limit(16) == 16.0
+    assert normalize_sandbox_cpu_limit(3.254) == 3.25
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ("", (1024, 2.0, 256)),
+        ("not-a-number", (1024, 2.0, 256)),
+        ("-5", (1024, 2.0, 256)),
+        ("0", (1024, 2.0, 256)),
+        ("999999", (1024, 2.0, 256)),
+        ("2048", (2048, 2.0, 256)),
+    ],
+)
+async def test_corrupt_sandbox_memory_setting_falls_back_to_the_default(
+    rbac_sessions, stored, expected
+):
+    async with rbac_sessions() as db:
+        db.add(SystemSetting(key=SANDBOX_MEMORY_LIMIT_MB_KEY, value=stored))
+        await db.commit()
+        limits = await get_sandbox_resource_limits(db)
+    assert (limits.memory_limit_mb, limits.cpu_limit, limits.pids_limit) == expected
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ("", 2.0),
+        ("abc", 2.0),
+        ("nan", 2.0),
+        ("inf", 2.0),
+        ("0.1", 2.0),
+        ("100", 2.0),
+        ("3.5", 3.5),
+        ("4", 4.0),
+    ],
+)
+async def test_corrupt_sandbox_cpu_setting_falls_back_to_the_default(rbac_sessions, stored, expected):
+    async with rbac_sessions() as db:
+        db.add(SystemSetting(key=SANDBOX_CPU_LIMIT_KEY, value=stored))
+        await db.commit()
+        limits = await get_sandbox_resource_limits(db)
+    assert limits.cpu_limit == expected
+
+
+@pytest.mark.parametrize(("stored", "expected"), [("", 256), ("x", 256), ("16", 256), ("512", 512)])
+async def test_corrupt_sandbox_pids_setting_falls_back_to_the_default(rbac_sessions, stored, expected):
+    async with rbac_sessions() as db:
+        db.add(SystemSetting(key=SANDBOX_PIDS_LIMIT_KEY, value=stored))
+        await db.commit()
+        limits = await get_sandbox_resource_limits(db)
+    assert limits.pids_limit == expected

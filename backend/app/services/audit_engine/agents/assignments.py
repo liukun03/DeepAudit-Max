@@ -38,12 +38,30 @@ from ..tools.submissions import (
 _PYTEST_RAN = re.compile(r"\b[1-9]\d* (?:passed|failed)\b")
 _NODE_TEST_RAN = re.compile(r"(?m)^(?:[#ℹ]\s+)?(?:pass|fail) [1-9]\d*\s*$")
 _MAX_OBSERVATION_CHARS = 16_000
+_MAX_RAW_CHARS = 100_000
 
 
 def _bounded_output(text: str) -> str:
     if len(text) <= _MAX_OBSERVATION_CHARS:
         return text
     return text[:_MAX_OBSERVATION_CHARS] + "\n... [truncated]"
+
+
+def _raw_output(record: dict[str, Any]) -> str:
+    text = f"{record.get('stdout') or ''}\n{record.get('stderr') or ''}"
+    return text[:_MAX_RAW_CHARS]
+
+
+def _squash_whitespace(text: str) -> str:
+    return " ".join(text.split())
+
+
+_PROOF_REQUIRED_MESSAGE = (
+    "Confirming tier_a_poc/tier_b_script needs a sandbox_exec or sandbox_http call whose "
+    "expect_output matched the real output. Re-run the PoC with expect_output set to a pattern "
+    "that only appears when the exploit impact is observed, or submit "
+    "verification_status=inconclusive (or tier_c_static)."
+)
 
 
 def _valid_regression_record(test_path: str, record: dict[str, Any]) -> bool:
@@ -183,7 +201,12 @@ class _ArtifactReader(ReadArtifactTool):
 
 
 class _SandboxEvidence:
-    """Tracks real dynamic sandbox observations produced by a Verifier run."""
+    """Tracks real dynamic sandbox observations produced by a Verifier run.
+
+    Every observation keeps the real output (``raw``) next to the model-facing JSON
+    (``output``). An observation only counts as proof (``met``) when the call declared
+    ``expect_output`` and the real output matched it.
+    """
 
     def __init__(self, context: ContextManager | None = None):
         self.context = context
@@ -193,6 +216,34 @@ class _SandboxEvidence:
         self.last_output: str | None = None
         self._synced_context = False
 
+    @staticmethod
+    def _observation(
+        *,
+        kind: str,
+        output: str,
+        raw: str,
+        raw_json: str,
+        expect_output: str | None,
+        matched: object,
+        **extra: Any,
+    ) -> dict[str, Any]:
+        return {
+            "kind": kind,
+            "output": _bounded_output(output),
+            "raw": raw[:_MAX_RAW_CHARS],
+            "raw_json": _bounded_output(raw_json),
+            "expected": expect_output or None,
+            "met": matched is True,
+            **extra,
+        }
+
+    def _record(self, observation: dict[str, Any]) -> None:
+        if observation["kind"] == "http":
+            self.http_observations.append(observation)
+        else:
+            self.exec_observations.append(observation)
+        self.last_output = observation["output"]
+
     def record_exec(
         self, args: SandboxExecArgs, record: dict[str, Any], *, test_path: str | None = None
     ) -> None:
@@ -200,36 +251,48 @@ class _SandboxEvidence:
         raw_json = json.dumps(record, ensure_ascii=False)
         if test_path is not None:
             if _valid_regression_record(test_path, record):
-                output = _bounded_output(f"{test_path}\n{raw_json}")
-                self.exec_observations.append(
-                    {"kind": "regression_test", "test_path": test_path, "output": output}
+                self._record(
+                    self._observation(
+                        kind="regression_test",
+                        output=f"{test_path}\n{raw_json}",
+                        raw=_raw_output(record),
+                        raw_json=raw_json,
+                        expect_output=args.expect_output,
+                        matched=record.get("expect_output_matched"),
+                        test_path=test_path,
+                    )
                 )
-                self.last_output = output
             return
         if _valid_dynamic_record(record):
-            output = _bounded_output(raw_json)
-            kind = "script" if args.script_content is not None else "command"
-            self.exec_observations.append({"kind": kind, "output": output})
-            self.last_output = output
+            self._record(
+                self._observation(
+                    kind="script" if args.script_content is not None else "command",
+                    output=raw_json,
+                    raw=_raw_output(record),
+                    raw_json=raw_json,
+                    expect_output=args.expect_output,
+                    matched=record.get("expect_output_matched"),
+                )
+            )
             if args.script_content and args.script_content.strip():
                 self.last_script = args.script_content
 
     def record_http(self, args: SandboxHttpArgs, response: dict[str, Any]) -> None:
         self._sync_from_context()
         raw_json = json.dumps(response, ensure_ascii=False)
-        output = _bounded_output(
-            f"{args.method} http://127.0.0.1:{args.port}{args.path}\n{raw_json}"
+        self._record(
+            self._observation(
+                kind="http",
+                output=f"{args.method} http://127.0.0.1:{args.port}{args.path}\n{raw_json}",
+                raw=str(response.get("body") or response.get("raw") or ""),
+                raw_json=raw_json,
+                expect_output=args.expect_output,
+                matched=response.get("expect_output_matched"),
+                method=args.method,
+                path=args.path,
+                port=args.port,
+            )
         )
-        self.http_observations.append(
-            {
-                "kind": "http",
-                "method": args.method,
-                "path": args.path,
-                "port": args.port,
-                "output": output,
-            }
-        )
-        self.last_output = output
 
     def _sync_from_context(self) -> None:
         if self._synced_context or self.context is None:
@@ -268,16 +331,26 @@ class _SandboxEvidence:
                     continue
                 if not isinstance(data, dict) or "error" in data:
                     continue
+                expect_output = (
+                    call_args.get("expect_output")
+                    if isinstance(call_args.get("expect_output"), str)
+                    else None
+                )
                 if name == "sandbox_http":
                     if any(key in data for key in ("status", "raw", "artifact_id")):
                         method = call_args.get("method", "GET")
                         port = call_args.get("port", "")
                         path = call_args.get("path", "")
-                        output = _bounded_output(
-                            f"{method} http://127.0.0.1:{port}{path}\n{content}"
+                        self._record(
+                            self._observation(
+                                kind="http",
+                                output=f"{method} http://127.0.0.1:{port}{path}\n{content}",
+                                raw=str(data.get("body") or data.get("raw") or ""),
+                                raw_json=content,
+                                expect_output=expect_output,
+                                matched=data.get("expect_output_matched"),
+                            )
                         )
-                        self.http_observations.append({"kind": "http", "output": output})
-                        self.last_output = output
                 elif name == "sandbox_exec":
                     raw_test = call_args.get("test_path")
                     if isinstance(raw_test, str) and raw_test.strip():
@@ -286,23 +359,32 @@ class _SandboxEvidence:
                         except ValueError:
                             continue
                         if "exit_code" in data and _valid_regression_record(norm_test, data):
-                            output = _bounded_output(f"{norm_test}\n{content}")
-                            self.exec_observations.append(
-                                {
-                                    "kind": "regression_test",
-                                    "test_path": norm_test,
-                                    "output": output,
-                                }
+                            self._record(
+                                self._observation(
+                                    kind="regression_test",
+                                    output=f"{norm_test}\n{content}",
+                                    raw=_raw_output(data),
+                                    raw_json=content,
+                                    expect_output=expect_output,
+                                    matched=data.get("expect_output_matched"),
+                                    test_path=norm_test,
+                                )
                             )
-                            self.last_output = output
                     elif "artifact_id" in data or (
                         "exit_code" in data and _valid_dynamic_record(data)
                     ):
                         script = call_args.get("script_content")
                         kind = "script" if isinstance(script, str) and script.strip() else "command"
-                        output = _bounded_output(content)
-                        self.exec_observations.append({"kind": kind, "output": output})
-                        self.last_output = output
+                        self._record(
+                            self._observation(
+                                kind=kind,
+                                output=content,
+                                raw=_raw_output(data),
+                                raw_json=content,
+                                expect_output=expect_output,
+                                matched=data.get("expect_output_matched"),
+                            )
+                        )
                         if kind == "script":
                             self.last_script = script
 
@@ -319,9 +401,34 @@ class _SandboxEvidence:
         )
 
     @property
+    def has_proof(self) -> bool:
+        """At least one dynamic call declared an expectation that the real output matched."""
+        self._sync_from_context()
+        return any(obs["met"] for obs in (*self.exec_observations, *self.http_observations))
+
+    def matches_output(self, text: str) -> bool:
+        """True when model-supplied poc_output quotes a real observation of this run."""
+        self._sync_from_context()
+        needle = _squash_whitespace(text)
+        if not needle:
+            return False
+        for obs in (*self.exec_observations, *self.http_observations):
+            for source in (obs["raw"], obs["raw_json"], obs["output"]):
+                haystack = _squash_whitespace(source or "")
+                if haystack and (needle in haystack or haystack in needle):
+                    return True
+        return False
+
+    @property
     def latest_observation(self) -> str | None:
         self._sync_from_context()
         return self.last_output
+
+    @property
+    def latest_proof(self) -> str | None:
+        self._sync_from_context()
+        proven = [obs for obs in (*self.exec_observations, *self.http_observations) if obs["met"]]
+        return proven[-1]["output"] if proven else None
 
     @property
     def latest_script(self) -> str | None:
@@ -469,31 +576,49 @@ class _AssignedSubmission(SubmitArtifactTool):
                             "pass only finding_id, verification_tier, verification_status, "
                             "remediation_guide, and fix_diff.",
                         )
-                elif payload.verification_tier == "tier_b_script":
-                    if not (self.evidence and self.evidence.has_tier_b):
+                elif payload.verification_tier in {"tier_b_script", "tier_a_poc"}:
+                    supports_tier = (
+                        self.evidence.has_tier_b
+                        if payload.verification_tier == "tier_b_script"
+                        else self.evidence.has_tier_a
+                    )
+                    if not (self.evidence and supports_tier):
                         return ToolExecutionResult.failure(
                             "unsupported_tier",
                             "Use the tier supported by observed sandbox evidence "
-                            "(run sandbox_exec first, or submit tier_c_static).",
+                            + (
+                                "(run sandbox_exec first, or submit tier_c_static)."
+                                if payload.verification_tier == "tier_b_script"
+                                else "(run a dynamic PoC via sandbox_exec script/command or "
+                                "sandbox_http first, or submit tier_b_script / tier_c_static)."
+                            ),
                         )
-                    if not payload.poc_output and self.evidence.latest_observation:
-                        payload.poc_output = self.evidence.latest_observation
-                    if not payload.poc_script and self.evidence.latest_script:
-                        payload.poc_script = self.evidence.latest_script
-                elif payload.verification_tier == "tier_a_poc":
-                    if not (self.evidence and self.evidence.has_tier_a):
+                    if (
+                        payload.verification_status == "confirmed"
+                        and not self.evidence.has_proof
+                    ):
                         return ToolExecutionResult.failure(
-                            "unsupported_tier",
-                            "Use the tier supported by observed sandbox evidence "
-                            "(run a dynamic PoC via sandbox_exec script/command or sandbox_http first, "
-                            "or submit tier_b_script / tier_c_static).",
+                            "missing_expected_evidence", _PROOF_REQUIRED_MESSAGE
                         )
-                    if not payload.poc_output and self.evidence.latest_observation:
+                    if payload.poc_output and not self.evidence.matches_output(payload.poc_output):
+                        return ToolExecutionResult.failure(
+                            "poc_output_mismatch",
+                            "poc_output must quote the real sandbox output observed in this "
+                            "verification run; omit it to use the latest observation.",
+                        )
+                    if not payload.poc_output:
                         payload.poc_output = self.evidence.latest_observation
+                        if payload.verification_status == "confirmed":
+                            # A confirmation is backed by the observation that met its expectation.
+                            payload.poc_output = (
+                                self.evidence.latest_proof or payload.poc_output
+                            )
                     if not payload.poc_script and self.evidence.latest_script:
                         payload.poc_script = self.evidence.latest_script
-                    if payload.verification_status == "confirmed" and not (
-                        payload.poc_script or payload.reproduction_steps
+                    if (
+                        payload.verification_tier == "tier_a_poc"
+                        and payload.verification_status == "confirmed"
+                        and not (payload.poc_script or payload.reproduction_steps)
                     ):
                         return ToolExecutionResult.failure(
                             "missing_poc_evidence",

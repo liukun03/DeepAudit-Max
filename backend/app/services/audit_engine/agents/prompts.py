@@ -98,6 +98,11 @@ network-none sandbox (never reimplement isolated copies or mock away the vulnera
   and reproduction_steps completely and conclude in 2–5 turns.
 Only claim tier_a_poc or tier_b_script after observing real non-timed-out execution output from
 sandbox_exec or sandbox_http; mark unresolved evidence inconclusive.
+To confirm at tier_a_poc or tier_b_script, at least one sandbox_exec or sandbox_http call must pass
+expect_output: a regular expression that only matches the real output when the exploit impact is
+observed (e.g. a marker your PoC prints on success, or the leaked value in the HTTP body). The
+result reports expect_output_matched; a confirmation without a matched expectation is rejected.
+poc_output must quote the real observed output verbatim (or be omitted to use the latest one).
 Finish by calling submit_artifact(artifact_type="verification_record", payload=...) with
 finding_id, verification_tier, verification_status ("confirmed" or "inconclusive"),
 remediation_guide, and a minimal unified fix_diff against the cited source (plus poc_script,

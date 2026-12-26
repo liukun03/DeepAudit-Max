@@ -28,6 +28,10 @@
 
 升级时应核对正在运行的密钥和管理员状态。[签名密钥与管理员初始化](DEPLOYMENT.md#配置签名密钥)
 
+沙箱容器的内存、CPU 和进程数限额不通过环境变量配置。管理员在 Web 后台「系统配置 → 沙箱资源」中保存，任务创建沙箱时读取，因此保存后对新启动的审计任务生效，运行中的任务保持原限额。未保存时为 1GB、2 CPU、256 个进程；取值范围为内存 256–65536 MB、CPU 0.5–16、进程数 32–4096。基线扫描建议不低于默认值，启用 Joern 或 CodeQL 深度分析时建议 4GB 以上。
+
+沙箱的安全设置固定在代码中，没有对应的开关：容器断网、以非 root 用户运行、丢弃全部 Linux 能力、禁止提权。沙箱内命令的超时由调用方决定：Verifier 的 `sandbox_exec` 默认 30 秒、最长 120 秒，`sandbox_http` 默认 10 秒、最长 60 秒；基线扫描器从 120 秒起、最长 300 秒。`env.example` 与 compose 文件中曾出现的 `SANDBOX_ENABLED`、`SANDBOX_NETWORK_DISABLED`、`SANDBOX_TIMEOUT`、`SANDBOX_NETWORK_MODE`、`SANDBOX_CAP_DROP`、`SANDBOX_NO_NEW_PRIVILEGES`、`SANDBOX_MEMORY_LIMIT`、`SANDBOX_CPU_LIMIT` 从未被读取，已删除；已有 `.env` 中残留这些变量不会产生影响。
+
 ## 模型与端点
 
 | 配置 | 运行时含义 |

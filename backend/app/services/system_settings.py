@@ -2,6 +2,9 @@
 
 import json
 from collections.abc import Iterable
+from dataclasses import dataclass
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.system_setting import SystemSetting
@@ -9,17 +12,38 @@ from app.services.llm.types import (
     set_runtime_allowed_endpoints,
     validate_model_allowlist_endpoint,
 )
-from sqlalchemy.ext.asyncio import AsyncSession
 
 PUBLIC_REGISTRATION_ENABLED_KEY = "public_registration_enabled"
 REGISTRATION_APPROVAL_REQUIRED_KEY = "registration_approval_required"
 MODEL_ALLOWED_ENDPOINTS_KEY = "model_allowed_endpoints"
 INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE_KEY = "instant_analysis_max_concurrent_per_profile"
+SANDBOX_MEMORY_LIMIT_MB_KEY = "sandbox_memory_limit_mb"
+SANDBOX_CPU_LIMIT_KEY = "sandbox_cpu_limit"
+SANDBOX_PIDS_LIMIT_KEY = "sandbox_pids_limit"
 _MAX_MODEL_ALLOWED_ENDPOINTS = 100
 _MAX_ENDPOINT_LENGTH = 2048
 DEFAULT_INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE = 1
 MIN_INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE = 1
 MAX_INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE = 20
+# Defaults match SandboxSpec so a deployment without saved limits keeps its current behaviour.
+DEFAULT_SANDBOX_MEMORY_LIMIT_MB = 1024
+MIN_SANDBOX_MEMORY_LIMIT_MB = 256
+MAX_SANDBOX_MEMORY_LIMIT_MB = 65536
+DEFAULT_SANDBOX_CPU_LIMIT = 2.0
+MIN_SANDBOX_CPU_LIMIT = 0.5
+MAX_SANDBOX_CPU_LIMIT = 16.0
+DEFAULT_SANDBOX_PIDS_LIMIT = 256
+MIN_SANDBOX_PIDS_LIMIT = 32
+MAX_SANDBOX_PIDS_LIMIT = 4096
+
+
+@dataclass(frozen=True)
+class SandboxResourceLimits:
+    """Container limits applied when the next audit task starts its sandbox."""
+
+    memory_limit_mb: int
+    cpu_limit: float
+    pids_limit: int
 
 
 def _parse_bool(value: object, default: bool) -> bool:
@@ -77,6 +101,82 @@ async def get_instant_analysis_max_concurrent_per_profile(db: AsyncSession) -> i
     row = await db.get(SystemSetting, INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE_KEY)
     value = getattr(row, "value", None) if row is not None else None
     return _parse_instant_analysis_max_concurrent_per_profile(value)
+
+
+def normalize_sandbox_memory_limit_mb(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("沙箱内存限额必须是 256 到 65536 之间的整数（MB）")
+    if not (MIN_SANDBOX_MEMORY_LIMIT_MB <= value <= MAX_SANDBOX_MEMORY_LIMIT_MB):
+        raise ValueError("沙箱内存限额必须在 256 到 65536 之间（MB）")
+    return value
+
+
+def normalize_sandbox_cpu_limit(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError("沙箱 CPU 限额必须是 0.5 到 16 之间的数字")
+    cpu = round(float(value), 2)
+    if not (MIN_SANDBOX_CPU_LIMIT <= cpu <= MAX_SANDBOX_CPU_LIMIT):
+        raise ValueError("沙箱 CPU 限额必须在 0.5 到 16 之间")
+    return cpu
+
+
+def normalize_sandbox_pids_limit(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("沙箱进程数限额必须是 32 到 4096 之间的整数")
+    if not (MIN_SANDBOX_PIDS_LIMIT <= value <= MAX_SANDBOX_PIDS_LIMIT):
+        raise ValueError("沙箱进程数限额必须在 32 到 4096 之间")
+    return value
+
+
+def _parse_int_setting(value: object, default: int, minimum: int, maximum: int) -> int:
+    if isinstance(value, int) and not isinstance(value, bool):
+        parsed = value
+    elif isinstance(value, str) and value.strip().isascii() and value.strip().isdigit():
+        parsed = int(value.strip())
+    else:
+        return default
+    return parsed if minimum <= parsed <= maximum else default
+
+
+def _parse_float_setting(value: object, default: float, minimum: float, maximum: float) -> float:
+    try:
+        parsed = (
+            float(value)
+            if isinstance(value, (str, int, float)) and not isinstance(value, bool)
+            else default
+        )
+    except ValueError:
+        return default
+    return round(parsed, 2) if minimum <= parsed <= maximum else default
+
+
+async def get_sandbox_resource_limits(db: AsyncSession) -> SandboxResourceLimits:
+    """Limits for the next sandbox a task starts; saved values fall back to the defaults."""
+
+    async def stored(key: str) -> object:
+        row = await db.get(SystemSetting, key)
+        return getattr(row, "value", None) if row is not None else None
+
+    return SandboxResourceLimits(
+        memory_limit_mb=_parse_int_setting(
+            await stored(SANDBOX_MEMORY_LIMIT_MB_KEY),
+            DEFAULT_SANDBOX_MEMORY_LIMIT_MB,
+            MIN_SANDBOX_MEMORY_LIMIT_MB,
+            MAX_SANDBOX_MEMORY_LIMIT_MB,
+        ),
+        cpu_limit=_parse_float_setting(
+            await stored(SANDBOX_CPU_LIMIT_KEY),
+            DEFAULT_SANDBOX_CPU_LIMIT,
+            MIN_SANDBOX_CPU_LIMIT,
+            MAX_SANDBOX_CPU_LIMIT,
+        ),
+        pids_limit=_parse_int_setting(
+            await stored(SANDBOX_PIDS_LIMIT_KEY),
+            DEFAULT_SANDBOX_PIDS_LIMIT,
+            MIN_SANDBOX_PIDS_LIMIT,
+            MAX_SANDBOX_PIDS_LIMIT,
+        ),
+    )
 
 
 def _dedupe_endpoints(entries: Iterable[str]) -> list[str]:
@@ -177,6 +277,9 @@ async def set_system_settings(
     registration_approval_required: bool | None = None,
     model_allowed_endpoints: Iterable[object] | None = None,
     instant_analysis_max_concurrent_per_profile: object | None = None,
+    sandbox_memory_limit_mb: object | None = None,
+    sandbox_cpu_limit: object | None = None,
+    sandbox_pids_limit: object | None = None,
 ) -> list[str] | None:
     normalized_endpoints = (
         normalize_model_allowed_endpoints(model_allowed_endpoints)
@@ -189,6 +292,18 @@ async def set_system_settings(
         )
         if instant_analysis_max_concurrent_per_profile is not None
         else None
+    )
+    # Validate every requested value before the first write so a rejected update changes nothing.
+    normalized_sandbox_memory = (
+        normalize_sandbox_memory_limit_mb(sandbox_memory_limit_mb)
+        if sandbox_memory_limit_mb is not None
+        else None
+    )
+    normalized_sandbox_cpu = (
+        normalize_sandbox_cpu_limit(sandbox_cpu_limit) if sandbox_cpu_limit is not None else None
+    )
+    normalized_sandbox_pids = (
+        normalize_sandbox_pids_limit(sandbox_pids_limit) if sandbox_pids_limit is not None else None
     )
     if public_registration_enabled is not None:
         await _set_bool_setting(db, PUBLIC_REGISTRATION_ENABLED_KEY, public_registration_enabled)
@@ -204,6 +319,12 @@ async def set_system_settings(
             INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE_KEY,
             normalized_instant_concurrency,
         )
+    if normalized_sandbox_memory is not None:
+        await _set_int_setting(db, SANDBOX_MEMORY_LIMIT_MB_KEY, normalized_sandbox_memory)
+    if normalized_sandbox_cpu is not None:
+        await _set_json_setting(db, SANDBOX_CPU_LIMIT_KEY, normalized_sandbox_cpu)
+    if normalized_sandbox_pids is not None:
+        await _set_int_setting(db, SANDBOX_PIDS_LIMIT_KEY, normalized_sandbox_pids)
     await db.commit()
     if normalized_endpoints is not None:
         set_runtime_allowed_endpoints(normalized_endpoints)

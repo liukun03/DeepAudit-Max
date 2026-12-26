@@ -12,6 +12,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from test_blackboard import candidate
+from test_pipeline import FIXTURE, ScanSandbox, ScriptedLLM, golden_script, submit, tool
+
 from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
 from app.services.audit_engine.agents import orchestrator, prompts
 from app.services.audit_engine.agents.assignments import assignment_tools
@@ -20,8 +23,6 @@ from app.services.audit_engine.intelligence import CodeIndex, CodeIntelligenceSe
 from app.services.audit_engine.runtime import ContextManager
 from app.services.audit_engine.sandbox import ExecResult, SandboxProtocol
 from app.services.audit_engine.tools import AuditToolContext
-from test_blackboard import candidate
-from test_pipeline import FIXTURE, ScanSandbox, ScriptedLLM, golden_script, submit, tool
 
 FIX_DIFF = (
     "@@ -19 +19 @@\n"
@@ -243,6 +244,14 @@ async def test_sandbox_exec_modes_and_isolation_guards(fixture_index, tmp_path):
 
 
 async def test_verifier_tier_a_loopback_http_and_poc_validation(fixture_index, tmp_path):
+    ok_probe = ExecResult(
+        exit_code=0,
+        stdout='{"status": 200, "headers": {"Content-Type": "application/json"}, "body": "[{\\"id\\": 1, \\"department\\": \\"finance\\"}]"}\n',
+        stderr="",
+        duration_ms=8,
+        timed_out=False,
+        truncated=False,
+    )
     sandbox = SimpleNamespace(
         write_work_file=AsyncMock(),
         exec=AsyncMock(
@@ -256,15 +265,10 @@ async def test_verifier_tier_a_loopback_http_and_poc_validation(fixture_index, t
                     timed_out=False,
                     truncated=False,
                 ),
-                # 2. Successful loopback HTTP probe
-                ExecResult(
-                    exit_code=0,
-                    stdout='{"status": 200, "headers": {"Content-Type": "application/json"}, "body": "[{\\"id\\": 1, \\"department\\": \\"finance\\"}]"}\n',
-                    stderr="",
-                    duration_ms=8,
-                    timed_out=False,
-                    truncated=False,
-                ),
+                # 2-4. Successful loopback HTTP probes
+                ok_probe,
+                ok_probe,
+                ok_probe,
             ]
         ),
     )
@@ -272,22 +276,27 @@ async def test_verifier_tier_a_loopback_http_and_poc_validation(fixture_index, t
     await ctx.blackboard.add_finding(candidate("f1"))
     tools, _ = _verifier_tools(ctx, ["f1"], allow_sandbox=True)
     sub = tools["submit_artifact"]
+    confirmed_payload = {
+        "finding_id": "f1",
+        "verification_tier": "tier_a_poc",
+        "verification_status": "confirmed",
+        "remediation_guide": "Bind department.",
+        "fix_diff": FIX_DIFF,
+        "reproduction_steps": [
+            "Start Flask app on 127.0.0.1:5000 inside sandbox",
+            "Send GET /report?dept=sales%27%20OR%20%271%27=%271",
+        ],
+    }
+
+    def record(**overrides):
+        return {
+            "artifact_type": "verification_record",
+            "payload": {**confirmed_payload, **overrides},
+        }
 
     # Claiming tier_a_poc or tier_b_script before any sandbox observation fails
     for tier in ("tier_a_poc", "tier_b_script"):
-        res = await sub.run(
-            {
-                "artifact_type": "verification_record",
-                "payload": {
-                    "finding_id": "f1",
-                    "verification_tier": tier,
-                    "verification_status": "confirmed",
-                    "remediation_guide": "Bind department.",
-                    "fix_diff": FIX_DIFF,
-                    "reproduction_steps": ["Send SQLi request."],
-                },
-            }
-        )
+        res = await sub.run(record(verification_tier=tier))
         assert res.is_error and "unsupported_tier" in res.content
 
     # Failed HTTP probe still does not unlock tier_a_poc
@@ -295,59 +304,55 @@ async def test_verifier_tier_a_loopback_http_and_poc_validation(fixture_index, t
         {"method": "GET", "path": "/report?dept=sales", "port": 5000}
     )
     assert failed_http.is_error and "http_error" in failed_http.content
-    still_blocked = await sub.run(
-        {
-            "artifact_type": "verification_record",
-            "payload": {
-                "finding_id": "f1",
-                "verification_tier": "tier_a_poc",
-                "verification_status": "confirmed",
-                "remediation_guide": "Bind department.",
-                "fix_diff": FIX_DIFF,
-                "reproduction_steps": ["Send SQLi request."],
-            },
-        }
-    )
+    still_blocked = await sub.run(record())
     assert still_blocked.is_error and "unsupported_tier" in still_blocked.content
 
-    # Real loopback HTTP probe succeeds
-    ok_http = await tools["sandbox_http"].run(
-        {"method": "GET", "path": "/report?dept=sales%27%20OR%20%271%27=%271", "port": 5000}
+    # A real response without a declared expectation is not proof of the finding
+    plain_ok = await tools["sandbox_http"].run(
+        {"method": "GET", "path": "/report?dept=sales", "port": 5000}
     )
-    assert not ok_http.is_error and '"status":200' in ok_http.content
+    assert not plain_ok.is_error and '"status":200' in plain_ok.content
+    assert "expect_output_matched" not in plain_ok.content
+    no_proof = await sub.run(record())
+    assert no_proof.is_error and "missing_expected_evidence" in no_proof.content
 
-    # Confirmed tier_a_poc without poc_script or reproduction_steps is rejected
-    missing_poc = await sub.run(
+    # A declared expectation that the real output does not match is not proof either
+    missed = await tools["sandbox_http"].run(
         {
-            "artifact_type": "verification_record",
-            "payload": {
-                "finding_id": "f1",
-                "verification_tier": "tier_a_poc",
-                "verification_status": "confirmed",
-                "remediation_guide": "Bind department.",
-                "fix_diff": FIX_DIFF,
-            },
+            "method": "GET",
+            "path": "/report?dept=sales%27%20OR%20%271%27=%271",
+            "port": 5000,
+            "expect_output": "department.*executive",
         }
     )
+    assert not missed.is_error and '"expect_output_matched":false' in missed.content
+    still_no_proof = await sub.run(record())
+    assert still_no_proof.is_error and "missing_expected_evidence" in still_no_proof.content
+
+    # The exploit request returns rows from another department and matches the expectation
+    proven = await tools["sandbox_http"].run(
+        {
+            "method": "GET",
+            "path": "/report?dept=sales%27%20OR%20%271%27=%271",
+            "port": 5000,
+            "expect_output": "finance",
+        }
+    )
+    assert not proven.is_error and '"expect_output_matched":true' in proven.content
+
+    # A poc_output that no sandbox call produced is rejected
+    fabricated = await sub.run(record(poc_output="0 rows leaked; exploit failed"))
+    assert fabricated.is_error and "poc_output_mismatch" in fabricated.content
+
+    # Quoting the real response body is accepted, but confirmed tier_a_poc still needs a PoC
+    # script or reproduction steps
+    real_body = json.loads(proven.content)["body"]
+    missing_poc = await sub.run(record(poc_output=real_body, reproduction_steps=[]))
     assert missing_poc.is_error and "missing_poc_evidence" in missing_poc.content
 
-    # Confirmed tier_a_poc with reproduction_steps succeeds and auto-fills poc_output
-    confirmed = await sub.run(
-        {
-            "artifact_type": "verification_record",
-            "payload": {
-                "finding_id": "f1",
-                "verification_tier": "tier_a_poc",
-                "verification_status": "confirmed",
-                "reproduction_steps": [
-                    "Start Flask app on 127.0.0.1:5000 inside sandbox",
-                    "Send GET /report?dept=sales%27%20OR%20%271%27=%271",
-                ],
-                "remediation_guide": "Bind department as a SQL parameter.",
-                "fix_diff": FIX_DIFF,
-            },
-        }
-    )
+    # Confirmed tier_a_poc with reproduction_steps succeeds; the omitted poc_output is filled
+    # from the observation that met its expectation
+    confirmed = await sub.run(record())
     assert not confirmed.is_error and confirmed.terminal
     stored = await ctx.blackboard.get_finding("f1")
     assert stored.verification_tier == "tier_a_poc"
@@ -355,6 +360,73 @@ async def test_verifier_tier_a_loopback_http_and_poc_validation(fixture_index, t
     assert "http://127.0.0.1:5000/report" in (stored.poc_output or "")
     assert "finance" in (stored.poc_output or "")
     assert len(stored.reproduction_steps) == 2
+
+
+async def test_verifier_inconclusive_needs_no_proof_and_invalid_expectations_do_not_run(
+    fixture_index, tmp_path
+):
+    sandbox = SimpleNamespace(
+        write_work_file=AsyncMock(),
+        exec=AsyncMock(
+            return_value=ExecResult(
+                exit_code=1,
+                stdout="",
+                stderr="ModuleNotFoundError: No module named 'flask'\n",
+                duration_ms=3,
+                timed_out=False,
+                truncated=False,
+            )
+        ),
+    )
+    ctx = _make_verifier_ctx(fixture_index, tmp_path, sandbox)
+    await ctx.blackboard.add_finding(candidate("f1"))
+    tools, _ = _verifier_tools(ctx, ["f1"], allow_sandbox=True)
+    sb_exec, sub = tools["sandbox_exec"], tools["submit_artifact"]
+
+    # An invalid expect_output is rejected before anything runs in the sandbox
+    invalid = await sb_exec.run(
+        {"command": ["python3", "-c", "print(1)"], "expect_output": "rows[0"}
+    )
+    assert invalid.is_error and "invalid_arguments" in invalid.content
+    sandbox.exec.assert_not_awaited()
+
+    # A failed dynamic attempt allows an honest inconclusive record without any expectation
+    ran = await sb_exec.run({"command": ["python3", "poc.py"]})
+    assert not ran.is_error
+    inconclusive = await sub.run(
+        {
+            "artifact_type": "verification_record",
+            "payload": {
+                "finding_id": "f1",
+                "verification_tier": "tier_b_script",
+                "verification_status": "inconclusive",
+            },
+        }
+    )
+    assert not inconclusive.is_error and inconclusive.terminal
+    stored = await ctx.blackboard.get_finding("f1")
+    assert stored.verification_tier == "tier_b_script"
+    assert stored.verification_status == "inconclusive"
+    assert "ModuleNotFoundError" in (stored.poc_output or "")
+
+
+def test_sandbox_tools_keep_their_own_time_limit(fixture_index, tmp_path):
+    sandbox = AsyncMock(spec=SandboxProtocol)
+    # The task-wide tool timeout (60s by default) must not cut a sandbox call short of the
+    # 120s / 60s its own timeout argument allows.
+    ctx = _make_verifier_ctx(fixture_index, tmp_path / "t60", sandbox)
+    tools, _ = _verifier_tools(replace(ctx, tool_timeout_seconds=60.0), ["f1"], allow_sandbox=True)
+    assert tools["sandbox_exec"].timeout_seconds == 130.0
+    assert tools["sandbox_http"].timeout_seconds == 65.0
+    assert tools["read_code"].timeout_seconds == 60.0
+
+    # An operator timeout still applies to ordinary tools only
+    timed_tools, _ = _verifier_tools(
+        replace(ctx, tool_timeout_seconds=15.0), ["f1"], allow_sandbox=True
+    )
+    assert timed_tools["sandbox_exec"].timeout_seconds == 130.0
+    assert timed_tools["sandbox_http"].timeout_seconds == 65.0
+    assert timed_tools["read_code"].timeout_seconds == 15.0
 
 
 async def test_verifier_real_local_tier_b_script_and_tier_a_http_probe(fixture_index, tmp_path):
@@ -417,12 +489,18 @@ async def test_verifier_real_local_tier_b_script_and_tier_a_http_probe(fixture_i
         "print('SQLI_LEAKED_DEPARTMENTS', [r[2] for r in rows])\n"
     )
     exec_res = await tools_b["sandbox_exec"].run(
-        {"script_language": "python", "script_content": repro_script, "script_name": "repro_sqli"}
+        {
+            "script_language": "python",
+            "script_content": repro_script,
+            "script_name": "repro_sqli",
+            "expect_output": "SQLI_LEAKED_DEPARTMENTS",
+        }
     )
     assert not exec_res.is_error
     payload_out = json.loads(exec_res.content)
     assert payload_out["exit_code"] == 0
     assert "SQLI_LEAKED_DEPARTMENTS ['sales', 'executive']" in payload_out["stdout"]
+    assert payload_out["expect_output_matched"] is True
 
     # Submit tier_b_script omitting poc_script and poc_output -> auto-populated from real execution
     sub_b = await tools_b["submit_artifact"].run(
@@ -469,7 +547,12 @@ async def test_verifier_real_local_tier_b_script_and_tier_a_http_probe(fixture_i
         tools_a, _ = _verifier_tools(ctx_a, ["f-tier-a"], allow_sandbox=True)
 
         http_res = await tools_a["sandbox_http"].run(
-            {"method": "GET", "path": "/report?dept=x%27%20OR%201=1--", "port": port}
+            {
+                "method": "GET",
+                "path": "/report?dept=x%27%20OR%201=1--",
+                "port": port,
+                "expect_output": "executive",
+            }
         )
         assert not http_res.is_error
         parsed = json.loads(http_res.content)
@@ -541,7 +624,16 @@ async def test_regression_test_tier_boundaries_and_invalid_exec_outputs(fixture_
                     timed_out=False,
                     truncated=False,
                 ),
-                # 4. Passing pytest regression test -> unlocks tier_b_script, NOT tier_a_poc
+                # 4. Passing pytest regression test without an expectation -> not proof
+                ExecResult(
+                    exit_code=0,
+                    stdout="1 passed in 0.02s\n",
+                    stderr="",
+                    duration_ms=8,
+                    timed_out=False,
+                    truncated=False,
+                ),
+                # 5. The same test with a matched expectation -> unlocks tier_b_script
                 ExecResult(
                     exit_code=0,
                     stdout="1 passed in 0.02s\n",
@@ -557,6 +649,19 @@ async def test_regression_test_tier_boundaries_and_invalid_exec_outputs(fixture_
     await ctx.blackboard.add_finding(candidate("f1"))
     tools, _ = _verifier_tools(ctx, ["f1"], allow_sandbox=True)
     sb_exec, sub = tools["sandbox_exec"], tools["submit_artifact"]
+
+    def record(**overrides):
+        return {
+            "artifact_type": "verification_record",
+            "payload": {
+                "finding_id": "f1",
+                "verification_tier": "tier_b_script",
+                "verification_status": "confirmed",
+                "remediation_guide": "Bind department.",
+                "fix_diff": FIX_DIFF,
+                **overrides,
+            },
+        }
 
     # 1. Skipped test
     assert not (await sb_exec.run({"test_path": "tests/test_query_builder.py"})).is_error
@@ -602,38 +707,25 @@ async def test_regression_test_tier_boundaries_and_invalid_exec_outputs(fixture_
         ).content
     )
 
-    # 4. Real passing regression test unlocks tier_b_script, but NOT tier_a_poc
+    # 4. A real passing regression test unlocks tier_b_script but NOT tier_a_poc, and a
+    #    confirmation still needs a matched expectation
     assert not (await sb_exec.run({"test_path": "tests/test_query_builder.py"})).is_error
     tier_a_denied = await sub.run(
-        {
-            "artifact_type": "verification_record",
-            "payload": {
-                "finding_id": "f1",
-                "verification_tier": "tier_a_poc",
-                "verification_status": "confirmed",
-                "reproduction_steps": ["Ran existing unit test."],
-                "remediation_guide": "Bind department.",
-                "fix_diff": FIX_DIFF,
-            },
-        }
+        record(verification_tier="tier_a_poc", reproduction_steps=["Ran existing unit test."])
     )
     assert tier_a_denied.is_error and "unsupported_tier" in tier_a_denied.content
+    unproven = await sub.run(record())
+    assert unproven.is_error and "missing_expected_evidence" in unproven.content
 
-    tier_b_ok = await sub.run(
-        {
-            "artifact_type": "verification_record",
-            "payload": {
-                "finding_id": "f1",
-                "verification_tier": "tier_b_script",
-                "verification_status": "confirmed",
-                "remediation_guide": "Bind department.",
-                "fix_diff": FIX_DIFF,
-            },
-        }
-    )
+    # 5. Declaring what the test output must show turns the run into proof
+    assert not (
+        await sb_exec.run({"test_path": "tests/test_query_builder.py", "expect_output": "1 passed"})
+    ).is_error
+    tier_b_ok = await sub.run(record())
     assert not tier_b_ok.is_error and tier_b_ok.terminal
     stored = await ctx.blackboard.get_finding("f1")
     assert stored.verification_tier == "tier_b_script"
+    assert stored.verification_status == "confirmed"
     assert "tests/test_query_builder.py" in (stored.poc_output or "")
     assert "1 passed" in (stored.poc_output or "")
     assert stored.poc_script is None
@@ -759,9 +851,14 @@ async def test_pipeline_tier_a_poc_and_static_fallback_end_to_end(monkeypatch):
                     script_language="python",
                     script_content=poc_script,
                     script_name="poc_sqli",
+                    expect_output="EXPLOITED_SQLI rows=2",
                 ),
                 tool(
-                    "sandbox_http", method="GET", path="/report?dept=x%27%20OR%201=1--", port=5000
+                    "sandbox_http",
+                    method="GET",
+                    path="/report?dept=x%27%20OR%201=1--",
+                    port=5000,
+                    expect_output="executive",
                 ),
             ]
         return [
@@ -771,7 +868,7 @@ async def test_pipeline_tier_a_poc_and_static_fallback_end_to_end(monkeypatch):
                 verification_tier="tier_a_poc",
                 verification_status="confirmed",
                 poc_script=poc_script,
-                poc_output="EXPLOITED_SQLI rows=2; HTTP 200 leaked executive",
+                poc_output="EXPLOITED_SQLI rows=2\n",
                 reproduction_steps=[
                     "Run /work/poc_sqli.py against /workspace/db/query_builder.py",
                     "Probe GET http://127.0.0.1:5000/report?dept=x%27%20OR%201=1--",
@@ -868,6 +965,7 @@ async def test_pipeline_verifier_checkpoint_resume_recovers_sandbox_evidence(mon
                     script_language="python",
                     script_content=poc_script,
                     script_name="poc_sqli",
+                    expect_output="EXPLOITED_RESUMED",
                 )
             ]
         raise ConnectionError("network drop before verifier submission")

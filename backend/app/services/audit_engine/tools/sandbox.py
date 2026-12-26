@@ -2,15 +2,24 @@
 
 import json
 import posixpath
+import re
 from pathlib import PurePosixPath
 from typing import Any, Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 
 from ..intelligence._detection import TEST_PATH
 from ..intelligence.search import workspace_path
 from ..runtime.tool_protocol import ToolExecutionResult
 from ._base import AuditTool, NonEmpty, ToolArgs
+
+_EXPECT_OUTPUT_DESCRIPTION = (
+    "Python regular expression (re.search) that the real output of this call must match "
+    "for it to count as proof of the finding: stdout+stderr for sandbox_exec, the status, "
+    "headers and body JSON for sandbox_http. Confirming tier_a_poc/tier_b_script requires "
+    "at least one call whose expect_output matched. Choose a pattern that only appears when "
+    "the exploit impact is observed, e.g. a marker your PoC prints on success."
+)
 
 _SCRIPT_RUNNERS: dict[str, list[str]] = {
     "python": ["python3"],
@@ -71,6 +80,26 @@ def _safe_workdir(workdir: str) -> str:
     return norm
 
 
+def compile_expect_output(expect_output: str | None) -> re.Pattern[str] | None:
+    """Compile the caller-declared proof pattern; blank means no expectation was declared."""
+    if expect_output is None or not expect_output.strip():
+        return None
+    try:
+        return re.compile(expect_output)
+    except re.error as exc:
+        raise ValueError(f"expect_output must be a valid Python regular expression: {exc}") from exc
+
+
+def _validate_expect_output(value: str | None) -> str | None:
+    compile_expect_output(value)
+    return value
+
+
+def expectation_met(expect_output: str | None, text: str) -> bool:
+    pattern = compile_expect_output(expect_output)
+    return pattern is not None and pattern.search(text) is not None
+
+
 class SandboxExecArgs(ToolArgs):
     command: list[NonEmpty] | None = Field(
         None,
@@ -99,6 +128,12 @@ class SandboxExecArgs(ToolArgs):
         "/work", description="Working directory inside sandbox (/work or /workspace)."
     )
     timeout: float = Field(30.0, ge=1.0, le=120.0)
+    expect_output: str | None = Field(None, description=_EXPECT_OUTPUT_DESCRIPTION)
+
+    @field_validator("expect_output")
+    @classmethod
+    def _valid_expect_output(cls, value: str | None) -> str | None:
+        return _validate_expect_output(value)
 
     @model_validator(mode="after")
     def _validate_mode(self) -> "SandboxExecArgs":
@@ -126,11 +161,14 @@ class SandboxExecTool(AuditTool[SandboxExecArgs]):
     description = (
         "Run a Tier A/B verification command, faithful module-importing script, or existing "
         "Python/Node repository regression test inside the network-isolated task sandbox "
-        "(/workspace is read-only source, /work is writable scratch)."
+        "(/workspace is read-only source, /work is writable scratch). Pass expect_output to "
+        "declare what the real output must show to prove the finding."
     )
     args_model = SandboxExecArgs
     read_only = False
+    # Each call is bounded by its own timeout argument (up to 120s).
     timeout_seconds = 130.0
+    self_timed = True
 
     async def _run_exec(
         self, args: SandboxExecArgs
@@ -207,6 +245,10 @@ class SandboxExecTool(AuditTool[SandboxExecArgs]):
             "timed_out": res.timed_out,
             "truncated": res.truncated,
         }
+        if args.expect_output is not None:
+            record["expect_output_matched"] = not res.timed_out and expectation_met(
+                args.expect_output, f"{res.stdout}\n{res.stderr}"
+            )
         return record, test_path, await self.output(record)
 
     async def execute(self, args: SandboxExecArgs) -> ToolExecutionResult:
@@ -223,6 +265,12 @@ class SandboxHttpArgs(ToolArgs):
     headers: dict[str, str] | None = None
     body: str | None = None
     timeout: float = Field(10.0, ge=1.0, le=60.0)
+    expect_output: str | None = Field(None, description=_EXPECT_OUTPUT_DESCRIPTION)
+
+    @field_validator("expect_output")
+    @classmethod
+    def _valid_expect_output(cls, value: str | None) -> str | None:
+        return _validate_expect_output(value)
 
     @model_validator(mode="after")
     def _validate_loopback_path(self) -> "SandboxHttpArgs":
@@ -245,11 +293,15 @@ class SandboxHttpTool(AuditTool[SandboxHttpArgs]):
     name = "sandbox_http"
     description = (
         "Send a loopback-only HTTP request to http://127.0.0.1:<port><path> inside the "
-        "network-isolated task sandbox to verify a locally started target service (Tier A)."
+        "network-isolated task sandbox to verify a locally started target service (Tier A). "
+        "Pass expect_output to declare what the status, headers or body must show to prove "
+        "the finding."
     )
     args_model = SandboxHttpArgs
     read_only = False
+    # Each call is bounded by its own timeout argument (up to 60s) plus probe overhead.
     timeout_seconds = 65.0
+    self_timed = True
 
     async def _run_http(
         self, args: SandboxHttpArgs
@@ -300,6 +352,10 @@ class SandboxHttpTool(AuditTool[SandboxHttpArgs]):
                 ),
             )
         response = parsed if parsed is not None else {"raw": res.stdout}
+        if args.expect_output is not None:
+            response["expect_output_matched"] = expectation_met(
+                args.expect_output, json.dumps(response, ensure_ascii=False)
+            )
         return response, await self.output(response)
 
     async def execute(self, args: SandboxHttpArgs) -> ToolExecutionResult:

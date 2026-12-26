@@ -747,6 +747,29 @@ def test_pipeline_timeout_defaults_and_validation():
             AuditPipelineConfig(project_root=FIXTURE, timeout_seconds=invalid)
 
 
+async def test_standard_budget_reserves_review_share():
+    standard = orchestrator.AuditOrchestrator(
+        AuditPipelineConfig(project_root=FIXTURE, audit_profile="standard", token_budget=600_000),
+        ScriptedLLM(lambda *_: []),
+    )
+    assert standard._review_budget_reserve == 120_000
+    standard._begin_hunting_budget()
+    assert standard.budget.phase_cap == 480_000
+    _, limit = standard.budget.reserve("hunter-1", 479_000, 4096)
+    assert limit == 1000
+    standard._mark_budget_exhausted(ModelRole.HUNTER)
+    assert standard._hunting_budget_limited and not standard.budget_limited and standard.partial
+    standard._end_hunting_budget()
+    assert standard.budget.phase_cap is None
+    standard._mark_budget_exhausted(ModelRole.CRITIC)
+    assert standard.budget_limited
+    tiny = orchestrator.AuditOrchestrator(
+        AuditPipelineConfig(project_root=FIXTURE, audit_profile="standard", token_budget=1),
+        ScriptedLLM(lambda *_: []),
+    )
+    assert tiny._review_budget_reserve == 0
+
+
 @pytest.mark.parametrize("mode", ["event", "task", "budget"])
 async def test_interruption_closes_all_resources(mode, resources):
     entered, stop = asyncio.Event(), asyncio.Event()
@@ -924,14 +947,19 @@ async def test_partial_critic_review_preserves_unreviewed_finding(resources):
 
 
 @pytest.mark.parametrize(
-    ("failures", "error", "attempts", "status"),
+    ("retries", "failures", "error", "attempts", "status"),
     [
-        (1, "stream disconnected", 2, "completed"),
-        (3, "stream disconnected", 2, "partial"),
-        (1, "provider returned 403", 1, "partial"),
+        (3, 1, "stream disconnected", 2, "completed"),
+        (3, 4, "stream disconnected", 4, "partial"),
+        (3, 1, "provider returned 403", 1, "partial"),
+        (2, 2, "stream disconnected", 3, "completed"),
+        (2, 3, "stream disconnected", 3, "partial"),
+        (1, 3, "stream disconnected", 2, "partial"),
     ],
 )
-async def test_hunter_retries_once_from_the_failed_turn(failures, error, attempts, status):
+async def test_hunter_retries_from_the_failed_turn_up_to_the_configured_limit(
+    retries, failures, error, attempts, status
+):
     turns, records = [], []
 
     async def script(system, task, turn, messages):
@@ -949,7 +977,7 @@ async def test_hunter_retries_once_from_the_failed_turn(failures, error, attempt
 
     result = await run_standalone_audit(
         AuditPipelineConfig(
-            project_root=FIXTURE, target_files=[DB], use_sandbox=False, max_auto_retries=3
+            project_root=FIXTURE, target_files=[DB], use_sandbox=False, max_auto_retries=retries
         ),
         ScriptedLLM(script),
         on_checkpoint=save,
@@ -957,6 +985,9 @@ async def test_hunter_retries_once_from_the_failed_turn(failures, error, attempt
     assert turns == [0] + [1] * attempts
     assert result.status == status
     assert sum("自动断点重试" in w for w in result.warnings) == attempts - 1
+    assert all(f"({n}/{retries})" in w for n, w in enumerate(
+        [w for w in result.warnings if "自动断点重试" in w], start=1
+    ))
     assert len([n for n in result.agent_nodes if n.role == "hunter"]) == 1
     assert any(r["checkpoint_type"] == "error" and r["agent_type"] == "hunter" for r in records)
 

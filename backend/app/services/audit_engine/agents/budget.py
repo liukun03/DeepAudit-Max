@@ -19,6 +19,17 @@ class AuditTokenBudget(TokenBudget):
         self.changed = asyncio.Event()
         self.cost_known = True
         self.has_observed_cost = False
+        # Soft cap active only during a phase (e.g. hunting reserve); not persisted
+        # so a resumed run starts from the full configured cap.
+        self.phase_cap: int | None = None
+
+    def _remaining(self) -> int | None:
+        remaining = super()._remaining()
+        if self.phase_cap is None:
+            return remaining
+        spent = sum(call.usage.total_tokens for call in self._calls.values())
+        phase_remaining = self.phase_cap - spent
+        return phase_remaining if remaining is None else min(remaining, phase_remaining)
 
     def snapshot(self, agent_id: str | None = None) -> dict:
         return {

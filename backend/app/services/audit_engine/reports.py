@@ -6,7 +6,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any
 
-from app.models.agent_task import AgentFinding, AgentTask, CriticVerdict
+from app.models.agent_task import AgentFinding, AgentTask, CriticVerdict, FindingStatus
 from app.services.report_locale import ReportLocale
 from app.services.report_options import ReportOptions, compact_markdown
 
@@ -45,6 +45,9 @@ def build_json_report(
             "total_files_analyzed": task.analyzed_files or 0,
             "total_findings": len(active),
             "verified_findings": sum(1 for f in active if f.is_verified),
+            "static_confirmed_findings": sum(
+                1 for f in active if f.status == FindingStatus.STATIC_CONFIRMED
+            ),
             "findings_rejected_fp": len(rejected),
             "slices_total": task.slices_total or 0,
             "slices_completed": task.slices_completed or 0,
@@ -169,6 +172,7 @@ def build_markdown_report(
         else sum(1 for f in findings if f.critic_verdict == CriticVerdict.REJECTED_FP)
     )
     verified_count = sum(1 for f in active if f.is_verified)
+    static_count = sum(1 for f in active if f.status == FindingStatus.STATIC_CONFIRMED)
     severity_order = ("critical", "high", "medium", "low")
     severity_counts = {
         severity: sum(1 for finding in active if (finding.severity or "").lower() == severity)
@@ -201,11 +205,14 @@ def build_markdown_report(
         ).format(total=total)
     elif total:
         conclusion = t(
-            "本次审计识别出 **{total}** 个有效漏洞，其中 **{verified}** 个已完成验证；"
-            "Critic 在候选阶段拦截了 **{rejected}** 个不可复现项。",
-            "This audit identified **{total}** active findings, with **{verified}** verified; "
-            "the Critic filtered **{rejected}** candidates before they became findings.",
-        ).format(total=total, verified=verified_count, rejected=rejected_count)
+            "本次审计识别出 **{total}** 个有效漏洞，其中 **{verified}** 个已动态验证、"
+            "**{static}** 个静态确认；Critic 在候选阶段拦截了 **{rejected}** 个不可复现项。",
+            "This audit identified **{total}** active findings, with **{verified}** verified by "
+            "dynamic proof and **{static}** statically confirmed; the Critic filtered "
+            "**{rejected}** candidates before they became findings.",
+        ).format(
+            total=total, verified=verified_count, static=static_count, rejected=rejected_count
+        )
     elif file_scan and (task.slices_completed or 0) == 0 and (task.slices_total or 0) > 0:
         conclusion = t(
             "本次快速扫描未能完成任何文件，请检查任务提示；当前不能据此作出扫描结论。",
@@ -290,6 +297,7 @@ def build_markdown_report(
         summary_lines.extend(
             [
                 f"| {t('已验证漏洞', 'Verified Findings')} | {_markdown_ratio(verified_count, total)} |",
+                f"| {t('静态确认漏洞', 'Statically Confirmed Findings')} | {_markdown_ratio(static_count, total)} |",
                 f"| {t('Critic 拦截项', 'Critic Filtered')} | {rejected_count} |",
                 f"| {t('切片覆盖率', 'Slice Coverage')} | {_markdown_ratio(task.slices_completed or 0, task.slices_total or 0)} |",
                 f"| {t('SAST 信号处理', 'SAST Signal Triage')} | {_markdown_ratio(task.signals_triaged or 0, task.signals_total or 0)} |",

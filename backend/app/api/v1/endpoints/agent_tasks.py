@@ -103,6 +103,7 @@ _VALID_FINDING_STATUSES = {
     FindingStatus.NEW,
     FindingStatus.ANALYZING,
     FindingStatus.VERIFIED,
+    FindingStatus.STATIC_CONFIRMED,
     FindingStatus.FALSE_POSITIVE,
     FindingStatus.NEEDS_REVIEW,
     FindingStatus.FIXED,
@@ -1075,6 +1076,9 @@ async def update_agent_finding(
         if finding.verified_at is None:
             finding.verified_at = datetime.now(UTC)
     elif body.status in {FindingStatus.FALSE_POSITIVE, "rejected_fp"}:
+        finding.is_verified = False
+    elif body.status == FindingStatus.STATIC_CONFIRMED:
+        # A static confirmation carries no dynamic proof.
         finding.is_verified = False
 
     await db.flush()

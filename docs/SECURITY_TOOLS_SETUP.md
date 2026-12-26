@@ -6,19 +6,20 @@
 
 | 工具 | 位置 | 在审计中的用途与条件 |
 | :--- | :--- | :--- |
-| Opengrep | `base` | 默认启用的 SAST 引擎（`SAST_ENGINE=opengrep`），与 Semgrep 规则兼容；`SAST_INTERFILE=true` 可开启 `interfile` 规则的跨文件 taint 分析。旧镜像缺少该二进制时会自动回退 Semgrep。 |
+| Opengrep | `base` | 默认启用的 SAST 引擎（`SAST_ENGINE=opengrep`），与 Semgrep 规则兼容；默认开启 `interfile` 规则的跨文件 taint 分析（`SAST_INTERFILE=true`，设为 `false` 可关闭）。旧镜像缺少该二进制时会自动回退 Semgrep。 |
 | Semgrep | `base` | 与 Opengrep 共用镜像内 `/opt/rules/semgrep` 规则集；可通过 `SAST_ENGINE=semgrep` 回退，或作为旧镜像缺省备份。 |
 | Bandit | `base` | 发现 Python 源文件时运行 Python 静态安全检查。 |
 | Gitleaks | `base` | 检查工作区中的凭据痕迹，报告中的匹配值会脱敏。 |
-| OSV-Scanner | `base` | 对支持的依赖清单或锁文件执行离线检查。需要相应生态的离线漏洞数据库，数据缺失时会记录跳过原因。 |
+| OSV-Scanner | `base` | v2.8.1；对支持的锁文件/清单执行离线依赖漏洞检查。离线漏洞数据库预置于镜像 `/opt/osv-db`（`OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY`），默认包含 `PyPI npm Go Maven crates.io RubyGems Packagist NuGet`，可通过 `--build-arg OSV_DB_ECOSYSTEMS="..."` 调整；数据缺失时会记录跳过原因。 |
 | ast-grep、ripgrep | `base` | 分别用于语法结构匹配与文本搜索，供 Agent 导航及核对证据。 |
 | Gosec（`gosec`） | `jvm-go` | 分析 Go 源码。此扩展同时提供 Java 和 Go 的语言服务。 |
-| Cppcheck | `native` | 分析 C/C++，镜像还提供 clangd 和 rust-analyzer。 |
+| Cppcheck、Flawfinder | `base`（所有 profile） | 分析 C/C++；放在基础镜像中保证 Java/Go 与 C/C++ 混合仓库也能获得 C/C++ 扫描，`native` 扩展额外提供 clangd 和 rust-analyzer。 |
+| Opengrep C/C++ 规则 | `base` | 从 MIT 许可的 `0xdea/semgrep-rules` 固定 commit（`aa9026a…`）构建 `/opt/rules/semgrep/cpp`，补上游 `semgrep-rules` 缺少 C++ 规则目录的缺口；另排除两条噪声规则（`interesting-api-calls`、`high-entropy-assignment`），许可证随镜像 `/usr/local/share/doc/semgrep-rules/LICENSE-0xdea`。 |
 | PHPStan | 通过 `PATH` 检测 | 模块化基础镜像提供 PHP CLI。要启用 PHPStan 检查，需在所选沙箱镜像的 `PATH` 中提供 `phpstan` 可执行文件。 |
 
 ```bash
 bash docker/sandbox/build.sh base
-docker run --rm --network none qzaudit/sandbox-base:latest sh -ec 'semgrep --version && opengrep --version && bandit --version && gitleaks version && osv-scanner --version && ast-grep --version && rg --version'
+docker run --rm --network none qzaudit/sandbox-base:latest sh -ec 'semgrep --version && opengrep --version && bandit --version && gitleaks version && osv-scanner --version && ast-grep --version && rg --version && cppcheck --version && flawfinder --version'
 ```
 
 Java / Kotlin / Go 项目按需执行 `bash docker/sandbox/build.sh jvm-go`。C / C++ / Rust 项目使用 `bash docker/sandbox/build.sh native`。构建时下载依赖与规则，实际任务使用本地镜像。[镜像路由表](DEPLOYMENT.md#模块化沙箱镜像)、[扫描器实现](../backend/app/services/audit_engine/sast/runner.py)

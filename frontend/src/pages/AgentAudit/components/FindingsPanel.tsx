@@ -174,7 +174,7 @@ export function FindingsPanel({ findings, legacy, canTriage, focusId, refresh, f
     setOpenId(undefined);
   }
   const groups = useMemo(() => {
-    const result: Record<FindingGroup | "scan", AgentFinding[]> = { confirmed: [], review: [], rejected: [], scan: [] };
+    const result: Record<FindingGroup | "scan", AgentFinding[]> = { confirmed: [], static: [], review: [], rejected: [], scan: [] };
     for (const finding of findings) {
       if (severity && severity !== finding.severity) continue;
       if (vulnerabilityType && vulnerabilityType !== finding.vulnerability_type) continue;
@@ -185,7 +185,7 @@ export function FindingsPanel({ findings, legacy, canTriage, focusId, refresh, f
     }
     return result;
   }, [fileScan, findings, legacy, severity, vulnerabilityType, status, keyword]);
-  const available: (FindingGroup | "scan")[] = fileScan ? ["scan"] : legacy ? ["confirmed", "review"] : ["confirmed", "review", "rejected"];
+  const available: (FindingGroup | "scan")[] = fileScan ? ["scan"] : legacy ? ["confirmed", "review"] : ["confirmed", "static", "review", "rejected"];
   const group = fileScan ? "scan" : chosenGroup ?? (focused && available.find(key => groups[key].includes(focused))) ?? available.find(key => groups[key].length) ?? "confirmed";
   const items = groups[group];
   const initial = focusId && !focused && !chosenGroup ? undefined : items.find(item => item.id === focused?.id) ?? items[0];
@@ -216,6 +216,7 @@ export function FindingsPanel({ findings, legacy, canTriage, focusId, refresh, f
       <FilterSelect aria-label={translate("audit:triageStatus")} value={status} onChange={e => changeFilter("status", e.target.value)}>
         <option value="">{translate("agent:allTriageStatuses")}</option>
         <option value="new">{translate("agent:newOrOpen")}</option>
+        <option value="static_confirmed">{statusLabels.static_confirmed}</option>
         {triageActions.map(action => <option key={action.status} value={action.status}>{statusLabels[action.status]}</option>)}
       </FilterSelect>
       {hasFilters && <Button type="button" size="sm" variant="ghost" onClick={clearFilters}>{translate("agent:clearFilters")}</Button>}

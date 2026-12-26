@@ -14,6 +14,7 @@ const statusLabelKeys: Record<string, string> = {
   fixed: "common:fixed",
   wont_fix: "projects:wontFix",
   verified: "common:verified",
+  static_confirmed: "agent:staticallyConfirmed",
   analyzing: "common:analyzing",
   needs_review: "agent:suspiciousNeedsReview",
   duplicate: "common:duplicate",

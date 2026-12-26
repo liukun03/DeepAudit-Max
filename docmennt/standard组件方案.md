@@ -194,10 +194,22 @@ standard 模式最大的问题不是哪个组件选错了，而是**根本没有
 7. **Opengrep v2.2.0 可选 SAST 引擎接入**
    - A/B 实测（同镜像/规则/1GiB·2CPU/`--jobs=2`）：golden_v1 结果 6/6 一致；`backend/app` 26/26 一致且快约 10%、RSS 低约 39%；`frontend/src` 共同 9 条一致、Opengrep 额外 2 条且无 Semgrep CE 的 TypeScript PartialParsing（`import()` 类型语法），快约 31%、RSS 低约 37%；跨文件 taint demo 中 Semgrep CE 0 命中、Opengrep `--enable-interfile` 命中 1 条。另发现 Semgrep CE JSON `extra.lines` 为 `"requires login"`，Opengrep 返回真实代码片段。
    - 镜像：`Dockerfile.base` 与 legacy Dockerfile 增加 `opengrep_linux_{x86,aarch64}` v2.2.0 下载与 sha256 校验（amd64 `c5c4eaa1…`、arm64 `135a399a…`）；`build.sh` 检查 `opengrep --version`，镜像离线自检加入 `opengrep --version`。
-   - 配置：`Settings` 新增 `SAST_ENGINE: Literal["semgrep","opengrep"] = "opengrep"` 与 `SAST_INTERFILE: bool = False`（默认启用 Opengrep，旧镜像缺少二进制时自动回退 semgrep；如需回退可显式设置 `SAST_ENGINE=semgrep`，`SAST_INTERFILE=true` 开启 `interfile` 规则的跨文件 taint）；`orchestrator._baseline_scans` 透传配置。
+   - 配置：`Settings` 新增 `SAST_ENGINE: Literal["semgrep","opengrep"] = "opengrep"` 与 `SAST_INTERFILE: bool = True`（默认启用 Opengrep 与跨文件 taint，旧镜像缺少二进制时自动回退 semgrep；如需回退可显式设置 `SAST_ENGINE=semgrep` 或 `SAST_INTERFILE=false`）；`orchestrator._baseline_scans` 透传配置。
    - Runner：`run_sast(..., engine=, interfile=)`；semgrep 保持 `--experimental`/`--metrics=off` 与回退逻辑；opengrep 使用 `opengrep scan`，支持 `--enable-interfile`，不传 `--metrics=off`；`BaselineSastRunner` 在 opengrep 二进制缺失时记录 `tools_skipped["opengrep"]` 并自动回退 semgrep；信号 `tool_name` 区分 `semgrep`/`opengrep`；修复 TypeScript 仓库同时加载共享 `javascript/` 规则目录。
    - Normalizer/前端：新增 `normalize_opengrep`（`normalize_report("opengrep", ...)`）；工作台信号筛选项加入 `opengrep`。
    - 测试：新增 `test_opengrep_engine_flags_and_normalization`、`test_opengrep_missing_falls_back_to_semgrep`、`test_sast_flag_matrix`、`test_typescript_repo_loads_shared_javascript_rules`、`test_docker_opengrep_offline_baseline`。
+
+8. **OSV-Scanner 升级到 v2.8.1 + 离线漏洞数据库**
+   - 镜像：`Dockerfile.base` / legacy Dockerfile 升级到 `osv-scanner_linux_{amd64,arm64}` v2.8.1 并校验 sha256（amd64 `57f5f728…`、arm64 `883a9bd1…`）；
+   - 离线 DB：新增 `osv-db` 构建阶段，从 `osv-vulnerabilities.storage.googleapis.com` 下载 `PyPI npm Go Maven crates.io RubyGems Packagist NuGet` 的 `all.zip` 到 `/opt/osv-db/osv-scalibr/<ecosystem>/all.zip`，并通过 `ENV OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=/opt/osv-db` 注入；支持 `--build-arg OSV_DB_ECOSYSTEMS="..."` 裁剪；legacy Dockerfile 同步下载；
+   - Runner：命令改为 `osv-scanner scan source --offline --format json --lockfile ...`（移除 `--experimental-offline`/`--skip-git`），锁文件识别新增 `uv.lock`/`bun.lock`；无离线 DB 时仍保留跳过提示；`normalize_osv` 兼容 `database_specific: null`；
+   - 验证：`osv-db` 阶段用 Dockerfile 实际构建（NuGet 子集）通过且 zip 校验正常；真实沙箱测试 `requests==2.31.0` 离线命中多条 OSV 漏洞信号。
+
+9. **Flawfinder 接入与多语言 profile 覆盖、大仓库扫描加固**
+   - Flawfinder：`Dockerfile.base` 基础镜像安装 `cppcheck` 与 `flawfinder`（所有 profile 可用，避免 Java+C++ 等混合仓库选到 jvm-go 后丢失 C/C++ 扫描）；`runner.py` 新增 `flawfinder --sarif --minlevel=1 --quiet /workspace` 并复用 SARIF 归一化，信号 `tool_name="flawfinder"`；`normalizer.py` 新增 `normalize_flawfinder`；`Dockerfile.native` 移除重复 apt 包（保留 clangd/rust-analyzer）。
+   - 大仓库扫描加固：`REPORT_BYTES` 16MB → 64MB；`SAST_TIMEOUT` 按工作区文件数自适应（120s 起、每 20 文件 +1s、上限 300s）；多语言 SAST 整体超时后按语言配置逐项重跑并合并结果，避免单个语言超时丢弃其它语言检出；按语言单跑超时时合并错误并保留其余结果。
+   - 可观测性：`BaselineScanReport` 新增 `workspace_files`、`languages`、`tool_stats`（每工具 duration_ms / signals / errors / skipped），`orchestrator` 写入 `repo_stats.baseline_sast`；便于发现规则解析失败/未扫描盲区。
+   - 测试：新增 Flawfinder SARIF 归一化/runner 测试、超时拆分保留部分结果测试、Docker `cpp_parser_overflow` flawfinder+cppcheck 集成测试；`test_optional_tools_offline_database_fallback_and_concurrency` 同步覆盖 flawfinder 探测与统计。
 
 ### 已撤回
 
@@ -205,15 +217,61 @@ standard 模式最大的问题不是哪个组件选错了，而是**根本没有
 
 ### 暂缓 / 待评测（未改代码）
 
-- **osv-scanner v2 + 离线 DB**：当前沙箱与 runner 均无 OSV 离线 DB provisioning，且 v2 为 breaking CLI 变更；需先补 DB 挂载/镜像方案再适配。
 - **FTS5 trigram**：按评审结论不实施（对 snake/camel 跨风格无效且破坏短词查询）；如需提升符号搜索应改做 token 归一化。
 - **litellm 主流直连化**：维持 P2 可选。
 
 ### 验证结果
 
-- `backend/tests/audit_engine`：**407 passed**（含 LSP timeout、并行提取等价性与 Opengrep 接入测试）
+- `backend/tests/audit_engine`：**412 passed**（含 LSP timeout、并行提取等价性、Opengrep、OSV v2 离线 DB、Flawfinder 与超时拆分测试）
 - Ruff 检查修改文件：**All checks passed**；前端 `tsc --noEmit` 通过
 - 真实仓库索引基准（DeepAudit）：build **11.18s**（优化前约 26–31s）；resolver 独立测量约 **5×** 提速，输出集一致；并行提取后 **6.33s**（1.79×），串/并行输出表逐行一致
-- 新镜像内容核验：`node v24.24.0`、`gitleaks 8.30.1`、`semgrep 1.187.0`、`opengrep 2.2.0`、`ast-grep 0.51.3`、`typescript-language-server 5.3.0`、`basedpyright 1.40.2`、`python 3.12.16`
-- Docker 集成测试：`tests/audit_engine/test_search_lsp_sast.py` + `tests/audit_engine/test_sandbox.py` **66 collected / 全量 `tests/audit_engine` 407 passed**（新增 Opengrep 离线 baseline 用例；覆盖 LSP 跨文件跳转/超时回收、semgrep/opengrep/bandit/gitleaks、自定义规则）
-- 备注：本机 Docker Desktop 守护进程直连 registry 仍无法通过其内置代理拉取镜像（需修复 Docker Desktop 网络后 `bash docker/sandbox/build.sh base` 才可独立复现）；现有 `qzaudit/sandbox-base:latest` 已用上述预加载方式重建，并在镜像中叠加了校验一致的 Opengrep 2.2.0 二进制完成验证。
+- 新镜像内容核验：`node v24.24.0`、`gitleaks 8.30.1`、`semgrep 1.187.0`、`opengrep 2.2.0`、`osv-scanner 2.8.1`、`ast-grep 0.51.3`、`cppcheck 2.10`、`flawfinder 2.0.19`、`typescript-language-server 5.3.0`、`basedpyright 1.40.2`、`python 3.12.16`
+- 离线 DB 核验：`/opt/osv-db/osv-scalibr` 包含 8 个生态 `all.zip`（约 311MB）；`osv-db` Dockerfile 阶段实际构建（NuGet 子集）通过
+- Docker 集成测试：`tests/audit_engine/test_search_lsp_sast.py` + `tests/audit_engine/test_sandbox.py` **71 collected / 全量 `tests/audit_engine` 412 passed**（新增 Opengrep baseline、OSV v2 离线 DB、Flawfinder/Cppcheck C++ baseline 用例）
+- 默认引擎：`SAST_ENGINE=opengrep`（可通过环境变量回退 `semgrep`），旧镜像缺 Opengrep 二进制时自动回退并记录 `tools_skipped`；`SAST_INTERFILE` 默认开启（设为 `false` 可关闭）。
+- 备注：本机 Docker Desktop 守护进程直连 registry 仍无法通过其内置代理拉取镜像（需修复 Docker Desktop 网络后 `bash docker/sandbox/build.sh base` 才可独立复现）；现有 `qzaudit/sandbox-base:latest` 已用上述预加载方式重建，并叠加校验一致的 Opengrep 2.2.0、OSV-Scanner 2.8.1、离线 DB、cppcheck/flawfinder 完成验证。
+
+## 六、P0 真实 LLM 端到端沙箱冒烟（2026-12-26）
+
+环境：真实 `qzaudit/sandbox-base:latest` + `AuditPipelineConfig(audit_profile=standard, engine_mode=standard, max_concurrency=2)` + 真实 LLM（原生 tool calling）。
+
+| 仓库 | 基线结果 | 流水线结果 | 用量/耗时 |
+|---|---|---|---|
+| `we45/Vulnerable-Flask-App`（19 文件） | 18 文件、`javascript/python`；opengrep 14 + bandit 6 + osv-scanner **161** 信号；17–24s，0 错误 | 300k 与 600k 两次均 `budget_exhausted`；600k 时完成 1/3 切片，产 1 条 high 候选 SQLi（`app/app.py:259`, CWE-89），未进入 critic/verifier | 595k tokens / 168s |
+| `ryanmcmorrowsnyk/vulnerable-cpp-app`（5 文件） | `cpp`；cppcheck 8 + flawfinder 8 信号；2.2s，0 错误；opengrep 无 C++ 规则跳过 | **completed**（400k 预算）；1 条 high 确认 finding（`main.cpp:63`, CWE-78 Command Injection），architect/hunter/critic/verifier 全完成 | 260k tokens / 170s |
+| `cokeBeer/go-sec-code`（35 文件） | `go/xml`；opengrep 9 + osv-scanner **114** + gitleaks 1 信号；5.1s，0 错误；jvm-go profile 回退 base，gosec 跳过 | `budget_exhausted`（500k）；13 切片完成 1，hunter 产出 2 条 high 候选 Command Injection（`controllers/cmdi.go:28/39`），未进入 critic/verifier | 498k tokens / 136s |
+
+### 冒烟暴露的重点问题
+1. **OSV 依赖信号膨胀**：小型仓库的旧依赖会产出 114–161 条 OSV 信号，形成 `variant_expansion` 超大切片（Flask 单切片 161 信号），大量消耗 hunter token 并导致预算提前耗尽。后续建议按 manifest 聚合/限流 OSV 信号（或作为依赖 report 单列、不进入主切片信号池）。
+2. **标准档 token 预算偏紧**：18 文件 Flask 在 600k 预算下仍未跑完 3 个切片；C++ 无 OSV 信号时 260k 完成。需结合依赖信号去噪重新标定默认/任务预算。
+3. **扩展 profile 镜像未构建**：本地仅 base 镜像，C++/Go 任务分别提示缺少 `native`/`jvm-go` 镜像；Go 的 gosec 和 C++/Go LSP 因此不可用（base 已兜底 cppcheck/flawfinder）。
+4. **C++ SAST 规则缺口**：`semgrep-rules` 上游无 C++ 规则目录，C++ 任务 Opengrep 跳过，只能依赖 cppcheck/flawfinder + LLM。
+5. **待协调**：当前工作区同时存在其他并行任务的未提交改动（config/orchestrator/system_settings 等共享文件），P0 提交需先与并行改动拆分。
+
+## 七、OSV 信号聚合与标准档预算标定（2026-12-26）
+
+### 实现
+- **OSV 聚合/限流**（`sast/normalizer.py`）：按 `(manifest, package, version)` 聚合为一个信号（保留最高严重级/CWE/漏洞数/top IDs），每个 manifest 最多保留 12 条包信号 + 1 条 `osv-additional-packages` 汇总信号。
+- **预算保留**（`agents/budget.py` / `agents/orchestrator.py`）：`AuditTokenBudget` 支持阶段软上限 `phase_cap`；standard/deep 档在 hunting 阶段保留 20%（下限 80k；quick 10%/25k）给 critic/verifier，hunting 触及子上限时停止新切片但继续评审已产出候选，不把整个任务标记为 permanently budget_limited；最终状态支持 `partial`。
+- **预算指引**：前端 `tokenBudgetReferenceHint` 更新为 ≤50 文件 1M–2M、50–300 文件 2M–10M、300+ 文件 ≥10M，并说明标准/深度档约 20% 预留给评审。
+
+### 同预算复跑对比（Flask 600k / C++ 400k / Go 500k）
+| 仓库 | 处理前 | 处理后 |
+|---|---|---|
+| Flask | 信号 181（OSV 161）；600k `budget_exhausted`，1/3 切片完成，1 条候选 SQLi，未进入 critic | 信号 **33（OSV 13）**；600k `budget_exhausted` 但 1/3 切片完成，产出 1 条 high 候选 XXE（`P0-docx-xxe-001`）且 critic 已开始执行，用量 582k |
+| C++ | completed；1 条 high 确认 finding；260k tokens | completed；1 条 critical 确认 finding；388k tokens（模型波动） |
+| Go | 信号 124（OSV 114）；13 切片仅 1 完成，2 条候选；498k tokens | 信号 **20（OSV 10）**；10 切片，3 条 high 候选，2 个 critic 完成；492k tokens |
+
+### 结论
+- OSV 聚合效果稳定：Flask 信号降 82%、Go 降 84%，超大依赖切片消失（Flask 最大切片信号 161 → 13，Go 62 → 4~6），token 消耗更集中于代码漏洞。
+- 预算保留让 reviewer 能在同一预算下启动并产出评审结论（Flask critic 开始、Go 2 个 critic 完成），但因单次预算偏紧仍未完成 verification；标定后建议小型标准档任务使用 **1M–2M tokens**，或在 UI 保持默认 0（不限）。
+- 另需完善：`native`/`jvm-go` 扩展镜像未构建的问题仍在。
+
+## 八、C/C++ 规则补齐（2026-12-26）
+
+- 原因：上游 `semgrep/semgrep-rules` 无 `cpp` 规则目录，`c` 规则 `languages: [c]` 不会扫描 `.cpp`；实测 `opengrep` 加载 `c` 规则处理 C++ fixture 时 `scanned 0`。
+- 方案：在 `Dockerfile.base` 的 `rules` 阶段按固定 commit `aa9026a6…` 拉取 MIT 许可的 `0xdea/semgrep-rules`，将 `rules/c/*.yaml`（规则 `languages` 已含 `c`、`cpp`）复制到 `/opt/rules/semgrep/cpp`；过滤两条噪声规则 `interesting-api-calls.yaml`、`high-entropy-assignment.yaml`，保留 47 条；许可证复制到 `/usr/local/share/doc/semgrep-rules/LICENSE-0xdea`；runner 已按语言自动加载 `cpp` 规则目录，无需改 Python 逻辑。
+- 验证：
+  - 在 `vulnerable-cpp-app` 上 Opengrep/Semgrep 均 0 解析错误；过滤后命中 9 条（`raptor-command-injection`、`raptor-format-string-bugs`、`raptor-write-into-stack-buffer`、`raptor-insecure-api-strcpy-strcat` 等）。
+  - 新增 Docker 集成测试 `test_docker_cpp_opengrep_rules`（最小 C++ 样例命中 `raptor-*` 规则、真实源码 snippet，且过滤规则不出现）；`test_docker_flawfinder_and_cppcheck_baseline` 同步断言 `opengrep` 已执行、0 错误。
+  - 发现跨工具去重会把 `raptor-command-injection` 与 Flawfinder 同位置 `FF1043` 合并（按 CWE-78 + 行区间），signals 中保留 `SOURCES_MARKER` 来源记录属预期行为。

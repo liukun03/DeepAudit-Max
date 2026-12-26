@@ -36,6 +36,10 @@ class AuditPipelineConfig(BaseModel):
     target_files: list[str] | None = None
     target_vulnerabilities: list[str] | None = None
     use_sandbox: bool = True
+    # Container limits for this task's sandbox; the worker fills them from system settings.
+    sandbox_memory_limit_mb: int = Field(1024, ge=256, le=65536)
+    sandbox_cpu_limit: float = Field(2.0, ge=0.5, le=16.0, allow_inf_nan=False)
+    sandbox_pids_limit: int = Field(256, ge=32, le=4096)
     enable_verifier: bool = True
     verification_level: Literal["static", "sandbox"] = "sandbox"
     max_concurrency: int = Field(6, ge=1, le=16)

@@ -309,6 +309,85 @@ async def test_v2_task_delete_removes_all_child_records_and_requires_mutation_pe
             assert count == 0
 
 
+async def test_sync_maps_verification_outcomes_to_three_tiers(api_env):
+    """Dynamic proof is verified, a static confirmation is its own status, the rest await a human."""
+    client = api_env["client"]
+    session_factory = api_env["session_factory"]
+    project = api_env["project"]
+    task_id = (
+        await client.post(
+            "/api/v1/agent-tasks/", json={"project_id": project.id, "name": "Status Mapping"}
+        )
+    ).json()["id"]
+
+    outcomes = {
+        "poc": ("tier_a_poc", "confirmed"),
+        "script": ("tier_b_script", "confirmed"),
+        "static": ("tier_c_static", "confirmed"),
+        "inconclusive": ("tier_b_script", "inconclusive"),
+        "unreviewed": ("unverified", None),
+        "rejected": ("tier_c_static", "confirmed"),
+    }
+    findings = [
+        CandidateFinding(
+            finding_id=fid,
+            author_agent_id="hunter-1",
+            title=f"Finding {fid}",
+            vulnerability_type="sql_injection",
+            severity="high",
+            hard_gate_passed=True,
+            critic_verdict=(
+                CriticVerdict.REJECTED_FP if fid == "rejected" else CriticVerdict.ACCEPTED
+            ),
+            verification_tier=tier,
+            verification_status=status,
+        )
+        for fid, (tier, status) in outcomes.items()
+    ]
+    snapshot = AuditPipelineResult(
+        task_id=task_id,
+        phase="reporting",
+        status="completed",
+        repo_stats={},
+        blackboard_notes={},
+        slices=[],
+        signals=[],
+        findings=findings,
+        agent_nodes=[],
+        coverage=AuditCoverage(),
+        usage=AuditUsage(prompt_tokens=0, completion_tokens=0, total_tokens=0),
+        security_score=90.0,
+        warnings=[],
+    )
+
+    async def rows():
+        listing = await client.get(
+            f"/api/v1/agent-tasks/{task_id}/findings", params={"include_rejected": True}
+        )
+        return {row["candidate_id"]: row for row in listing.json()}
+
+    await sync_pipeline_state(session_factory, task_id, snapshot)
+    stored = await rows()
+    assert {fid: (row["status"], row["is_verified"]) for fid, row in stored.items()} == {
+        "poc": ("verified", True),
+        "script": ("verified", True),
+        "static": ("static_confirmed", False),
+        "inconclusive": ("needs_review", False),
+        "unreviewed": ("new", False),
+        "rejected": ("false_positive", False),
+    }
+    task = (await client.get(f"/api/v1/agent-tasks/{task_id}")).json()
+    assert task["findings_count"] == 5 and task["verified_count"] == 2
+
+    # A human decision recorded on a reviewed finding survives a later sync
+    patched = await client.patch(
+        f"/api/v1/agent-tasks/{task_id}/findings/{stored['static']['id']}", json={"status": "fixed"}
+    )
+    assert patched.status_code == 200
+    await sync_pipeline_state(session_factory, task_id, snapshot)
+    assert (await rows())["static"]["status"] == "fixed"
+
+
 async def test_sync_pipeline_state_workbench_endpoints_and_reports(api_env):
     client = api_env["client"]
     session_factory = api_env["session_factory"]
@@ -525,7 +604,9 @@ async def test_sync_pipeline_state_workbench_endpoints_and_reports(api_env):
     assert (await client.get("/api/v1/agent-tasks/")).json()[0]["active_duration_ms"] == 2500
     assert task["findings_count"] == 1
     assert task["findings_rejected_fp"] == 1
-    assert task["verified_count"] == 1
+    # A static confirmation was reviewed but carries no dynamic proof, so it is not counted
+    # as verified
+    assert task["verified_count"] == 0
     assert task["critical_count"] == 1
     assert task["slices_completed"] == 1 and task["slices_total"] == 1
     assert task["tokens_used"] == 2400 and task["tokens_cached"] == 500
@@ -538,6 +619,8 @@ async def test_sync_pipeline_state_workbench_endpoints_and_reports(api_env):
     assert active_findings[0]["cwe_id"] == "CWE-89"
     assert len(active_findings[0]["evidence_chain"]) == 2
     assert active_findings[0]["verification_tier"] == "tier_c_static"
+    assert active_findings[0]["status"] == "static_confirmed"
+    assert active_findings[0]["is_verified"] is False
 
     all_findings = (
         await client.get(

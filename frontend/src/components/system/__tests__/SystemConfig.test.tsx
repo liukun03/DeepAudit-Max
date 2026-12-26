@@ -17,6 +17,7 @@ const initial: UserConfigResponse = {
   llmConfig: { llmProvider: "openrouter", llmModel: "openrouter/auto", llmApiKey: "" },
   otherConfig: { outputLanguage: "zh-CN" }, allowCustomEndpoints: false,
 };
+const defaultLimits = { sandboxMemoryLimitMb: 1024, sandboxCpuLimit: 2, sandboxPidsLimit: 256 };
 
 function profile(overrides: Partial<LLMConfigProfile> = {}): LLMConfigProfile {
   return {
@@ -240,6 +241,7 @@ it("saves registration approval together with public registration", async () => 
     registrationApprovalRequired: false,
     modelAllowedEndpoints: [],
     instantAnalysisMaxConcurrentPerProfile: 1,
+    ...defaultLimits,
   };
   vi.spyOn(api, "getSystemSettings").mockImplementation(async () => ({ ...settings }));
   const update = vi.spyOn(api, "updateSystemSettings").mockImplementation(async changes => {
@@ -250,6 +252,9 @@ it("saves registration approval together with public registration", async () => 
       instantAnalysisMaxConcurrentPerProfile:
         changes.instantAnalysisMaxConcurrentPerProfile ??
         settings.instantAnalysisMaxConcurrentPerProfile,
+      sandboxMemoryLimitMb: changes.sandboxMemoryLimitMb ?? settings.sandboxMemoryLimitMb,
+      sandboxCpuLimit: changes.sandboxCpuLimit ?? settings.sandboxCpuLimit,
+      sandboxPidsLimit: changes.sandboxPidsLimit ?? settings.sandboxPidsLimit,
     };
     return { ...settings, modelAllowedEndpoints: [...settings.modelAllowedEndpoints] };
   });
@@ -284,6 +289,7 @@ it("saves, normalizes, resets, and clears the model endpoint allowlist", async (
     registrationApprovalRequired: false,
     modelAllowedEndpoints: ["https://existing.example.com/v1"],
     instantAnalysisMaxConcurrentPerProfile: 1,
+    ...defaultLimits,
   };
   vi.spyOn(api, "getSystemSettings").mockImplementation(async () => ({
     ...settings,
@@ -341,6 +347,7 @@ it("shows the backend validation error when an allowlist entry is rejected", asy
     registrationApprovalRequired: false,
     modelAllowedEndpoints: [],
     instantAnalysisMaxConcurrentPerProfile: 1,
+    ...defaultLimits,
   });
   vi.spyOn(api, "updateSystemSettings").mockRejectedValue({
     isAxiosError: true,
@@ -362,6 +369,7 @@ it("saves, validates, and resets instant analysis concurrency in the queue tab",
     registrationApprovalRequired: false,
     modelAllowedEndpoints: [],
     instantAnalysisMaxConcurrentPerProfile: 1,
+    ...defaultLimits,
   };
   vi.spyOn(api, "getSystemSettings").mockImplementation(async () => ({ ...settings }));
   const update = vi.spyOn(api, "updateSystemSettings").mockImplementation(async changes => {
@@ -370,7 +378,7 @@ it("saves, validates, and resets instant analysis concurrency in the queue tab",
   });
   const user = await openSettings();
 
-  expect(screen.getAllByRole("tab")).toHaveLength(5);
+  expect(screen.getAllByRole("tab")).toHaveLength(6);
   await user.click(screen.getByRole("tab", { name: "Queue & concurrency" }));
   const input = await screen.findByLabelText(
     "Maximum concurrent analyses per user and model configuration",
@@ -402,12 +410,91 @@ it("saves, validates, and resets instant analysis concurrency in the queue tab",
   expect(screen.getByText("3 concurrent")).toBeVisible();
 });
 
+it("saves, validates, and resets sandbox resource limits in the sandbox tab", async () => {
+  let settings: SystemSettings = {
+    publicRegistrationEnabled: true,
+    registrationApprovalRequired: false,
+    modelAllowedEndpoints: [],
+    instantAnalysisMaxConcurrentPerProfile: 1,
+    ...defaultLimits,
+  };
+  vi.spyOn(api, "getSystemSettings").mockImplementation(async () => ({ ...settings }));
+  const update = vi.spyOn(api, "updateSystemSettings").mockImplementation(async changes => {
+    settings = { ...settings, ...changes };
+    return { ...settings };
+  });
+  const user = await openSettings();
+
+  await user.click(screen.getByRole("tab", { name: "Sandbox resources" }));
+  const memory = await screen.findByLabelText("Memory limit (MB)");
+  const cpu = screen.getByLabelText("CPU limit (cores)");
+  const pids = screen.getByLabelText("Process limit");
+  expect(memory).toHaveValue("1024");
+  expect(cpu).toHaveValue("2");
+  expect(pids).toHaveValue("256");
+  expect(screen.getByText("Current 1024 MB · 2 CPU · 256 processes")).toBeVisible();
+  expect(screen.getByText("About 1 GB")).toBeVisible();
+
+  fireEvent.change(memory, { target: { value: "4096" } });
+  expect(screen.getByText("Unsaved changes")).toBeVisible();
+  expect(screen.getByText("About 4 GB")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Reset" }));
+  expect(memory).toHaveValue("1024");
+
+  fireEvent.change(cpu, { target: { value: "32" } });
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "CPU limit must be a number from 0.5 to 16.",
+  );
+  expect(update).not.toHaveBeenCalled();
+  expect(cpu).toHaveAttribute("aria-invalid", "true");
+
+  fireEvent.change(cpu, { target: { value: "3.5" } });
+  fireEvent.change(memory, { target: { value: "4096" } });
+  fireEvent.change(pids, { target: { value: "512" } });
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(update).toHaveBeenLastCalledWith({
+      sandboxMemoryLimitMb: 4096,
+      sandboxCpuLimit: 3.5,
+      sandboxPidsLimit: 512,
+    }),
+  );
+  await waitFor(() => expect(cpu).toHaveValue("3.5"));
+  expect(screen.getByText("Current 4096 MB · 3.5 CPU · 512 processes")).toBeVisible();
+});
+
+it("shows the backend validation error when a sandbox limit is rejected", async () => {
+  vi.spyOn(api, "getSystemSettings").mockResolvedValue({
+    publicRegistrationEnabled: true,
+    registrationApprovalRequired: false,
+    modelAllowedEndpoints: [],
+    instantAnalysisMaxConcurrentPerProfile: 1,
+    ...defaultLimits,
+  });
+  vi.spyOn(api, "updateSystemSettings").mockRejectedValue({
+    isAxiosError: true,
+    response: { data: { detail: "沙箱内存限额必须在 256 到 65536 之间（MB）" } },
+  });
+  const user = await openSettings();
+
+  await user.click(screen.getByRole("tab", { name: "Sandbox resources" }));
+  const memory = await screen.findByLabelText("Memory limit (MB)");
+  fireEvent.change(memory, { target: { value: "2048" } });
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "沙箱内存限额必须在 256 到 65536 之间（MB）",
+  );
+  expect(memory).toHaveAttribute("aria-invalid", "true");
+});
+
 it("opens page-specific help popovers from the title row", async () => {
   vi.spyOn(api, "getSystemSettings").mockResolvedValue({
     publicRegistrationEnabled: false,
     registrationApprovalRequired: false,
     modelAllowedEndpoints: [],
     instantAnalysisMaxConcurrentPerProfile: 1,
+    ...defaultLimits,
   });
   const user = await openSettings();
 
@@ -438,6 +525,7 @@ it("shows the exact model endpoint allowlist rule in the Chinese help popover", 
     registrationApprovalRequired: false,
     modelAllowedEndpoints: [],
     instantAnalysisMaxConcurrentPerProfile: 1,
+    ...defaultLimits,
   });
   const user = await openSettings();
   await i18n.changeLanguage("zh-CN");

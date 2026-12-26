@@ -767,12 +767,9 @@ function Update-EnvConfig {
 
 # =============================================
 # 沙盒配置 (自动添加)
+# 资源限额在 Web 后台「系统配置 → 沙箱资源」中调整；断网等安全设置固定在代码中。
 # =============================================
 SANDBOX_IMAGE=deepaudit-sandbox:latest
-SANDBOX_MEMORY_LIMIT=512m
-SANDBOX_CPU_LIMIT=1.0
-SANDBOX_TIMEOUT=60
-SANDBOX_NETWORK_MODE=none
 "@
 
         Add-Content -Path $envFile -Value $sandboxConfig

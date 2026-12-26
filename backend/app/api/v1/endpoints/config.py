@@ -51,6 +51,7 @@ from app.services.system_settings import (
     get_model_allowed_endpoints,
     get_public_registration_enabled,
     get_registration_approval_required,
+    get_sandbox_resource_limits,
     set_system_settings,
 )
 
@@ -248,6 +249,9 @@ class SystemSettingsResponse(BaseModel):
     registrationApprovalRequired: bool
     modelAllowedEndpoints: list[str]
     instantAnalysisMaxConcurrentPerProfile: int
+    sandboxMemoryLimitMb: int
+    sandboxCpuLimit: float
+    sandboxPidsLimit: int
 
 
 class SystemSettingsUpdate(BaseModel):
@@ -272,6 +276,18 @@ class SystemSettingsUpdate(BaseModel):
             "instant_analysis_max_concurrent_per_profile",
         ),
     )
+    sandboxMemoryLimitMb: Any = Field(
+        None,
+        validation_alias=AliasChoices("sandboxMemoryLimitMb", "sandbox_memory_limit_mb"),
+    )
+    sandboxCpuLimit: Any = Field(
+        None,
+        validation_alias=AliasChoices("sandboxCpuLimit", "sandbox_cpu_limit"),
+    )
+    sandboxPidsLimit: Any = Field(
+        None,
+        validation_alias=AliasChoices("sandboxPidsLimit", "sandbox_pids_limit"),
+    )
 
 
 @router.get("/system-settings", response_model=SystemSettingsResponse)
@@ -280,6 +296,7 @@ async def get_system_settings(
     current_user: User = Depends(deps.get_current_admin),
 ) -> Any:
     """获取系统级运行配置（仅管理员）。"""
+    sandbox_limits = await get_sandbox_resource_limits(db)
     return SystemSettingsResponse(
         publicRegistrationEnabled=await get_public_registration_enabled(db),
         registrationApprovalRequired=await get_registration_approval_required(db),
@@ -287,6 +304,9 @@ async def get_system_settings(
         instantAnalysisMaxConcurrentPerProfile=(
             await get_instant_analysis_max_concurrent_per_profile(db)
         ),
+        sandboxMemoryLimitMb=sandbox_limits.memory_limit_mb,
+        sandboxCpuLimit=sandbox_limits.cpu_limit,
+        sandboxPidsLimit=sandbox_limits.pids_limit,
     )
 
 
@@ -316,10 +336,15 @@ async def update_system_settings(
             registration_approval_required=registration_approval,
             model_allowed_endpoints=model_allowed_endpoints,
             instant_analysis_max_concurrent_per_profile=instant_concurrency,
+            sandbox_memory_limit_mb=config_in.sandboxMemoryLimitMb,
+            sandbox_cpu_limit=config_in.sandboxCpuLimit,
+            sandbox_pids_limit=config_in.sandboxPidsLimit,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     instant_concurrency = await get_instant_analysis_max_concurrent_per_profile(db)
+    # Sandboxes already running keep their limits; the next task reads the saved values.
+    sandbox_limits = await get_sandbox_resource_limits(db)
     from app.services.instant_analysis import instant_analysis_queue
 
     instant_analysis_queue.notify_settings_changed()
@@ -328,6 +353,9 @@ async def update_system_settings(
         registrationApprovalRequired=registration_approval,
         modelAllowedEndpoints=model_allowed_endpoints or [],
         instantAnalysisMaxConcurrentPerProfile=instant_concurrency,
+        sandboxMemoryLimitMb=sandbox_limits.memory_limit_mb,
+        sandboxCpuLimit=sandbox_limits.cpu_limit,
+        sandboxPidsLimit=sandbox_limits.pids_limit,
     )
 
 

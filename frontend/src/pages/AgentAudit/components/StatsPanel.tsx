@@ -52,6 +52,7 @@ export function StatsPanel({ task, findings, onFindings }: { task: AgentTask; fi
   ].filter(Boolean).join(" · ");
   const progress = Math.min(100, Math.max(0, Math.round(task.progress_percentage || 0)));
   const confirmed = findings?.filter(item => findingGroup(item, !v2) === "confirmed").length;
+  const staticConfirmed = findings?.filter(item => findingGroup(item, !v2) === "static").length;
   const severities = [
     { key: "critical", label: severityLabels.critical, count: task.critical_count, color: "bg-rose-500" },
     { key: "high", label: severityLabels.high, count: task.high_count, color: "bg-orange-500" },
@@ -107,7 +108,8 @@ export function StatsPanel({ task, findings, onFindings }: { task: AgentTask; fi
     <button type="button" onClick={onFindings} aria-label={translate("agent:viewVulnerabilitiesAndEvidenceChainsBySeverity")} className="block w-full space-y-1.5 rounded-lg border border-rose-500/25 bg-rose-500/5 p-2 text-left font-mono hover:border-rose-500/50">
       <span className="flex items-center justify-between gap-1 text-[11px]">
         <strong>{fileScan ? translate("agent:scanFindingsCount", { count: task.findings_count }) : <>{translate("agent:findings")} {task.findings_count}</>}</strong>
-        {!fileScan && <span className="text-muted-foreground">{v2 ? translate("agent:confirmed") : translate("agent:verifiedInLegacyAudit")} {confirmed ?? task.verified_count}</span>}
+        {!fileScan && <span className="text-muted-foreground">{v2 ? translate("common:verified") : translate("agent:verifiedInLegacyAudit")} {confirmed ?? task.verified_count}</span>}
+        {v2 && !fileScan && <span className="text-muted-foreground">{translate("agent:staticallyConfirmed")} {staticConfirmed ?? 0}</span>}
         {v2 && !fileScan && <span className="text-cyan-700 dark:text-cyan-300">{translate("agent:criticRejectedFalsePositives")} {task.findings_rejected_fp}</span>}<ArrowRight className="size-3" />
       </span>
       <span aria-hidden="true" className="flex h-1 overflow-hidden rounded-full bg-muted">

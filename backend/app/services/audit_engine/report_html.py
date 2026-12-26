@@ -5,7 +5,7 @@ from __future__ import annotations
 from html import escape
 from typing import Any
 
-from app.models.agent_task import AgentFinding, AgentTask
+from app.models.agent_task import AgentFinding, AgentTask, FindingStatus
 from app.services.report_locale import ReportLocale
 from app.services.report_options import ReportOptions, apply_json_report_options
 
@@ -128,6 +128,9 @@ def build_html_report(
     score_text = f"{score:g}" if isinstance(score, (int, float)) else t("未评分", "Not scored")
     active_count = len(items)
     verified = sum(1 for item in items if item.get("is_verified"))
+    static_confirmed = sum(
+        1 for item in items if item.get("status") == FindingStatus.STATIC_CONFIRMED
+    )
     parts.append(f"<h2>{_cell(t('执行摘要', 'Execution Summary'))}</h2>")
     if file_scan:
         summary_rows = [
@@ -143,6 +146,7 @@ def build_html_report(
             (t("安全评分", "Security Score"), score_text),
             (t("有效漏洞数", "Active Findings"), summary.get("total_findings", active_count)),
             (t("已验证漏洞", "Verified Findings"), verified),
+            (t("静态确认漏洞", "Statically Confirmed Findings"), static_confirmed),
             (t("Critic 拦截项", "Critic Filtered"), summary.get("findings_rejected_fp", 0)),
             (
                 t("切片覆盖率", "Slice Coverage"),

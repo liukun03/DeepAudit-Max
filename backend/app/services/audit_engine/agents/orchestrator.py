@@ -145,6 +145,8 @@ class AuditOrchestrator:
         self.baseline_completed = False
         self.architect_completed = False
         self.budget = AuditTokenBudget(config.token_budget or None)
+        self._hunting_budget_limited = False
+        self._review_budget_reserve = self._compute_review_budget_reserve()
         self._owned_role_services: list[LLMService] = []
         role_overrides: dict[ModelRole, LLMService] = {}
         for role, service in (role_llm_services or {}).items():
@@ -188,6 +190,37 @@ class AuditOrchestrator:
     @property
     def _quick_profile(self) -> bool:
         return self.config.audit_profile == "quick"
+
+    def _compute_review_budget_reserve(self) -> int:
+        """Reserve a capped-budget share so critic/verification can confirm candidates."""
+        cap = self.budget.hard_token_cap
+        if not cap:
+            return 0
+        ratio, floor = {
+            "quick": (0.10, 25_000),
+            "standard": (0.20, 80_000),
+            "deep": (0.20, 80_000),
+        }[self.config.audit_profile]
+        return min(cap // 2, max(floor, int(cap * ratio)))
+
+    def _begin_hunting_budget(self) -> None:
+        self._hunting_budget_limited = False
+        cap = self.budget.hard_token_cap
+        if cap is None or self._review_budget_reserve <= 0:
+            self.budget.phase_cap = None
+            return
+        self.budget.phase_cap = max(0, cap - self._review_budget_reserve)
+
+    def _end_hunting_budget(self) -> None:
+        self.budget.phase_cap = None
+
+    def _mark_budget_exhausted(self, role: ModelRole) -> None:
+        if role == ModelRole.HUNTER and self.budget.phase_cap is not None:
+            # Hunting hit its sub-cap; keep the reserved review budget usable.
+            self._hunting_budget_limited = True
+            self.partial = True
+        else:
+            self.budget_limited = True
 
     def _iterations(self, default: int) -> int:
         if not self._quick_profile:
@@ -455,6 +488,9 @@ class AuditOrchestrator:
                         task_id=self.config.task_id,
                         profile=selection.profile,
                         image=selection.image,
+                        memory_limit=f"{self.config.sandbox_memory_limit_mb}m",
+                        cpu_limit=self.config.sandbox_cpu_limit,
+                        pids_limit=self.config.sandbox_pids_limit,
                         labels={"qzaudit.run_id": self.config.run_id} if self.config.run_id else {},
                         exclude_patterns=self.config.exclude_patterns,
                     )
@@ -496,6 +532,9 @@ class AuditOrchestrator:
             "tools_skipped": baseline.tools_skipped,
             "errors": baseline.errors,
             "duration_ms": baseline.duration_ms,
+            "workspace_files": baseline.workspace_files,
+            "languages": baseline.languages,
+            "tool_stats": baseline.tool_stats,
         }
         for signal in baseline.signals:
             if self.in_scope_files is None or signal.file_path in self.in_scope_files:
@@ -552,7 +591,11 @@ class AuditOrchestrator:
     ):
         if self.gateway.fatal_error is not None:
             raise self.gateway.fatal_error
-        if self.budget_limited or self.cancel.is_set():
+        if (
+            self.budget_limited
+            or self.cancel.is_set()
+            or (role == ModelRole.HUNTER and self._hunting_budget_limited)
+        ):
             return
         if resume_checkpoint:
             agent_id = resume_checkpoint["agent_id"]
@@ -814,10 +857,10 @@ class AuditOrchestrator:
             checkpoint = result.checkpoint
             await save(checkpoint)
             state = checkpoint["state"]
-            if (
+            # Resume from the failed turn up to the configured number of auto retries.
+            while (
                 result.status in {"failed", "max_iterations"}
-                and not attempt
-                and self.config.max_auto_retries >= 1
+                and attempt < self.config.max_auto_retries
                 and not self.cancel.is_set()
                 and self.gateway.fatal_error is None
                 and not self.budget_limited
@@ -825,12 +868,16 @@ class AuditOrchestrator:
                 and state.get("retryable", True)
                 and is_recoverable_error(result.error or "")
             ):
-                attempt = 1
+                attempt += 1
                 await save({**checkpoint, "auto_retry_count": attempt})
                 await self._warn(
-                    f"{name}: 执行中断 ({result.error or result.status})，正在从检查点自动断点重试 (1/1)"
+                    f"{name}: 执行中断 ({result.error or result.status})，"
+                    f"正在从检查点自动断点重试 ({attempt}/{self.config.max_auto_retries})"
                 )
                 result = await execute(checkpoint)
+                checkpoint = result.checkpoint
+                await save(checkpoint)
+                state = checkpoint["state"]
             node.status = result.status
             node.result_summary = result.error or result.final_text
             if result.status == "failed" and self.gateway.fatal_error is not None:
@@ -851,7 +898,7 @@ class AuditOrchestrator:
             if submitted and node.status == "completed":
                 node.result_summary = submitted[-1].get("summary", node.result_summary)
             if node.status == "budget_exhausted":
-                self.budget_limited = True
+                self._mark_budget_exhausted(role)
             elif node.status not in {"completed", "cancelled"}:
                 self.partial = True
                 await self._warn(f"{name}: {node.result_summary or node.status}")
@@ -981,6 +1028,7 @@ class AuditOrchestrator:
                     if (
                         self.cancel.is_set()
                         or self.budget_limited
+                        or (self.phase == "hunting" and self._hunting_budget_limited)
                         or self.gateway.fatal_error is not None
                     ):
                         return
@@ -1062,6 +1110,8 @@ class AuditOrchestrator:
             await self._pool(assignments, hunt_and_save)
 
         await hunt_group([("orchestrator", s) for s in self.slices if s.status == "pending"])
+        if self._hunting_budget_limited:
+            return
         snapshot = await self.board.to_snapshot()
         variants = await asyncio.to_thread(self.slicer.variants, snapshot, self.slices)
         for _, item in variants:
@@ -1212,7 +1262,11 @@ class AuditOrchestrator:
             elif phase == "architect":
                 await self._architect()
             elif phase == "hunting":
-                await self._hunters()
+                self._begin_hunting_budget()
+                try:
+                    await self._hunters()
+                finally:
+                    self._end_hunting_budget()
             else:
                 await self._review(verify=phase == "verification")
             if self.on_checkpoint and phase in {"hunting", "critic", "verification"}:
@@ -1221,7 +1275,7 @@ class AuditOrchestrator:
             "budget_exhausted"
             if self.budget_limited
             else "partial"
-            if self.partial
+            if self.partial or self._hunting_budget_limited
             else "completed"
         )
 
@@ -1282,7 +1336,7 @@ class AuditOrchestrator:
                 if self.config.raise_on_error:
                     raise
             finally:
-                if self.budget_limited:
+                if self.budget_limited or self._hunting_budget_limited:
                     snapshot = await self.board.to_snapshot()
                     for item in snapshot["slices"].values():
                         if item["status"] == "pending":

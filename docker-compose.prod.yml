@@ -9,7 +9,6 @@ x-backend-environment: &backend-environment
   REDIS_URL: "redis://redis:6379/0"
   REDIS_PASSWORD: "${REDIS_PASSWORD:-}"
   AGENT_ENABLED: "true"
-  SANDBOX_ENABLED: "true"
   SANDBOX_IMAGE: "ghcr.io/lintsinghua/deepaudit-sandbox:latest"
   SECRET_KEY: "${SECRET_KEY:?Set a persistent SECRET_KEY for this deployment}"
   BOOTSTRAP_ADMIN_EMAIL:

@@ -17,8 +17,9 @@ from ..intelligence.search import workspace_files
 from ..sandbox import ExecResult, SandboxProtocol
 from .normalizer import deduplicate_signals, normalize_report
 
-REPORT_BYTES = 16 * 1024 * 1024
+REPORT_BYTES = 64 * 1024 * 1024
 SCAN_TIMEOUT = 120
+SAST_TIMEOUT_MAX = 300
 # The sandbox container is capped at 2 CPUs. Semgrep takes both slots while the
 # other scanners share the same budget, so semgrep always runs alone.
 CPU_SLOTS = 2
@@ -29,9 +30,11 @@ LOCKFILES = {
     "requirements.txt",
     "Pipfile.lock",
     "poetry.lock",
+    "uv.lock",
     "package-lock.json",
     "yarn.lock",
     "pnpm-lock.yaml",
+    "bun.lock",
     "go.mod",
     "pom.xml",
     "Cargo.lock",
@@ -42,6 +45,7 @@ TOOL_LANGUAGES = {
     "bandit": {"python"},
     "gosec": {"go"},
     "cppcheck": {"c", "cpp"},
+    "flawfinder": {"c", "cpp"},
     "phpstan": {"php"},
 }
 
@@ -53,6 +57,9 @@ class BaselineScanReport:
     tools_skipped: dict[str, str] = field(default_factory=dict)
     errors: list[str] = field(default_factory=list)
     duration_ms: int = 0
+    workspace_files: int = 0
+    languages: list[str] = field(default_factory=list)
+    tool_stats: dict[str, dict] = field(default_factory=dict)
 
 
 def _diagnostics(report: dict) -> list[str]:
@@ -96,6 +103,7 @@ async def run_sast(
     baseline: bool,
     engine: str = "semgrep",
     interfile: bool = False,
+    timeout: float = SCAN_TIMEOUT,
 ) -> ExecResult:
     if engine not in SAST_ENGINES:
         raise ValueError(f"Unsupported SAST engine: {engine}")
@@ -114,7 +122,7 @@ async def run_sast(
             args.extend(["--exclude", name])
     args.append("/workspace")
     options = {
-        "timeout": SCAN_TIMEOUT,
+        "timeout": timeout,
         "max_output_bytes": REPORT_BYTES,
         "workdir": "/work",
         "env": {"SEMGREP_ENABLE_VERSION_CHECK": "0"},
@@ -159,12 +167,15 @@ class BaselineSastRunner:
         self.sandbox = sandbox
         self.engine = engine
         self.interfile = bool(interfile)
+        self._workspace_file_count = 0
         self._slots = asyncio.Semaphore(CPU_SLOTS)
         self._gitleaks = asyncio.Lock()
 
     async def _inventory(self):
         languages, lockfiles = set(), []
-        for path in await workspace_files(self.sandbox, SKIP_DIRS):
+        paths = await workspace_files(self.sandbox, SKIP_DIRS)
+        self._workspace_file_count = len(paths)
+        for path in paths:
             if TEST_PATH.search(path):
                 continue
             file = PurePosixPath(path)
@@ -173,6 +184,12 @@ class BaselineSastRunner:
             if file.name in LOCKFILES:
                 lockfiles.append(file.as_posix())
         return languages, sorted(lockfiles)
+
+    def _sast_timeout(self) -> float:
+        # Larger repositories get more time: 120s base, +1s per 20 files over 100,
+        # capped at SAST_TIMEOUT_MAX.
+        extra = max(0, self._workspace_file_count - 100) // 20
+        return float(min(SAST_TIMEOUT_MAX, SCAN_TIMEOUT + extra))
 
     async def _sast(self, languages: set[str], engine: str):
         listing = await self.sandbox.exec(
@@ -189,12 +206,50 @@ class BaselineSastRunner:
         )
         if not dirs:
             raise _Skip("No bundled Semgrep rules for the detected languages")
-        return await run_sast(
+        result = await run_sast(
             self.sandbox,
             dirs,
             baseline=True,
             engine=engine,
             interfile=self.interfile,
+            timeout=self._sast_timeout(),
+        )
+        if not result.timed_out or len(dirs) <= 1:
+            return result
+        # One language timing out must not discard findings from the others.
+        merged: dict = {"results": [], "errors": []}
+        per_config_timeout = max(
+            60.0, min(float(SCAN_TIMEOUT), self._sast_timeout() / max(1, len(dirs)))
+        )
+        for config in dirs:
+            name = PurePosixPath(config).name
+            part = await run_sast(
+                self.sandbox,
+                [config],
+                baseline=True,
+                engine=engine,
+                interfile=self.interfile,
+                timeout=per_config_timeout,
+            )
+            if part.timed_out or part.truncated:
+                reason = "timed out" if part.timed_out else "output truncated"
+                merged["errors"].append({"message": f"{name} rules {reason}"})
+                continue
+            try:
+                data = json.loads(part.stdout)
+            except (TypeError, ValueError):
+                message = part.stderr.strip() or f"{name} returned invalid JSON"
+                merged["errors"].append({"message": message[:2000]})
+                continue
+            merged["results"].extend(data.get("results", []))
+            merged["errors"].extend(data.get("errors", []) or [])
+        return ExecResult(
+            exit_code=0,
+            stdout=json.dumps(merged),
+            stderr=result.stderr,
+            duration_ms=result.duration_ms,
+            timed_out=False,
+            truncated=False,
         )
 
     async def _scan(self, tool: str, languages: set[str], lockfiles: list[str]):
@@ -203,7 +258,7 @@ class BaselineSastRunner:
             raise _Skip(f"No {'/'.join(sorted(required))} source files")
         if tool == "osv-scanner" and not lockfiles:
             raise _Skip("No supported dependency manifests or lockfiles")
-        if tool in {"gosec", "phpstan", "cppcheck"}:
+        if tool in {"gosec", "phpstan", "cppcheck", "flawfinder"}:
             installed = await self.sandbox.exec(["sh", "-c", 'command -v "$1"', "sh", tool])
             if installed.exit_code:
                 raise _Skip(f"{tool} is unavailable in this sandbox image")
@@ -239,8 +294,8 @@ class BaselineSastRunner:
             base_cmd = [
                 "osv-scanner",
                 "scan",
-                "--experimental-offline",
-                "--skip-git",
+                "source",
+                "--offline",
                 "--format",
                 "json",
             ]
@@ -273,6 +328,11 @@ class BaselineSastRunner:
         elif tool == "gosec":
             result = await self.sandbox.exec(
                 ["gosec", "-fmt=json", "./..."], env={"GOPROXY": "off", "GOSUMDB": "off"}, **options
+            )
+        elif tool == "flawfinder":
+            result = await self.sandbox.exec(
+                ["flawfinder", "--sarif", "--minlevel=1", "--quiet", "/workspace"],
+                **options,
             )
         elif tool == "phpstan":
             result = await self.sandbox.exec(
@@ -329,6 +389,7 @@ class BaselineSastRunner:
 
         async def scan(tool: str):
             weight = SEMGREP_JOBS if tool in SAST_ENGINES else 1
+            tool_started = time.monotonic()
             for _ in range(weight):
                 await self._slots.acquire()
             try:
@@ -336,11 +397,20 @@ class BaselineSastRunner:
                     signals, errors = await self._scan(tool, detected, lockfiles)
                 except _Skip as exc:
                     report.tools_skipped[tool] = str(exc)
+                    report.tool_stats[tool] = {
+                        "skipped": str(exc),
+                        "duration_ms": round((time.monotonic() - tool_started) * 1000),
+                    }
                     return
                 except Exception as exc:
                     report.errors.append(f"{tool}: {exc}")
+                    report.tool_stats[tool] = {
+                        "signals": 0,
+                        "errors": 1,
+                        "duration_ms": round((time.monotonic() - tool_started) * 1000),
+                    }
                 else:
-                    report.signals.extend(
+                    filtered = [
                         item
                         for item in signals
                         if not (
@@ -348,8 +418,14 @@ class BaselineSastRunner:
                             or TEST_PATH.search(item.file_path)
                             or item.file_path.endswith(".min.js")
                         )
-                    )
+                    ]
+                    report.signals.extend(filtered)
                     report.errors.extend(f"{tool}: {msg}" for msg in errors)
+                    report.tool_stats[tool] = {
+                        "signals": len(filtered),
+                        "errors": len(errors),
+                        "duration_ms": round((time.monotonic() - tool_started) * 1000),
+                    }
                 report.tools_executed.append(tool)
             finally:
                 for _ in range(weight):
@@ -361,5 +437,7 @@ class BaselineSastRunner:
         report.signals = deduplicate_signals(report.signals)
         report.tools_executed.sort()
         report.errors.sort()
+        report.workspace_files = self._workspace_file_count
+        report.languages = sorted(detected)
         report.duration_ms = round((time.monotonic() - started) * 1000)
         return report

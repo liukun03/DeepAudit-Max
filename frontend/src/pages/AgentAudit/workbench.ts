@@ -125,6 +125,7 @@ export const statusLabels: Record<string, string> = {
   get open() { return i18n.t("common:pending"); },
   get fixed() { return i18n.t("common:fixed"); },
   get verified() { return i18n.t("common:verified"); },
+  get static_confirmed() { return i18n.t("agent:staticallyConfirmed"); },
   get needs_review() { return i18n.t("agent:suspiciousNeedsReview"); },
   get wont_fix() { return i18n.t("agent:wontFix"); },
 };
@@ -151,16 +152,19 @@ export function verdictLabel(verdict: CriticVerdict | null) {
   return verdict ? verdicts[verdict] : i18n.t("agent:awaitingReview");
 }
 
-export type FindingGroup = "confirmed" | "review" | "rejected";
+export type FindingGroup = "confirmed" | "static" | "review" | "rejected";
 export function findingGroup(finding: Pick<AgentFinding, "critic_verdict" | "verification_tier" | "is_verified">, legacy: boolean): FindingGroup {
   if (legacy) return finding.is_verified || finding.verification_tier === "legacy_verified" ? "confirmed" : "review";
   if (finding.critic_verdict === "rejected_fp") return "rejected";
-  const verified = ["tier_a_poc", "tier_b_script", "tier_c_static"].includes(finding.verification_tier);
-  return verified && (finding.critic_verdict === "accepted" || finding.critic_verdict === "downgraded") ? "confirmed" : "review";
+  if (finding.critic_verdict !== "accepted" && finding.critic_verdict !== "downgraded") return "review";
+  // Dynamic proof is verified; a static confirmation is a tier of its own.
+  if (["tier_a_poc", "tier_b_script"].includes(finding.verification_tier)) return "confirmed";
+  return finding.verification_tier === "tier_c_static" ? "static" : "review";
 }
 
 export const groupLabels: Record<FindingGroup, string> = {
-  get confirmed() { return i18n.t("agent:highConfidenceFindings"); },
+  get confirmed() { return i18n.t("common:verified"); },
+  get static() { return i18n.t("agent:staticallyConfirmed"); },
   get review() { return i18n.t("agent:needsReview"); },
   get rejected() { return i18n.t("agent:falsePositivesRejectedByCritic"); },
 };

@@ -68,11 +68,19 @@ class ToolSpec(Generic[Args]):
     args_model: type[Args]
     read_only: bool = True
     timeout_seconds: float = 60.0
+    # A tool that bounds each call with its own argument keeps its class ceiling
+    # instead of inheriting the task-wide timeout, which may be shorter.
+    self_timed: bool = False
 
     def set_timeout(self, seconds: float) -> None:
         # A specialized tool may have a tighter ceiling than the task default.
         ceiling = type(self).timeout_seconds
-        self.timeout_seconds = seconds if ceiling == ToolSpec.timeout_seconds else min(seconds, ceiling)
+        if type(self).self_timed:
+            self.timeout_seconds = ceiling
+        else:
+            self.timeout_seconds = (
+                seconds if ceiling == ToolSpec.timeout_seconds else min(seconds, ceiling)
+            )
 
     def to_openai_schema(self) -> dict:
         parameters = self.args_model.model_json_schema()
