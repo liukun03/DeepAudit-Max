@@ -121,7 +121,9 @@ class _Session:
         writer.write(encode_frame({"jsonrpc": "2.0", **message}))
         await writer.drain()
 
-    async def request(self, method: str, params: dict | None = None, *, timeout: float | None = None):
+    async def request(
+        self, method: str, params: dict | None = None, *, timeout: float | None = None
+    ):
         async with asyncio.timeout(self.timeout if timeout is None else timeout):
             self.sequence += 1
             request_id = self.sequence

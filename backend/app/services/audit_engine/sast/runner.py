@@ -110,12 +110,14 @@ async def run_sast(
     args = []
     for config in configs:
         args.extend(["--config", config])
-    args.extend([
-        "--json",
-        "--no-git-ignore",
-        f"--jobs={SEMGREP_JOBS}",
-        "--no-rewrite-rule-ids",
-    ])
+    args.extend(
+        [
+            "--json",
+            "--no-git-ignore",
+            f"--jobs={SEMGREP_JOBS}",
+            "--no-rewrite-rule-ids",
+        ]
+    )
     if baseline:
         args.append("--quiet")
         for name in sorted(SKIP_DIRS | {"*.min.js"}):

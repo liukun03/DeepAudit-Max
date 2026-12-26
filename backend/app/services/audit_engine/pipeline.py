@@ -6,9 +6,8 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, DirectoryPath, Field, field_validator
-
 from app.services.llm import LLMService
+from pydantic import BaseModel, ConfigDict, DirectoryPath, Field, field_validator
 
 from .blackboard import AuditSlice, CandidateFinding, SastSignal
 from .runtime import TaskEventBus
@@ -87,9 +86,13 @@ class AuditPipelineConfig(BaseModel):
 
 def _compact_agent_checkpoint(ckpt: dict, status: str = "completed") -> dict:
     return {
-        "version": ckpt.get("version", 1), "task_id": ckpt.get("task_id"),
-        "agent_id": ckpt.get("agent_id"), "role": ckpt.get("role"), "status": status,
-        "slice_id": ckpt.get("slice_id"), "finding_ids": ckpt.get("finding_ids", []),
+        "version": ckpt.get("version", 1),
+        "task_id": ckpt.get("task_id"),
+        "agent_id": ckpt.get("agent_id"),
+        "role": ckpt.get("role"),
+        "status": status,
+        "slice_id": ckpt.get("slice_id"),
+        "finding_ids": ckpt.get("finding_ids", []),
         "auto_retry_count": ckpt.get("auto_retry_count", 0),
     }
 
@@ -113,7 +116,8 @@ class AgentTreeNodeRecord(BaseModel):
     def orchestrator_checkpoint(self) -> dict:
         ckpt = self.checkpoint_state
         if self.agent_id != "orchestrator" and (
-            (self.role == "hunter" and self.slice_id is not None) or self.status in {"running", "completed", "superseded"}
+            (self.role == "hunter" and self.slice_id is not None)
+            or self.status in {"running", "completed", "superseded"}
         ):
             ckpt = _compact_agent_checkpoint(ckpt, self.status)
         return {**self.model_dump(exclude={"checkpoint_state"}), "checkpoint_state": ckpt}

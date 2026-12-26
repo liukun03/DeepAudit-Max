@@ -12,9 +12,6 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from test_blackboard import candidate
-from test_pipeline import FIXTURE, ScanSandbox, ScriptedLLM, golden_script, submit, tool
-
 from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
 from app.services.audit_engine.agents import orchestrator, prompts
 from app.services.audit_engine.agents.assignments import assignment_tools
@@ -23,6 +20,8 @@ from app.services.audit_engine.intelligence import CodeIndex, CodeIntelligenceSe
 from app.services.audit_engine.runtime import ContextManager
 from app.services.audit_engine.sandbox import ExecResult, SandboxProtocol
 from app.services.audit_engine.tools import AuditToolContext
+from test_blackboard import candidate
+from test_pipeline import FIXTURE, ScanSandbox, ScriptedLLM, golden_script, submit, tool
 
 FIX_DIFF = (
     "@@ -19 +19 @@\n"

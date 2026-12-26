@@ -784,10 +784,10 @@ async def sync_pipeline_state(
                 status = FindingStatus.FALSE_POSITIVE
             else:
                 status = reviewed or FindingStatus.NEW
-                if (
-                    status != FindingStatus.VERIFIED
-                    and row.status in {FindingStatus.FIXED, FindingStatus.WONT_FIX}
-                ):
+                if status != FindingStatus.VERIFIED and row.status in {
+                    FindingStatus.FIXED,
+                    FindingStatus.WONT_FIX,
+                }:
                     status = row.status
 
             row.vulnerability_type = _clamp(cand.vulnerability_type, 100) or "other"

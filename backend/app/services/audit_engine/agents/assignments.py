@@ -593,10 +593,7 @@ class _AssignedSubmission(SubmitArtifactTool):
                                 "sandbox_http first, or submit tier_b_script / tier_c_static)."
                             ),
                         )
-                    if (
-                        payload.verification_status == "confirmed"
-                        and not self.evidence.has_proof
-                    ):
+                    if payload.verification_status == "confirmed" and not self.evidence.has_proof:
                         return ToolExecutionResult.failure(
                             "missing_expected_evidence", _PROOF_REQUIRED_MESSAGE
                         )
@@ -610,9 +607,7 @@ class _AssignedSubmission(SubmitArtifactTool):
                         payload.poc_output = self.evidence.latest_observation
                         if payload.verification_status == "confirmed":
                             # A confirmation is backed by the observation that met its expectation.
-                            payload.poc_output = (
-                                self.evidence.latest_proof or payload.poc_output
-                            )
+                            payload.poc_output = self.evidence.latest_proof or payload.poc_output
                     if not payload.poc_script and self.evidence.latest_script:
                         payload.poc_script = self.evidence.latest_script
                     if (

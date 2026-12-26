@@ -4,14 +4,13 @@ import json
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.models.system_setting import SystemSetting
 from app.services.llm.types import (
     set_runtime_allowed_endpoints,
     validate_model_allowlist_endpoint,
 )
+from sqlalchemy.ext.asyncio import AsyncSession
 
 PUBLIC_REGISTRATION_ENABLED_KEY = "public_registration_enabled"
 REGISTRATION_APPROVAL_REQUIRED_KEY = "registration_approval_required"

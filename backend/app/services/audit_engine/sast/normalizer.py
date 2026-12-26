@@ -451,7 +451,11 @@ def deduplicate_signals(signals: Iterable[SastSignal]) -> list[SastSignal]:
     """Merge a line bucket and any overlapping spans crossing its boundary."""
     families = defaultdict(list)
     for item in signals:
-        family = item.signal_id if item.tool_name == "osv-scanner" else item.cwe_id or item.rule_id.casefold()
+        family = (
+            item.signal_id
+            if item.tool_name == "osv-scanner"
+            else item.cwe_id or item.rule_id.casefold()
+        )
         families[(item.file_path, item.tool_name == "osv-scanner", family)].append(item)
     result = []
     for items in families.values():

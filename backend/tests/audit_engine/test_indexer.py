@@ -6,13 +6,12 @@ from pathlib import Path
 from time import perf_counter
 
 import pytest
-from tree_sitter_language_pack import get_parser
-
 from app.services.audit_engine.agents.slicer import RiskWeightedSlicer
 from app.services.audit_engine.intelligence import CodeIndex, CodeIntelligenceService
 from app.services.audit_engine.intelligence._grammars import first
 from app.services.audit_engine.sandbox import LocalProcessSandbox
 from app.services.audit_engine.sast.normalizer import make_signal
+from tree_sitter_language_pack import get_parser
 
 GOLDEN = Path(__file__).resolve().parents[2] / "eval/fixtures/golden_v1"
 CASES = json.loads((GOLDEN / "manifest.json").read_text())["cases"]
@@ -695,9 +694,10 @@ def test_parallel_extraction_matches_sequential(tmp_path):
         for table in ("files", "symbols", "imports", "call_edges"):
             ncols = len(left.execute(f"SELECT * FROM {table} LIMIT 0").description)
             order = ",".join(str(i) for i in range(1, ncols + 1))
-            assert left.execute(f"SELECT * FROM {table} ORDER BY {order}").fetchall() == right.execute(
-                f"SELECT * FROM {table} ORDER BY {order}"
-            ).fetchall()
+            assert (
+                left.execute(f"SELECT * FROM {table} ORDER BY {order}").fetchall()
+                == right.execute(f"SELECT * FROM {table} ORDER BY {order}").fetchall()
+            )
 
 
 def test_1500_file_repository(tmp_path):

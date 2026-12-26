@@ -3,10 +3,9 @@
 from pathlib import Path
 
 import sqlalchemy as sa
+from alembic import command
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
-
-from alembic import command
 
 PREVIOUS = "028_task_job_resource_slots"
 REVISION = "029_finding_needs_review_split"
@@ -59,9 +58,7 @@ def test_finding_needs_review_split_upgrade_and_downgrade(tmp_path, mock_setting
         command.upgrade(config, PREVIOUS)
         with engine.begin() as conn:
             for finding_id, (status, is_verified, tier) in before.items():
-                _insert_finding(
-                    conn, finding_id, status=status, is_verified=is_verified, tier=tier
-                )
+                _insert_finding(conn, finding_id, status=status, is_verified=is_verified, tier=tier)
 
         command.upgrade(config, REVISION)
         with engine.connect() as conn:

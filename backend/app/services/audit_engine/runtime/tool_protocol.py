@@ -25,8 +25,10 @@ class ToolExecutionResult(BaseModel):
 
     @classmethod
     def failure(cls, code: str, message: str, **details) -> "ToolExecutionResult":
-        return cls(content=json.dumps({"error": code, "message": message, **details}, ensure_ascii=False),
-                   is_error=True)
+        return cls(
+            content=json.dumps({"error": code, "message": message, **details}, ensure_ascii=False),
+            is_error=True,
+        )
 
 
 def _clean_schema(schema: dict) -> None:
@@ -40,7 +42,11 @@ def _clean_schema(schema: dict) -> None:
             for child in schema["anyOf"]
             if not (isinstance(child, dict) and child.get("type") == "null" and len(child) == 1)
         ]
-        if len(non_null) == 1 and len(non_null) < len(schema["anyOf"]) and isinstance(non_null[0], dict):
+        if (
+            len(non_null) == 1
+            and len(non_null) < len(schema["anyOf"])
+            and isinstance(non_null[0], dict)
+        ):
             target = dict(non_null[0])
             schema.pop("anyOf")
             if schema.get("default") is None:
@@ -62,7 +68,7 @@ def _clean_schema(schema: dict) -> None:
         schema.pop("$defs", None)
 
 
-class ToolSpec(Generic[Args]):
+class ToolSpec(Generic[Args]):  # noqa: UP046 - keep the syntax parseable for the 3.11 mypy target
     name: str
     description: str
     args_model: type[Args]
@@ -85,9 +91,14 @@ class ToolSpec(Generic[Args]):
     def to_openai_schema(self) -> dict:
         parameters = self.args_model.model_json_schema()
         _clean_schema(parameters)
-        return {"type": "function", "function": {
-            "name": self.name, "description": self.description, "parameters": parameters,
-        }}
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": parameters,
+            },
+        }
 
 
 class BaseAuditTool(ToolSpec[Args], ABC):
@@ -116,8 +127,10 @@ class BaseAuditTool(ToolSpec[Args], ABC):
             if repaired_args is not None:
                 args = repaired_args
             else:
-                issues = [{"field": ".".join(map(str, issue["loc"])), "message": issue["msg"]}
-                          for issue in exc.errors(include_url=False, include_input=False)]
+                issues = [
+                    {"field": ".".join(map(str, issue["loc"])), "message": issue["msg"]}
+                    for issue in exc.errors(include_url=False, include_input=False)
+                ]
                 return ToolExecutionResult.failure(
                     "invalid_arguments",
                     "Correct the arguments according to issues and do not repeat the same invalid call.",

@@ -210,9 +210,7 @@ def build_markdown_report(
             "This audit identified **{total}** active findings, with **{verified}** verified by "
             "dynamic proof and **{static}** statically confirmed; the Critic filtered "
             "**{rejected}** candidates before they became findings.",
-        ).format(
-            total=total, verified=verified_count, static=static_count, rejected=rejected_count
-        )
+        ).format(total=total, verified=verified_count, static=static_count, rejected=rejected_count)
     elif file_scan and (task.slices_completed or 0) == 0 and (task.slices_total or 0) > 0:
         conclusion = t(
             "本次快速扫描未能完成任何文件，请检查任务提示；当前不能据此作出扫描结论。",

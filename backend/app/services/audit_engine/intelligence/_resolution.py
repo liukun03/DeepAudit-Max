@@ -210,15 +210,14 @@ class Resolver:
                 symbol
                 for symbol in base
                 if (files is None or symbol.file_path in files)
-                and (
-                    parent_key is None
-                    or (symbol.parent_name or "").casefold() == parent_key
-                )
+                and (parent_key is None or (symbol.parent_name or "").casefold() == parent_key)
             ]
         # Prefer executable definitions to prototypes, and constructors to their containing type.
         for declaration, kinds in _SYMBOL_TIERS:
             matches = [
-                symbol for symbol in base if symbol.is_declaration is declaration and symbol.kind in kinds
+                symbol
+                for symbol in base
+                if symbol.is_declaration is declaration and symbol.kind in kinds
             ]
             if matches:
                 return matches[:2]

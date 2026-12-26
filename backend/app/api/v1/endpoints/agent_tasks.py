@@ -745,8 +745,11 @@ async def create_agent_task(
     role_model_overrides = (
         {
             role: model
-            for role, model in (request.role_model_overrides.model_dump().items()
-                                if request.role_model_overrides is not None else ())
+            for role, model in (
+                request.role_model_overrides.model_dump().items()
+                if request.role_model_overrides is not None
+                else ()
+            )
             if model
         }
         if not is_file_scan

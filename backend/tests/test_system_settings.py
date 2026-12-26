@@ -3,7 +3,6 @@
 import json
 
 import pytest
-
 from app.core import security
 from app.core.security import create_access_token
 from app.models import AgentTask, InstantAnalysis, Project, SystemSetting, User
@@ -651,7 +650,9 @@ async def test_corrupt_sandbox_memory_setting_falls_back_to_the_default(
         ("4", 4.0),
     ],
 )
-async def test_corrupt_sandbox_cpu_setting_falls_back_to_the_default(rbac_sessions, stored, expected):
+async def test_corrupt_sandbox_cpu_setting_falls_back_to_the_default(
+    rbac_sessions, stored, expected
+):
     async with rbac_sessions() as db:
         db.add(SystemSetting(key=SANDBOX_CPU_LIMIT_KEY, value=stored))
         await db.commit()
@@ -660,7 +661,9 @@ async def test_corrupt_sandbox_cpu_setting_falls_back_to_the_default(rbac_sessio
 
 
 @pytest.mark.parametrize(("stored", "expected"), [("", 256), ("x", 256), ("16", 256), ("512", 512)])
-async def test_corrupt_sandbox_pids_setting_falls_back_to_the_default(rbac_sessions, stored, expected):
+async def test_corrupt_sandbox_pids_setting_falls_back_to_the_default(
+    rbac_sessions, stored, expected
+):
     async with rbac_sessions() as db:
         db.add(SystemSetting(key=SANDBOX_PIDS_LIMIT_KEY, value=stored))
         await db.commit()

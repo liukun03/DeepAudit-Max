@@ -7,8 +7,6 @@ from pathlib import Path, PurePosixPath
 from unittest.mock import AsyncMock
 
 import pytest
-from docker.errors import DockerException
-
 from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
 from app.services.audit_engine.agents import orchestrator, prompts
 from app.services.audit_engine.agents.budget import AuditGateway, AuditTokenBudget
@@ -23,6 +21,7 @@ from app.services.audit_engine.sast.normalizer import make_signal
 from app.services.audit_engine.sast.runner import BaselineScanReport
 from app.services.llm import LLMConfig, LLMProvider, LLMService
 from app.services.llm.tokenizer import TokenEstimator
+from docker.errors import DockerException
 from eval import runner
 from eval.schema import RunConfig, Usage
 
@@ -985,9 +984,10 @@ async def test_hunter_retries_from_the_failed_turn_up_to_the_configured_limit(
     assert turns == [0] + [1] * attempts
     assert result.status == status
     assert sum("自动断点重试" in w for w in result.warnings) == attempts - 1
-    assert all(f"({n}/{retries})" in w for n, w in enumerate(
-        [w for w in result.warnings if "自动断点重试" in w], start=1
-    ))
+    assert all(
+        f"({n}/{retries})" in w
+        for n, w in enumerate([w for w in result.warnings if "自动断点重试" in w], start=1)
+    )
     assert len([n for n in result.agent_nodes if n.role == "hunter"]) == 1
     assert any(r["checkpoint_type"] == "error" and r["agent_type"] == "hunter" for r in records)
 
@@ -1675,9 +1675,7 @@ async def test_profile_iteration_budgets_and_role_model_routing(tmp_path):
         audit_profile="standard",
         role_model_overrides={"critic": "cheap-critic", "verifier": " cheap-verifier "},
     )
-    standard = orchestrator.AuditOrchestrator(
-        standard_config, ScriptedLLM(lambda *_: [])
-    )
+    standard = orchestrator.AuditOrchestrator(standard_config, ScriptedLLM(lambda *_: []))
     assert standard._hunter_iterations(small_p2) == 24
     assert standard._hunter_iterations(large_p1) == 30
     assert standard._verifier_iterations(sandbox_dynamic=False) == 12

@@ -5,9 +5,6 @@ from io import BytesIO
 from zipfile import ZipFile
 
 import pytest
-from audit_engine.test_pipeline import FIXTURE, ScanSandbox, ScriptedLLM, golden_script
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 from app.db.base import Base
 from app.models import agent_task as tables
 from app.models.project import Project
@@ -21,6 +18,8 @@ from app.services.system_settings import (
     SANDBOX_PIDS_LIMIT_KEY,
     get_sandbox_resource_limits,
 )
+from audit_engine.test_pipeline import FIXTURE, ScanSandbox, ScriptedLLM, golden_script
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
 @pytest.fixture

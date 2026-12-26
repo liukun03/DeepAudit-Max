@@ -7,10 +7,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-import docker
 import pytest
-from docker.errors import DockerException, ImageNotFound
-
 from app.services.audit_engine.blackboard import AuditBlackboard
 from app.services.audit_engine.blackboard.models import SastSignal
 from app.services.audit_engine.intelligence import (
@@ -40,6 +37,9 @@ from app.services.audit_engine.sast import (
 )
 from app.services.audit_engine.sast.runner import run_sast
 from app.services.audit_engine.tools.source import CodeSearchTool
+from docker.errors import DockerException, ImageNotFound
+
+import docker
 
 GOLDEN = Path(__file__).resolve().parents[2] / "eval/fixtures/golden_v1"
 PYTHON = "py_flask_sqli_chain"
@@ -612,8 +612,16 @@ def test_osv_aggregates_package_vulnerabilities_and_caps_manifest():
                             {"ids": ["A-3"], "max_severity": "4.0"},
                         ],
                         "vulnerabilities": [
-                            {"id": "A-1", "summary": "one", "database_specific": {"cwe_ids": ["CWE-1"]}},
-                            {"id": "A-2", "summary": "two", "database_specific": {"cwe_ids": ["CWE-89"]}},
+                            {
+                                "id": "A-1",
+                                "summary": "one",
+                                "database_specific": {"cwe_ids": ["CWE-1"]},
+                            },
+                            {
+                                "id": "A-2",
+                                "summary": "two",
+                                "database_specific": {"cwe_ids": ["CWE-89"]},
+                            },
                             {"id": "A-3", "summary": "three", "database_specific": None},
                         ],
                     }
@@ -768,7 +776,9 @@ async def test_flawfinder_runner_and_sarif_normalization():
         if cmd[0] == "find":
             return execution(code=1)
         if cmd[0] == "sh":
-            return execution("/usr/bin/flawfinder\n") if cmd[-1] == "flawfinder" else execution(code=1)
+            return (
+                execution("/usr/bin/flawfinder\n") if cmd[-1] == "flawfinder" else execution(code=1)
+            )
         if cmd[0] == "flawfinder":
             return execution(json.dumps(sarif))
         if cmd[0] == "gitleaks":
@@ -984,11 +994,7 @@ async def test_typescript_repo_loads_shared_javascript_rules():
     report = await BaselineSastRunner(sandbox, engine="opengrep").run()
     assert report.errors == []
     opengrep_cmd = next(c for c in calls if c[0] == "opengrep")
-    configs = [
-        opengrep_cmd[i + 1]
-        for i, arg in enumerate(opengrep_cmd)
-        if arg == "--config"
-    ]
+    configs = [opengrep_cmd[i + 1] for i, arg in enumerate(opengrep_cmd) if arg == "--config"]
     assert configs == [
         "/opt/rules/semgrep/javascript",
         "/opt/rules/semgrep/typescript",
@@ -1169,7 +1175,7 @@ async def test_docker_cpp_opengrep_rules(tmp_path, docker_client):
         "int main(int argc, char **argv) {\n"
         "    char buf[16];\n"
         "    strcpy(buf, argv[1]);\n"
-        "    FILE *f = popen(argv[1], \"r\");\n"
+        '    FILE *f = popen(argv[1], "r");\n'
         "    if (f) pclose(f);\n"
         "    return system(argv[1]);\n"
         "}\n",
@@ -1188,7 +1194,8 @@ async def test_docker_cpp_opengrep_rules(tmp_path, docker_client):
     opengrep_signals = [s for s in report.signals if s.tool_name == "opengrep"]
     assert opengrep_signals
     assert any(
-        s.rule_id in {
+        s.rule_id
+        in {
             "raptor-insecure-api-strcpy-strcat",
             "raptor-write-into-stack-buffer",
         }
