@@ -43,7 +43,7 @@ jobs:
       - name: 设置 Node.js
         uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: '24'
       
       # 3. 安装 pnpm
       - name: 安装 pnpm

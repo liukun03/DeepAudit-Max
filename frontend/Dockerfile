@@ -1,4 +1,4 @@
-FROM node:20-slim AS builder
+FROM node:24.24.0-bookworm-slim AS builder
 
 WORKDIR /app
 
