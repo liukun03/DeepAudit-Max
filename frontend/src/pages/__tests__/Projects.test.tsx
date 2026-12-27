@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -18,7 +18,7 @@ beforeEach(async () => {
   auth.user.role = "member";
   await i18n.changeLanguage("en");
 });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.restoreAllMocks(); window.localStorage.clear(); });
 
 function project(name: string, source_type: Project["source_type"] = "repository"): Project {
   return {
@@ -285,4 +285,102 @@ it("refreshes the total after creating a project and returns to the last valid p
   expect(getPage.mock.calls.map(([params]) => params?.skip)).toEqual([0, 0, 24, 24, 0]);
   expect(screen.getByText("Total projects").nextElementSibling).toHaveTextContent("24");
   expect(screen.queryByRole("navigation", { name: "pagination" })).toBeNull();
+});
+
+it("shows a description placeholder on cards without a description and lets editors add one", async () => {
+  const bare: Project = {
+    ...project("Bare project"),
+    owner_id: "owner",
+    current_user_role: "owner" as const,
+    repository_url: "https://github.com/example/bare",
+  };
+  const described: Project = { ...project("Described project"), description: "Has a description" };
+  vi.spyOn(api, "getProjectsPage").mockResolvedValue({ items: [bare, described], total: 2 });
+  const update = vi.spyOn(api, "updateProject").mockResolvedValue({ ...bare, description: "Added later" });
+  const user = renderProjects();
+
+  const bareCard = (await screen.findByText("Bare project")).closest("article");
+  const describedCard = screen.getByText("Described project").closest("article");
+  expect(within(describedCard!).getByText("Has a description")).toBeVisible();
+  expect(within(describedCard!).queryByText("No description — click to add")).toBeNull();
+
+  const addButton = within(bareCard!).getByRole("button", { name: "No description — click to add" });
+  expect(addButton).toBeVisible();
+  await user.click(addButton);
+  const dialog = within(await screen.findByRole("dialog"));
+  const description = dialog.getByLabelText("Description");
+  await waitFor(() => expect(description).toHaveFocus());
+  fireEvent.change(description, { target: { value: "Added later" } });
+  await user.click(dialog.getByRole("button", { name: "Save changes" }));
+  await waitFor(() =>
+    expect(update).toHaveBeenCalledWith(
+      bare.id,
+      expect.objectContaining({ description: "Added later" }),
+    ),
+  );
+});
+
+it("shows a read-only description placeholder and source rows when a card has no link", async () => {
+  const zipped: Project = {
+    ...project("Zipped project", "zip"),
+    owner_id: "other",
+    current_user_role: "viewer" as const,
+  };
+  const unlinked: Project = {
+    ...project("Unlinked repo"),
+    owner_id: "other",
+    current_user_role: "viewer" as const,
+  };
+  vi.spyOn(api, "getProjectsPage").mockResolvedValue({ items: [zipped, unlinked], total: 2 });
+  renderProjects();
+
+  const zippedCard = (await screen.findByText("Zipped project")).closest("article");
+  expect(within(zippedCard!).getByText("No project description")).toBeVisible();
+  expect(within(zippedCard!).queryByRole("button", { name: /No description/ })).toBeNull();
+  expect(within(zippedCard!).getByText("Source: uploaded ZIP archive")).toBeVisible();
+
+  const unlinkedCard = screen.getByText("Unlinked repo").closest("article");
+  expect(within(unlinkedCard!).getByText("No repository linked")).toBeVisible();
+});
+
+it("switches between card and list views and remembers the choice", async () => {
+  const item: Project = {
+    ...project("View project"),
+    owner_id: "owner",
+    current_user_role: "owner" as const,
+    repository_url: "https://github.com/example/view",
+    task_count: 3,
+    issue_count: 2,
+    avg_quality_score: 91.5,
+  };
+  vi.spyOn(api, "getProjectsPage").mockResolvedValue({ items: [item], total: 1 });
+  const user = renderProjects();
+  await screen.findByText("View project");
+
+  expect(screen.queryByRole("table")).toBeNull();
+  const cardButton = screen.getByRole("button", { name: "Card view" });
+  const listButton = screen.getByRole("button", { name: "List view" });
+  expect(cardButton).toHaveAttribute("aria-pressed", "true");
+  expect(listButton).toHaveAttribute("aria-pressed", "false");
+
+  await user.click(listButton);
+  const table = await screen.findByRole("table");
+  expect(listButton).toHaveAttribute("aria-pressed", "true");
+  for (const header of ["Project", "Source", "Audit Tasks", "Issues found", "Avg. score", "Owner", "Created", "Actions"]) {
+    expect(within(table).getByRole("columnheader", { name: header })).toBeVisible();
+  }
+  const row = within(table).getByText("View project").closest("tr");
+  expect(row).not.toBeNull();
+  expect(within(row!).getByText("github.com/example/view")).toBeVisible();
+  expect(within(row!).getByText("3")).toBeVisible();
+  expect(within(row!).getByText("2")).toBeVisible();
+  expect(within(row!).getByText("91.5")).toBeVisible();
+  expect(within(row!).getByRole("link", { name: /View details/ })).toHaveAttribute("href", "/projects/View project");
+  expect(within(row!).getByRole("button", { name: "Audit" })).toBeVisible();
+  expect(within(row!).getByRole("button", { name: "Edit project settings" })).toBeVisible();
+  expect(window.localStorage.getItem("deepaudit_projects_view")).toBe('"list"');
+
+  await user.click(screen.getByRole("button", { name: "Card view" }));
+  expect(screen.queryByRole("table")).toBeNull();
+  expect(screen.getByText("View project")).toBeVisible();
 });

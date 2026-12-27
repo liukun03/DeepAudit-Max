@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { api } from "@/shared/api/database";
 import * as agents from "@/shared/api/agentTasks";
+import * as reportJobs from "@/shared/api/reportJobs";
 import { apiClient } from "@/shared/api/serverClient";
 import type { Project } from "@/shared/types";
 import { getProjectCapabilities } from "@/shared/utils/permissions";
@@ -135,6 +136,14 @@ beforeEach(async () => {
   vi.spyOn(api, "getProjectById").mockResolvedValue(project);
   vi.spyOn(agents, "getAgentTasks").mockResolvedValue([agentTask()]);
   vi.spyOn(agents, "getAgentFindings").mockResolvedValue([agentFinding()]);
+  vi.spyOn(agents, "getFindingTranslationEnabled").mockResolvedValue(false);
+  vi.spyOn(reportJobs, "listReportJobs").mockResolvedValue([]);
+  vi.spyOn(agents, "translateAgentFinding").mockResolvedValue({
+    finding_id: "finding",
+    locale: "zh-CN",
+    cached: false,
+    translation: { title: "中文标题", description: "中文描述" },
+  });
   vi.spyOn(apiClient, "get").mockResolvedValue({ data: [] });
 });
 
@@ -169,8 +178,8 @@ it.each([
 
   expect(!!screen.queryByRole("button", { name: "Start audit" })).toBe(contributor);
   expect(!!screen.queryByRole("button", { name: "Edit" })).toBe(manager);
-  expect(screen.getAllByRole("tab")).toHaveLength(3);
-  expect(screen.getByRole("tablist")).toHaveClass("grid-cols-3");
+  expect(screen.getAllByRole("tab")).toHaveLength(4);
+  expect(screen.getByRole("tablist")).toHaveClass("grid-cols-4");
   expect(screen.queryByRole("tab", { name: "Members" })).toBeNull();
   expect(screen.queryByRole("tab", { name: "Project settings" })).toBeNull();
 
@@ -300,9 +309,9 @@ it("carries file-scan mode into findings and updates triage through the Agent AP
   await user.click(screen.getByRole("tab", { name: "Issue management" }));
   expect(await screen.findByText("Issue 1")).toBeVisible();
   expect(screen.getByText(/Quick Scan scan-123/)).toBeVisible();
-  expect(screen.getByRole("link", { name: "View task" })).toHaveAttribute(
+  expect(screen.getByRole("link", { name: "View details" })).toHaveAttribute(
     "href",
-    "/agent-audit/scan-12345678"
+    "/agent-audit/scan-12345678?finding=finding-1"
   );
 
   await user.click(screen.getByRole("button", { name: "Pending" }));
@@ -332,4 +341,110 @@ it("hides deletion from a member for another creator's task", async () => {
   await user.click(screen.getByRole("tab", { name: "Audit Tasks" }));
 
   expect(screen.queryByRole("button", { name: "Delete task" })).toBeNull();
+});
+
+it("numbers audit tasks newest first and filters them by search and status", async () => {
+  vi.mocked(agents.getAgentTasks).mockResolvedValue([
+    agentTask({ id: "older", name: "Older audit", status: "completed", created_at: "2026-01-01" }),
+    agentTask({ id: "failed", name: "Failed audit", status: "failed", created_at: "2026-01-03" }),
+    agentTask({ id: "newer", name: "Newer audit", status: "completed", created_at: "2026-01-04" }),
+  ]);
+  const user = await open({ ...project, current_user_role: "member" });
+
+  await user.click(screen.getByRole("tab", { name: "Audit Tasks" }));
+  const headings = screen.getAllByRole("heading", { level: 4 }).map(node => node.textContent);
+  expect(headings).toEqual(["Newer audit", "Failed audit", "Older audit"]);
+  const newerCard = screen.getByRole("heading", { level: 4, name: "Newer audit" }).closest<HTMLElement>(".cyber-card")!;
+  const failedCard = screen.getByRole("heading", { level: 4, name: "Failed audit" }).closest<HTMLElement>(".cyber-card")!;
+  expect(within(newerCard).getByText("#1")).toBeVisible();
+  expect(within(failedCard).getByText("#2")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: /Failed/ }));
+  expect(screen.queryByRole("heading", { level: 4, name: "Newer audit" })).toBeNull();
+  expect(screen.getByRole("heading", { level: 4, name: "Failed audit" })).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  await user.type(screen.getByRole("searchbox", { name: "Search task name, creator, or task ID…" }), "older");
+  expect(screen.getByRole("heading", { level: 4, name: "Older audit" })).toBeVisible();
+  expect(screen.queryByRole("heading", { level: 4, name: "Newer audit" })).toBeNull();
+  expect(within(screen.getByRole("heading", { level: 4, name: "Older audit" }).closest<HTMLElement>(".cyber-card")!).getByText("#3")).toBeVisible();
+});
+
+it("filters project issues by severity and toggles long descriptions", async () => {
+  vi.mocked(agents.getAgentFindings).mockResolvedValue([
+    agentFinding({ id: "low-issue", title: "Issue 1" }),
+    agentFinding({
+      id: "critical-issue",
+      title: "Critical issue",
+      severity: "critical",
+      description: "Long description ".repeat(20),
+    }),
+  ]);
+  const user = await open({ ...project, current_user_role: "member" });
+
+  await user.click(screen.getByRole("tab", { name: "Issue management" }));
+  expect(await screen.findByText("Critical issue")).toBeVisible();
+  expect(screen.getByText("Issue 1")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: /Critical/ }));
+  expect(screen.getByText("Critical issue")).toBeVisible();
+  expect(screen.queryByText("Issue 1")).toBeNull();
+
+  const expand = screen.getByRole("button", { name: "Expand" });
+  expect(expand).toHaveAttribute("aria-expanded", "false");
+  await user.click(expand);
+  expect(screen.getByRole("button", { name: "Collapse" })).toHaveAttribute("aria-expanded", "true");
+
+  await user.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(screen.getByText("Issue 1")).toBeVisible();
+});
+
+it("exposes report export from project audit tasks", async () => {
+  const user = await open({ ...project, current_user_role: "member" });
+  await user.click(screen.getByRole("tab", { name: "Audit Tasks" }));
+  await user.click(screen.getByRole("button", { name: "Export report" }));
+  expect(await screen.findByText("Export audit report")).toBeVisible();
+  expect(agents.getAgentFindings).toHaveBeenCalledWith("task", { include_rejected: true });
+});
+
+it("translates issue titles and descriptions from issue management when enabled", async () => {
+  vi.mocked(agents.getFindingTranslationEnabled).mockResolvedValue(true);
+  const user = await open({ ...project, current_user_role: "member" });
+  await user.click(screen.getByRole("tab", { name: "Issue management" }));
+  expect(await screen.findByText("Issue 1")).toBeVisible();
+  expect(screen.getByText("A finding from the unified task model.")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Translate to Chinese" }));
+  expect(agents.translateAgentFinding).toHaveBeenCalledWith("task", "finding");
+  expect(await screen.findByText("中文标题")).toBeVisible();
+  expect(screen.getByText("中文描述")).toBeVisible();
+  expect(screen.getByText("Machine translation")).toBeVisible();
+
+  await user.click(screen.getByRole("button", { name: "Show original" }));
+  expect(screen.getByText("Issue 1")).toBeVisible();
+  expect(screen.queryByText("中文标题")).toBeNull();
+});
+
+it("shows background report jobs and their status in report management", async () => {
+  vi.mocked(reportJobs.listReportJobs).mockResolvedValue([
+    {
+      id: "job-1", task_id: "task", task_name: "Repository audit", project_id: "p",
+      format: "markdown", locale: "zh-CN", status: "translating", progress_current: 2,
+      progress_total: 5, error_message: null, filename: null, media_type: null,
+      created_at: "2026-01-02", completed_at: null,
+    },
+    {
+      id: "job-2", task_id: "task", task_name: "Repository audit", project_id: "p",
+      format: "html", locale: "zh-CN", status: "completed", progress_current: 5,
+      progress_total: 5, error_message: null, filename: "report.html",
+      media_type: "text/html", created_at: "2026-01-02", completed_at: "2026-01-02",
+    },
+  ]);
+  const user = await open({ ...project, current_user_role: "member" });
+
+  await user.click(screen.getByRole("tab", { name: "Report management" }));
+  expect(await screen.findByText("Translating")).toBeVisible();
+  expect(screen.getByText("Translated 2/5")).toBeVisible();
+  expect(screen.getAllByText("Completed").length).toBeGreaterThan(0);
+  expect(screen.getByRole("button", { name: "Download report" })).toBeVisible();
 });

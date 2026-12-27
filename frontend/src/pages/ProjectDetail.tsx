@@ -6,7 +6,7 @@
 import { uiLocale } from "@/i18n";
 import { useTranslation } from "react-i18next";
 import { useMemo, useState, useEffect, useRef } from "react";
-import { useParams, Link } from "react-router-dom";
+import { useParams, useSearchParams, Link } from "react-router-dom";
 
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +16,7 @@ import {
   CalendarDays,
   Edit,
   ExternalLink,
+  FileText,
   Languages,
   LayoutDashboard,
   ListChecks,
@@ -49,6 +50,7 @@ import { ProjectMembersTab } from "@/pages/project-detail/components/ProjectMemb
 import { ProjectIssuesTab } from "@/pages/project-detail/components/ProjectIssuesTab";
 import { ProjectSettingsSection } from "@/pages/project-detail/components/ProjectSettingsSection";
 import { ProjectTasksTab } from "@/pages/project-detail/components/ProjectTasksTab";
+import { ProjectReportsTab } from "@/pages/project-detail/components/ProjectReportsTab";
 import { ProjectStatsCards, type ProjectCombinedStats } from "@/pages/project-detail/components/ProjectStatsCards";
 
 function formatRepositoryDisplayUrl(url: string) {
@@ -101,7 +103,11 @@ export default function ProjectDetail() {
     default_branch: "main",
     programming_languages: []
   });
-  const [activeTab, setActiveTab] = useState("overview");
+  const [searchParams] = useSearchParams();
+  const initialTab = searchParams.get("tab");
+  const [activeTab, setActiveTab] = useState(() =>
+    initialTab && ["tasks", "issues", "reports"].includes(initialTab) ? initialTab : "overview"
+  );
   const settingsSectionRef = useRef<HTMLElement>(null);
   const [latestFindings, setLatestFindings] = useState<AggregatedAgentFinding[]>([]);
   const [loadingIssues, setLoadingIssues] = useState(false);
@@ -285,6 +291,7 @@ export default function ProjectDetail() {
         line_end: f.line_end ?? parsed?.line_end ?? null,
         category: f.vulnerability_type ?? null,
         status: f.status ?? null,
+        translation: f.translation ?? null,
       };
     });
 
@@ -556,6 +563,7 @@ export default function ProjectDetail() {
     { value: "overview", label: "common:projectOverview", icon: LayoutDashboard },
     { value: "tasks", label: "common:auditTasks", icon: ListChecks, count: combinedStats.totalTasks },
     { value: "issues", label: "projects:issueManagement", icon: AlertTriangle, count: combinedStats.totalIssues },
+    { value: "reports", label: "projects:reportManagement", icon: FileText },
   ];
 
   return (
@@ -675,7 +683,7 @@ export default function ProjectDetail() {
           onValueChange={setActiveTab}
           className="relative z-10 w-full"
         >
-          <TabsList className="grid h-auto w-full grid-cols-3 gap-0 rounded-none border-0 border-b border-border bg-transparent p-0">
+          <TabsList className="grid h-auto w-full grid-cols-4 gap-0 rounded-none border-0 border-b border-border bg-transparent p-0">
             {detailTabs.map(({ value, label, icon: Icon, count }) => (
               <TabsTrigger
                 key={value}
@@ -923,12 +931,17 @@ export default function ProjectDetail() {
         <TabsContent value="issues" className="data-[state=active]:flex flex-col gap-6 mt-6">
           <ProjectIssuesTab
             hasAnyTasks={agentTasks.length > 0}
+            tasks={sortedAgentTasks}
             issuesSummary={issuesSummary}
             loading={loadingIssues}
             latestProblems={latestProblems}
             formatDate={formatDate}
             onStatusChange={caps.can_triage ? handleStatusChange : undefined}
           />
+        </TabsContent>
+
+        <TabsContent value="reports" className="data-[state=active]:flex flex-col gap-6 mt-6">
+          <ProjectReportsTab projectId={project.id} formatDate={formatDate} />
         </TabsContent>
         </Tabs>
       </div>

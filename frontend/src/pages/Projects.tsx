@@ -7,6 +7,7 @@ import { uiLocale } from "@/i18n";
 import { useTranslation } from "react-i18next";
 import { sanitizeLogData } from "@/shared/utils/logRedaction";
 import { useDebounce } from "@/shared/hooks/useDebounce";
+import { useLocalStorage } from "@/shared/hooks/useLocalStorage";
 import { useState, useEffect, useRef } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -41,6 +42,8 @@ import {
   Folder,
   ArrowUpRight,
   Key,
+  LayoutGrid,
+  List,
   ListChecks,
   Gauge
 } from "lucide-react";
@@ -50,7 +53,7 @@ import { useAuth } from "@/shared/context/AuthContext";
 import { getProjectCapabilities, getProjectRole, projectRoleLabels } from "@/shared/utils/permissions";
 import type { Project, ProjectScope, CreateProjectForm } from "@/shared/types";
 import { uploadZipFile, getZipFileInfo, type ZipFileMeta } from "@/shared/utils/zipStorage";
-import { defaultRepositoryPlatform, isRepositoryProject, isZipProject, getSourceTypeBadge, PROJECT_NAME_MAX_LENGTH, repositoryUrlPlaceholder, withRepositoryUrl } from "@/shared/utils/projectUtils";
+import { defaultRepositoryPlatform, isRepositoryProject, isZipProject, PROJECT_NAME_MAX_LENGTH, repositoryUrlPlaceholder, withRepositoryUrl } from "@/shared/utils/projectUtils";
 import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import CreateTaskDialog from "@/components/audit/CreateTaskDialog";
@@ -90,6 +93,8 @@ export default function Projects() {
   const [listVersion, setListVersion] = useState(0);
   const [searchTerm, setSearchTerm] = useState("");
   const [sourceType, setSourceType] = useState("all");
+  const [storedProjectView, setStoredProjectView] = useLocalStorage<"grid" | "list">("deepaudit_projects_view", "grid");
+  const viewMode = storedProjectView === "list" ? "list" : "grid";
   const trimmedSearch = searchTerm.trim();
   const search = useDebounce(trimmedSearch, 275);
   const hasFilters = Boolean(search || sourceType !== "all");
@@ -107,6 +112,8 @@ export default function Projects() {
   const [showEditDialog, setShowEditDialog] = useState(false);
   const [projectToEdit, setProjectToEdit] = useState<Project | null>(null);
   const editCaps = getProjectCapabilities(projectToEdit, user);
+  const [focusEditDescription, setFocusEditDescription] = useState(false);
+  const editDescriptionRef = useRef<HTMLTextAreaElement>(null);
   const [editForm, setEditForm] = useState<CreateProjectForm>({
     name: "",
     description: "",
@@ -359,8 +366,9 @@ export default function Projects() {
     setShowCreateTaskDialog(true);
   };
 
-  const handleEditClick = async (project: Project) => {
+  const handleEditClick = async (project: Project, options?: { focusDescription?: boolean }) => {
     setProjectToEdit(project);
+    setFocusEditDescription(Boolean(options?.focusDescription));
     setEditForm({
       name: project.name,
       description: project.description || "",
@@ -895,14 +903,51 @@ export default function Projects() {
             <SelectItem value="zip">{translate("common:zipUpload")}</SelectItem>
           </SelectContent>
         </Select>
+        <div role="group" aria-label={translate("projects:projectView")} className="grid shrink-0 self-end grid-cols-2 gap-1 rounded-md border border-border bg-muted/45 p-1 lg:self-auto">
+          {([
+            { value: "grid", icon: LayoutGrid, label: translate("projects:cardView") },
+            { value: "list", icon: List, label: translate("projects:listView") },
+          ] as const).map(option => (
+            <Button
+              key={option.value}
+              size="sm"
+              variant="ghost"
+              aria-pressed={viewMode === option.value}
+              aria-label={option.label}
+              title={option.label}
+              className={`h-8 rounded-sm px-2.5 text-xs font-bold motion-reduce:transition-none ${
+                viewMode === option.value
+                  ? "border-primary/40 bg-background text-primary shadow-sm"
+                  : "border-transparent text-muted-foreground hover:bg-background/60 hover:text-foreground"
+              }`}
+              onClick={() => setStoredProjectView(option.value)}
+            >
+              <option.icon className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          ))}
+        </div>
       </section>
 
       {/* Project List */}
-      <div aria-busy={listStatus === "loading"} className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <div aria-busy={listStatus === "loading"} className={viewMode === "list" ? "min-w-0" : "grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3"}>
         {listStatus === "loading" ? (
           <>
             <span role="status" className="sr-only">{translate("projects:loadingProjectData")}</span>
-            {Array.from({ length: 6 }).map((_, index) => (
+            {viewMode === "list" ? (
+              <div aria-hidden="true" className="cyber-card divide-y divide-border">
+                {Array.from({ length: 5 }).map((_, index) => (
+                  <div key={index} className="flex items-center gap-3 px-4 py-3.5 motion-reduce:animate-none animate-pulse">
+                    <div className="h-8 w-8 shrink-0 rounded-md bg-muted" />
+                    <div className="flex-1 space-y-2">
+                      <div className="h-3.5 w-1/3 rounded bg-muted" />
+                      <div className="h-3 w-1/2 rounded bg-muted" />
+                    </div>
+                    <div className="hidden h-3 w-24 rounded bg-muted md:block" />
+                    <div className="h-7 w-32 rounded bg-muted" />
+                  </div>
+                ))}
+              </div>
+            ) : Array.from({ length: 6 }).map((_, index) => (
               <div key={index} aria-hidden="true" className="cyber-card space-y-3 p-4 motion-reduce:animate-none animate-pulse">
                 <div className="flex items-center gap-3">
                   <div className="h-9 w-9 rounded-md bg-muted" />
@@ -924,7 +969,158 @@ export default function Projects() {
             <Button variant="outline" className="cyber-btn-outline" onClick={refreshProjects}>{translate("common:retry")}</Button>
           </div>
         ) : projects.length > 0 ? (
-          projects.map((project) => {
+          viewMode === "list" ? (
+            <div className="cyber-card overflow-x-auto">
+              <table className="w-full min-w-[760px] text-left text-sm">
+                <thead className="text-[11px] uppercase tracking-wider text-muted-foreground">
+                  <tr className="border-b border-border">
+                    <th scope="col" className="px-4 py-2.5 font-bold">{translate("projects:projectColumn")}</th>
+                    <th scope="col" className="hidden px-4 py-2.5 font-bold lg:table-cell">{translate("projects:sourceColumn")}</th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-2.5 text-center font-bold">{translate("common:auditTasks")}</th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-2.5 text-center font-bold">{translate("common:issuesFound")}</th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-2.5 text-center font-bold" title={translate("common:averageQualityScore")}>{translate("common:averageQualityScoreShort")}</th>
+                    <th scope="col" className="hidden px-4 py-2.5 font-bold xl:table-cell">{translate("projects:owner")}</th>
+                    <th scope="col" className="hidden whitespace-nowrap px-4 py-2.5 font-bold xl:table-cell">{translate("common:created")}</th>
+                    <th scope="col" className="px-4 py-2.5 text-right font-bold">{translate("projects:actionsColumn")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {projects.map((project) => {
+                    const caps = getProjectCapabilities(project, user);
+                    const role = getProjectRole(project, user);
+                    const languages = parseProjectLanguages(project.programming_languages);
+                    const ownerName = project.owner?.full_name?.trim()
+                      || project.owner?.username?.trim()
+                      || project.owner?.email?.trim()
+                      || project.owner_id;
+                    const ownerUsername = project.owner?.username?.trim();
+                    const showOwnerUsername = Boolean(ownerUsername && ownerUsername.toLowerCase() !== ownerName.toLowerCase());
+                    const taskCount = project.task_count ?? 0;
+                    const issueCount = project.issue_count ?? 0;
+                    const avgQualityScore = project.avg_quality_score ?? 0;
+                    return <tr key={project.id} className="align-middle transition-colors hover:bg-muted/30">
+                      <td className="px-4 py-3">
+                        <div className="flex items-start gap-2.5">
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-muted/60 text-muted-foreground">
+                            {getRepositoryIcon(project.repository_type)}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Link to={`/projects/${project.id}`} className="break-words text-[13px] font-bold leading-snug text-foreground transition-colors hover:text-primary">
+                                {project.name}
+                              </Link>
+                              {role && (
+                                <Badge className="cyber-badge-primary shrink-0 !px-2 !py-0.5 !text-[10px]">
+                                  {translate(projectRoleLabels[role])}
+                                </Badge>
+                              )}
+                              <Badge className={`cyber-badge !px-2 !py-0.5 !text-[10px] ${project.is_active ? 'cyber-badge-success' : 'cyber-badge-muted'}`}>
+                                {project.is_active ? translate("common:activeStatus") : translate("common:pausedStatus")}
+                              </Badge>
+                              {languages.slice(0, 3).map(lang => (
+                                <span key={lang} className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary">
+                                  {lang.toUpperCase()}
+                                </span>
+                              ))}
+                              {languages.length > 3 && (
+                                <span className="rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] font-bold text-muted-foreground">
+                                  +{languages.length - 3}
+                                </span>
+                              )}
+                            </div>
+                            <p className={`mt-1 line-clamp-1 max-w-[360px] break-words text-xs leading-relaxed ${project.description ? "text-muted-foreground" : "italic text-muted-foreground/70"}`}>
+                              {project.description || translate("projects:noDescription")}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="hidden max-w-[220px] px-4 py-3 text-xs text-muted-foreground lg:table-cell">
+                        {project.repository_url ? (
+                          <a
+                            href={project.repository_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex min-w-0 items-center gap-1.5 transition-colors hover:text-primary"
+                            title={project.repository_url}
+                          >
+                            <GitBranch className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            <span className="min-w-0 truncate">{project.repository_url.replace('https://', '')}</span>
+                          </a>
+                        ) : (
+                          <span className="flex min-w-0 items-center gap-1.5 italic text-muted-foreground/80">
+                            {isZipProject(project) ? (
+                              <>
+                                <Upload className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span className="min-w-0 truncate">{translate("projects:sourceZipUpload")}</span>
+                              </>
+                            ) : (
+                              <>
+                                <GitBranch className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                <span className="min-w-0 truncate">{translate("projects:noRepositoryLinked")}</span>
+                              </>
+                            )}
+                          </span>
+                        )}
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3 text-center font-mono text-[13px] font-bold tabular-nums text-foreground">
+                        {taskCount.toLocaleString(uiLocale())}
+                      </td>
+                      <td className={`whitespace-nowrap px-3 py-3 text-center font-mono text-[13px] font-bold tabular-nums ${issueCount > 0 ? "text-amber-600 dark:text-amber-400" : "text-foreground"}`}>
+                        {issueCount.toLocaleString(uiLocale())}
+                      </td>
+                      <td className={`whitespace-nowrap px-3 py-3 text-center font-mono text-[13px] font-bold tabular-nums ${avgQualityScore > 0 ? "text-primary" : "text-foreground"}`}>
+                        {avgQualityScore.toFixed(1)}
+                      </td>
+                      <td className="hidden whitespace-nowrap px-4 py-3 text-xs text-muted-foreground xl:table-cell">
+                        <span
+                          className="flex min-w-0 items-center gap-1.5"
+                          title={`${translate("projects:owner")}: ${ownerName}${showOwnerUsername ? ` (${ownerUsername})` : ""}`}
+                        >
+                          <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span className="max-w-[140px] truncate text-foreground/85">{ownerName}</span>
+                          {showOwnerUsername && (
+                            <span className="max-w-[100px] truncate text-muted-foreground">({ownerUsername})</span>
+                          )}
+                        </span>
+                      </td>
+                      <td className="hidden whitespace-nowrap px-4 py-3 text-xs text-muted-foreground xl:table-cell">
+                        <span className="flex items-center gap-1">
+                          <Calendar className="h-3 w-3" aria-hidden="true" />
+                          {formatDate(project.created_at)}
+                        </span>
+                      </td>
+                      <td className="whitespace-nowrap px-3 py-3">
+                        <div className="flex items-center justify-end gap-1">
+                          <Button asChild variant="outline" className="cyber-btn-outline h-8 px-2.5 text-[11px]">
+                            <Link to={`/projects/${project.id}`}>
+                              <Code className="h-3.5 w-3.5 shrink-0" />
+                              <span>{translate("common:viewDetails")}</span>
+                            </Link>
+                          </Button>
+                          {caps.can_scan && (
+                            <Button size="sm" className="cyber-btn-primary h-8 shrink-0 px-2.5 text-[11px]" onClick={() => handleCreateTask(project.id)}>
+                              <Shield className="h-3.5 w-3.5" />
+                              {translate("projects:audit")}
+                            </Button>
+                          )}
+                          {caps.can_edit && (
+                            <Button size="sm" variant="outline" aria-label={translate("projects:editProjectSettings")} title={translate("projects:editProjectSettings")} className="cyber-btn-ghost h-8 w-8 shrink-0 px-0" onClick={() => handleEditClick(project)}>
+                              <Edit className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                          {caps.can_delete && (
+                            <Button size="sm" variant="outline" aria-label={translate("projects:moveProjectToRecycleBin", { name: project.name })} title={translate("projects:moveProjectToRecycleBin", { name: project.name })} className="cyber-btn-ghost h-8 w-8 shrink-0 px-0 hover:border-rose-500/30 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400" onClick={() => handleDeleteClick(project)}>
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>;
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : projects.map((project) => {
             const caps = getProjectCapabilities(project, user);
             const role = getProjectRole(project, user);
             const languages = parseProjectLanguages(project.programming_languages);
@@ -960,9 +1156,6 @@ export default function Projects() {
                     <Badge className={`cyber-badge !px-2 !py-0.5 !text-[10px] ${project.is_active ? 'cyber-badge-success' : 'cyber-badge-muted'}`}>
                       {project.is_active ? translate("common:activeStatus") : translate("common:pausedStatus")}
                     </Badge>
-                    <Badge className={`cyber-badge !px-2 !py-0.5 !text-[10px] ${isRepositoryProject(project) ? 'cyber-badge-info' : 'cyber-badge-warning'}`}>
-                      {getSourceTypeBadge(project.source_type)}
-                    </Badge>
                     {languages.slice(0, 4).map(lang => (
                       <span key={lang} className="rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary">
                         {lang.toUpperCase()}
@@ -979,9 +1172,25 @@ export default function Projects() {
 
               {/* Card Body */}
               <div className="flex flex-1 flex-col gap-2.5 px-4 py-3">
-                {project.description && (
-                  <p className="line-clamp-2 break-words text-xs leading-relaxed text-muted-foreground">
+                {project.description ? (
+                  <p className="line-clamp-2 min-h-[2.5rem] break-words text-xs leading-relaxed text-muted-foreground">
                     {project.description}
+                  </p>
+                ) : caps.can_edit ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleEditClick(project, { focusDescription: true })}
+                    title={translate("projects:addDescriptionHint")}
+                    className="flex min-h-[2.5rem] items-start gap-1.5 rounded text-left text-xs italic leading-relaxed text-muted-foreground transition-colors hover:text-primary"
+                  >
+                    <Edit className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span className="min-w-0 truncate underline decoration-muted-foreground/50 decoration-dotted underline-offset-2">
+                      {translate("projects:addDescription")}
+                    </span>
+                  </button>
+                ) : (
+                  <p className="min-h-[2.5rem] text-xs italic leading-relaxed text-muted-foreground/70">
+                    {translate("projects:noDescription")}
                   </p>
                 )}
 
@@ -1039,7 +1248,7 @@ export default function Projects() {
                     </span>
                   </div>
 
-                  {project.repository_url && (
+                  {project.repository_url ? (
                     <div className="flex min-w-0 items-center gap-2 rounded border border-border bg-muted/40 px-2.5 py-1.5 text-[11px] text-muted-foreground">
                       <GitBranch className="h-3 w-3 shrink-0" aria-hidden="true" />
                       <a
@@ -1051,6 +1260,20 @@ export default function Projects() {
                       >
                         {project.repository_url.replace('https://', '')}
                       </a>
+                    </div>
+                  ) : (
+                    <div className="flex min-w-0 items-center gap-2 rounded border border-dashed border-border bg-muted/20 px-2.5 py-1.5 text-[11px] text-muted-foreground/80">
+                      {isZipProject(project) ? (
+                        <>
+                          <Upload className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span className="min-w-0 truncate">{translate("projects:sourceZipUpload")}</span>
+                        </>
+                      ) : (
+                        <>
+                          <GitBranch className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span className="min-w-0 truncate">{translate("projects:noRepositoryLinked")}</span>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1129,8 +1352,22 @@ export default function Projects() {
       />
 
       {/* Edit Dialog */}
-      <Dialog open={showEditDialog} onOpenChange={setShowEditDialog}>
-        <DialogContent className="!w-[min(90vw,700px)] !max-w-none max-h-[85vh] flex flex-col p-0 gap-0 cyber-dialog border border-border rounded-lg">
+      <Dialog
+        open={showEditDialog}
+        onOpenChange={(open) => {
+          setShowEditDialog(open);
+          if (!open) setFocusEditDescription(false);
+        }}
+      >
+        <DialogContent
+          onOpenAutoFocus={(event) => {
+            if (focusEditDescription) {
+              event.preventDefault();
+              editDescriptionRef.current?.focus();
+            }
+          }}
+          className="!w-[min(90vw,700px)] !max-w-none max-h-[85vh] flex flex-col p-0 gap-0 cyber-dialog border border-border rounded-lg"
+        >
           {/* Terminal Header */}
           <div className="flex items-center gap-2 px-4 py-3 cyber-bg-elevated border-b border-border flex-shrink-0">
             <div className="flex items-center gap-1.5">
@@ -1173,6 +1410,7 @@ export default function Projects() {
                 <Label htmlFor="edit-description" className="font-mono font-bold uppercase text-xs text-muted-foreground">{translate("common:description")}</Label>
                 <Textarea
                   id="edit-description"
+                  ref={editDescriptionRef}
                   value={editForm.description}
                   onChange={(e) => setEditForm({ ...editForm, description: e.target.value })}
                   rows={3}
