@@ -105,7 +105,8 @@ COPY . .
 
 # 创建上传目录并设置启动脚本权限
 RUN mkdir -p /app/uploads/zip_files && \
-    chmod +x /app/docker-entrypoint.sh
+    chmod +x /app/docker-entrypoint.sh /app/reset-admin-password.sh && \
+    ln -sf /app/reset-admin-password.sh /usr/local/bin/reset-admin-password
 
 # 暴露端口
 EXPOSE 8000

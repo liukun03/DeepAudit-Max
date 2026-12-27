@@ -8,7 +8,7 @@ import logging
 import secrets
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, or_, text, update
+from sqlalchemy import and_, func, or_, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 
@@ -34,6 +34,10 @@ logger = logging.getLogger(__name__)
 # 仅用于识别升级前生成的账户。
 LEGACY_DEMO_EMAIL = "demo@example.com"
 LEGACY_DEMO_PASSWORD = "demo123"
+
+# 未配置 BOOTSTRAP_ADMIN_* 时使用的内置管理员。
+DEFAULT_ADMIN_USERNAME = "admin"
+DEFAULT_ADMIN_PASSWORD = "Admin@12345678"
 
 
 async def create_demo_data(db: AsyncSession, user: User) -> None:
@@ -527,20 +531,40 @@ async def ensure_admin(db: AsyncSession) -> None:
 
         email = settings.BOOTSTRAP_ADMIN_EMAIL
         secret = settings.BOOTSTRAP_ADMIN_PASSWORD
-        if not email or not secret:
+        if bool(email) != bool(secret):
             raise RuntimeError(
-                "缺少可用管理员，请配置 BOOTSTRAP_ADMIN_EMAIL 和 BOOTSTRAP_ADMIN_PASSWORD"
+                "管理员初始化配置不完整，请同时配置 BOOTSTRAP_ADMIN_EMAIL 和 BOOTSTRAP_ADMIN_PASSWORD"
             )
-        password = secret.get_secret_value()
-        if len(password.strip()) < 12 or len(password.encode("utf-8")) > 72:
-            raise RuntimeError("管理员初始密码至少需要 12 个字符，且不能超过 72 个 UTF-8 字节")
-        if await db.scalar(select(User.id).where(User.email == email)) is not None:
-            raise RuntimeError("管理员初始化邮箱已被占用，请为 BOOTSTRAP_ADMIN_EMAIL 选择新邮箱")
+        if email and secret:
+            username = str(email).split("@", 1)[0]
+            normalized_email = str(email)
+            password = secret.get_secret_value()
+            if len(password.strip()) < 12 or len(password.encode("utf-8")) > 72:
+                raise RuntimeError("管理员初始密码至少需要 12 个字符，且不能超过 72 个 UTF-8 字节")
+            if (
+                await db.scalar(select(User.id).where(User.email == normalized_email))
+                is not None
+            ):
+                raise RuntimeError("管理员初始化邮箱已被占用，请为 BOOTSTRAP_ADMIN_EMAIL 选择新邮箱")
+        else:
+            username = DEFAULT_ADMIN_USERNAME
+            normalized_email = None
+            password = DEFAULT_ADMIN_PASSWORD
+            if (
+                await db.scalar(
+                    select(User.id).where(func.lower(User.username) == username.lower())
+                )
+                is not None
+            ):
+                raise RuntimeError(
+                    "默认管理员用户名 admin 已被占用，请配置 BOOTSTRAP_ADMIN_EMAIL 和 "
+                    "BOOTSTRAP_ADMIN_PASSWORD 创建管理员"
+                )
 
         db.add(
             User(
-                username=email.split("@", 1)[0],
-                email=email,
+                username=username,
+                email=normalized_email,
                 hashed_password=get_password_hash(password),
                 full_name="Administrator",
                 role="admin",

@@ -48,7 +48,6 @@ async def test_bootstrap_then_restart_preserves_the_admin(db, configure):
 @pytest.mark.parametrize(
     ("email", "password"),
     [
-        (None, None),
         ("owner@example.com", None),
         (None, "long-enough-for-this-test"),
         ("owner@example.com", "short"),
@@ -63,6 +62,35 @@ async def test_invalid_bootstrap_stops_without_creating_user(db, configure, emai
     db.add.assert_not_called()
 
 
+async def test_blank_bootstrap_env_is_treated_as_unset(monkeypatch):
+    from app.core.config import Settings
+
+    monkeypatch.setenv("BOOTSTRAP_ADMIN_EMAIL", "")
+    monkeypatch.setenv("BOOTSTRAP_ADMIN_PASSWORD", "")
+    settings = Settings(SECRET_KEY="test_secret_key_for_testing_1234567890")
+    assert settings.BOOTSTRAP_ADMIN_EMAIL is None
+    assert settings.BOOTSTRAP_ADMIN_PASSWORD is None
+
+
+async def test_default_admin_is_created_when_bootstrap_is_not_configured(db, configure):
+    configure()
+    db.scalar.side_effect = [None, None]
+    await bootstrap.ensure_admin(db)
+    user = db.add.call_args.args[0]
+    assert user.username == "admin"
+    assert user.email is None
+    assert user.is_superuser and user.is_active and user.role == "admin"
+    assert verify_password("Admin@12345678", user.hashed_password)
+
+
+async def test_existing_default_admin_username_blocks_bootstrap(db, configure):
+    configure()
+    db.scalar.side_effect = [None, "existing-admin-id"]
+    with pytest.raises(RuntimeError, match="admin"):
+        await bootstrap.ensure_admin(db)
+    db.add.assert_not_called()
+
+
 async def test_existing_email_cannot_be_promoted(db, configure):
     configure("member@example.com", "operator-chosen-test-password")
     db.scalar.side_effect = [None, "existing-member-id"]
@@ -71,7 +99,7 @@ async def test_existing_email_cannot_be_promoted(db, configure):
     db.add.assert_not_called()
 
 
-async def test_upgrade_retires_weak_credential_even_if_bootstrap_is_missing(db, configure):
+async def test_upgrade_retires_weak_credential_and_creates_default_admin(db, configure):
     configure()
     weak_hash = get_password_hash(bootstrap.LEGACY_DEMO_PASSWORD)
     user = User(
@@ -83,12 +111,16 @@ async def test_upgrade_retires_weak_credential_even_if_bootstrap_is_missing(db, 
         role="admin",
     )
     db.scalars.side_effect = [[user], []]
-    db.scalar.return_value = None
-    with pytest.raises(RuntimeError, match="BOOTSTRAP_ADMIN_EMAIL"):
+    db.scalar.side_effect = [None, None]
+    with patch("app.services.init_templates.init_templates_and_rules", new_callable=AsyncMock):
         await bootstrap.init_db(db)
     assert user.id == "original-owner"
     assert not user.is_active
     assert not verify_password(bootstrap.LEGACY_DEMO_PASSWORD, user.hashed_password)
+    default_admin = db.add.call_args.args[0]
+    assert default_admin.username == "admin"
+    assert default_admin.role == "admin" and default_admin.is_superuser
+    assert verify_password("Admin@12345678", default_admin.hashed_password)
     db.commit.assert_awaited_once()
     db.delete.assert_not_called()
 
@@ -134,5 +166,11 @@ async def test_public_index_and_startup_logs_contain_no_credentials(db, configur
                 response = await client.get("/")
     assert response.status_code == 200
     assert response.json() == {"message": "Welcome to QZAUDIT API", "docs": "/docs"}
-    for value in (email, password, bootstrap.LEGACY_DEMO_EMAIL, bootstrap.LEGACY_DEMO_PASSWORD):
+    for value in (
+        email,
+        password,
+        bootstrap.LEGACY_DEMO_EMAIL,
+        bootstrap.LEGACY_DEMO_PASSWORD,
+        "Admin@12345678",
+    ):
         assert value not in caplog.text

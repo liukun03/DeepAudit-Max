@@ -13,7 +13,7 @@ Use Python 3.11+, uv, PostgreSQL 15 and Redis. The commands below start the data
    openssl rand -hex 32
    ```
 
-   Save the generated value as `SECRET_KEY` in `backend/.env`. Set `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` and the LLM provider, model and credentials. For an existing installation, use its saved key. [Configuration](../docs/CONFIGURATION.md)
+   Save the generated value as `SECRET_KEY` in `backend/.env`, and set the LLM provider, model and credentials. When no available administrator exists and `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` are unset, the system creates the default administrator `admin` with initial password `Admin@12345678`; change it after the first login, or configure both bootstrap variables to use a custom administrator. For an existing installation, use its saved key. [Configuration](../docs/CONFIGURATION.md)
 
 2. Start the dependencies, prepare the standard sandbox image and migrate the local database.
 
@@ -32,6 +32,10 @@ Use Python 3.11+, uv, PostgreSQL 15 and Redis. The commands below start the data
    ```
 
    The API listens on port 8000. [Health check](http://localhost:8000/health) / [OpenAPI documentation](http://localhost:8000/docs)
+
+## Reset the admin password
+
+Inside the backend container, run `reset-admin-password` (or `docker compose exec backend reset-admin-password` from the repository root). With no arguments it resets the system administrator `admin` to the default initial password `Admin@12345678`; pass `--username` and/or `--password` to choose another administrator or password. Existing login sessions of the account are invalidated. From source, run `./reset-admin-password.sh` or `.venv/bin/python -m app.reset_admin_password` in `backend/`.
 
 ## Run the engine and security regression tests
 

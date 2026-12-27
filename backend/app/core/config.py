@@ -41,6 +41,22 @@ class Settings(BaseSettings):
             )
         return value
 
+    @field_validator("BOOTSTRAP_ADMIN_EMAIL", mode="before")
+    @classmethod
+    def empty_bootstrap_email_means_unset(cls, value):
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("BOOTSTRAP_ADMIN_PASSWORD", mode="before")
+    @classmethod
+    def empty_bootstrap_password_means_unset(cls, value):
+        if isinstance(value, SecretStr):
+            value = value.get_secret_value()
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
     # POSTGRES
     POSTGRES_SERVER: str = "db"
     POSTGRES_USER: str = "postgres"
