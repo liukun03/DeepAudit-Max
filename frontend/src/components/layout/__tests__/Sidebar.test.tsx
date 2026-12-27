@@ -15,10 +15,12 @@ it("keeps personal settings visible but hides admin menus for members", () => {
   const nav = within(renderSidebar(false));
   expect(nav.queryByRole("link", { name: i18n.t("common:userManagement") })).toBeNull();
   expect(nav.queryByRole("link", { name: i18n.t("admin:runtimeMonitor") })).toBeNull();
+  expect(nav.queryByRole("link", { name: i18n.t("admin:logCenter") })).toBeNull();
   expect(nav.queryByRole("link", { name: i18n.t("common:systemSettings") })).toBeNull();
   expect(nav.getByRole("link", { name: i18n.t("common:personalSettings") })).toHaveAttribute("href", "/settings");
   expect(routeMetadata.filter(route => route.adminOnly).map(route => route.path)).toEqual([
     "/system-settings",
+    "/logs",
     "/admin/runtime",
     "/admin",
   ]);
@@ -28,6 +30,7 @@ it("shows separate system settings, runtime monitoring, and user management menu
   auth.isAdmin = true;
   const nav = within(renderSidebar(false));
   expect(nav.getByRole("link", { name: i18n.t("common:systemSettings") })).toHaveAttribute("href", "/system-settings");
+  expect(nav.getByRole("link", { name: i18n.t("admin:logCenter") })).toHaveAttribute("href", "/logs");
   expect(nav.getByRole("link", { name: i18n.t("admin:runtimeMonitor") })).toHaveAttribute("href", "/admin/runtime");
   expect(nav.getByRole("link", { name: i18n.t("common:userManagement") })).toHaveAttribute("href", "/admin");
 });
@@ -55,9 +58,9 @@ it.each([
   expect(screen.queryByText(isAdmin ? "settings page" : "admin page")).toBeNull();
 });
 
-function renderSidebar(collapsed: boolean) {
+function renderSidebar(collapsed: boolean, initialEntry = "/") {
   render(
-    <MemoryRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <MemoryRouter initialEntries={[initialEntry]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
       <Sidebar collapsed={collapsed} setCollapsed={vi.fn()} />
     </MemoryRouter>,
   );
@@ -87,4 +90,12 @@ it.each(["expanded", "collapsed"])("renders every visible route when %s", mode =
       expect(within(link).getByText(label)).toBeVisible();
     }
   }
+});
+
+it("highlights the merged audit config entry on the prompt template route", () => {
+  const nav = within(renderSidebar(false, "/prompts"));
+  const link = nav.getByRole("link", { name: i18n.t("common:auditConfig") });
+  expect(link).toHaveAttribute("href", "/audit-rules");
+  expect(link).toHaveAttribute("aria-current", "page");
+  expect(nav.queryAllByRole("link", { name: i18n.t("rulesPrompts:promptTemplatesTab") })).toHaveLength(0);
 });

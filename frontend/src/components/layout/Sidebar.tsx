@@ -24,8 +24,9 @@ import {
     ChevronRight,
     UserCircle,
     Shield,
-    MessageSquare,
     Bot,
+    ListChecks,
+    ScrollText,
 } from "lucide-react";
 import { routeMetadata } from "@/app/navigation";
 import { useAuth } from "@/shared/context/AuthContext";
@@ -34,13 +35,14 @@ import { version } from "../../../package.json";
 // Icon mapping for routes with consistent sizing
 const routeIcons: Record<string, React.ReactNode> = {
     "/": <Bot className="w-[18px] h-[18px]" />,
+    "/agent-audit/tasks": <ListChecks className="w-[18px] h-[18px]" />,
     "/dashboard": <LayoutDashboard className="w-[18px] h-[18px]" />,
     "/projects": <FolderGit2 className="w-[18px] h-[18px]" />,
     "/instant-analysis": <Zap className="w-[18px] h-[18px]" />,
     "/audit-rules": <Shield className="w-[18px] h-[18px]" />,
-    "/prompts": <MessageSquare className="w-[18px] h-[18px]" />,
     "/settings": <Settings className="w-[18px] h-[18px]" />,
     "/system-settings": <Settings2 className="w-[18px] h-[18px]" />,
+    "/logs": <ScrollText className="w-[18px] h-[18px]" />,
     "/admin/runtime": <Activity className="w-[18px] h-[18px]" />,
     "/admin": <Users className="w-[18px] h-[18px]" />,
     "/recycle-bin": <Trash2 className="w-[18px] h-[18px]" />,
@@ -184,7 +186,8 @@ export default function Sidebar({ collapsed, setCollapsed }: SidebarProps) {
                     <nav className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden custom-scrollbar py-3 px-3 relative">
                         <div className="space-y-1">
                             {visibleRoutes.map((route) => {
-                                const isActive = location.pathname === route.path;
+                                const activePaths = "aliasPaths" in route ? [route.path, ...route.aliasPaths] : [route.path];
+                                const isActive = activePaths.includes(location.pathname);
                                 return (
                                     <Link
                                         key={route.path}

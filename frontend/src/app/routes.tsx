@@ -7,6 +7,7 @@ export interface RouteConfig {
   element: ReactNode;
   visible?: boolean;
   adminOnly?: boolean;
+  aliasPaths?: readonly string[];
 }
 
 const pages = {
@@ -16,13 +17,14 @@ const pages = {
   RecycleBin: lazy(() => import("@/pages/RecycleBin")),
   InstantAnalysis: lazy(() => import("@/pages/InstantAnalysis")),
   AgentAudit: lazy(() => import("@/pages/AgentAudit")),
+  AgentTasks: lazy(() => import("@/pages/AgentTasks")),
   RuntimeMonitor: lazy(() => import("@/pages/RuntimeMonitor")),
+  LogCenter: lazy(() => import("@/pages/LogCenter")),
   AdminDashboard: lazy(() => import("@/pages/AdminDashboard")),
   SystemSettings: lazy(() => import("@/pages/SystemSettings")),
   Settings: lazy(() => import("@/pages/Settings")),
   Account: lazy(() => import("@/pages/Account")),
-  AuditRules: lazy(() => import("@/pages/AuditRules")),
-  PromptManager: lazy(() => import("@/pages/PromptManager")),
+  AuditConfig: lazy(() => import("@/pages/AuditConfig")),
 };
 
 const routes: RouteConfig[] = routeMetadata.map(({ page, ...route }) => {
