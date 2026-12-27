@@ -80,6 +80,7 @@ export interface AgentFindingResponse {
   slice_id?: string | null;
   signal_id?: string | null;
   fix_description?: string | null;
+  translation?: Record<string, unknown> | null;
   created_at: string;
 }
 
@@ -92,7 +93,7 @@ export interface AgentTaskCreate {
   description?: string | null;
   analysis_mode?: "agent_audit" | "file_scan";
   engine_mode?: "standard" | "deep_joern" | "deep_codeql";
-  audit_profile?: "quick" | "standard" | "deep" | null;
+  audit_profile?: "standard" | "deep" | null;
   role_model_overrides?: RoleModelOverrides | null;
   max_concurrency?: number;
   audit_scope?: Record<string, unknown> | null;
@@ -475,7 +476,6 @@ export interface DatabaseHealthResponse {
   status: string;
   database_connected: boolean;
   total_records: number;
-  last_backup_date: string | null;
   issues: Array<string>;
   warnings: Array<string>;
 }
@@ -513,12 +513,18 @@ export interface DockerStatusResponse {
 
 export interface EngineStatusResponse {
   status: "active" | "idle";
-  healthy: boolean;
   version: string;
-  execution_model: "in_process";
   worker_instance: string;
   worker_pid: number;
   supported_modes: Array<string>;
+}
+
+export interface FindingTranslationResponse {
+  finding_id: string;
+  locale?: string;
+  translation: Record<string, unknown>;
+  model?: string | null;
+  cached?: boolean;
 }
 
 export interface FindingUpdateRequest {
@@ -650,6 +656,42 @@ export interface LLMTestResponse {
   debug?: Record<string, unknown> | null;
 }
 
+export interface LogEntryListResponse {
+  items: Array<LogEntryResponse>;
+  total: number;
+  skip: number;
+  limit: number;
+}
+
+export interface LogEntryResponse {
+  id: string;
+  category: string;
+  level: string;
+  success: boolean;
+  user_id?: string | null;
+  username?: string | null;
+  module?: string | null;
+  action: string;
+  resource_type?: string | null;
+  resource_id?: string | null;
+  status_code?: number | null;
+  method?: string | null;
+  path?: string | null;
+  ip_address?: string | null;
+  user_agent?: string | null;
+  duration_ms?: number | null;
+  detail?: string | null;
+  created_at?: string | null;
+}
+
+export interface LogStatsResponse {
+  total?: number;
+  last_24h?: number;
+  errors?: number;
+  active_users_24h?: number;
+  by_category?: Record<string, number>;
+}
+
 export interface ManagedContainerResponse {
   id: string;
   name: string;
@@ -735,10 +777,13 @@ export interface PerformanceSummaryResponse {
   estimated_cost_usd: number;
   estimated_cost_cny: number;
   usd_to_cny_rate: number;
+  costed_tasks?: number;
   active_duration_ms_total: number;
   avg_active_duration_ms?: number | null;
+  duration_sample_count?: number;
   tool_calls_total: number;
   avg_tool_duration_ms?: number | null;
+  tool_latency_samples?: number;
 }
 
 export interface ProjectCreate {
@@ -893,6 +938,7 @@ export interface QueueOverviewResponse {
   oldest_queued_age_seconds?: number | null;
   lease_owners: Array<QueueLeaseOwnerResponse>;
   running_jobs: Array<QueueRunningJobResponse>;
+  running_jobs_total?: number;
 }
 
 export interface QueueRunningJobResponse {
@@ -910,6 +956,39 @@ export interface RegisterRequest {
   email?: string | null;
   password: string;
   full_name: string;
+}
+
+export interface ReportJobCreateRequest {
+  format?: "markdown" | "json" | "html" | "pdf";
+  locale?: string;
+  include_code_snippets?: boolean;
+  include_remediation?: boolean;
+  include_metadata?: boolean;
+  compact?: boolean;
+}
+
+export interface ReportJobResponse {
+  id: string;
+  task_id: string;
+  task_name: string;
+  project_id: string;
+  format: string;
+  locale: string;
+  status: string;
+  progress_current?: number;
+  progress_total?: number;
+  error_message?: string | null;
+  filename?: string | null;
+  media_type?: string | null;
+  created_at: string;
+  completed_at?: string | null;
+}
+
+export interface ReportTranslationStatusResponse {
+  task_id: string;
+  total_findings: number;
+  translated_findings: number;
+  missing_findings: number;
 }
 
 export interface RoleModelOverrides {
@@ -992,20 +1071,30 @@ export interface SystemSettingsResponse {
   publicRegistrationEnabled: boolean;
   registrationApprovalRequired: boolean;
   modelAllowedEndpoints: Array<string>;
+  enabledEngines: Array<string>;
   instantAnalysisMaxConcurrentPerProfile: number;
   sandboxMemoryLimitMb: number;
   sandboxCpuLimit: number;
   sandboxPidsLimit: number;
+  findingTranslationEnabled: boolean;
+  findingTranslationLlmConfigId: string;
+  logModelCallsEnabled?: boolean;
+  logRetentionDays?: number;
 }
 
 export interface SystemSettingsUpdate {
   publicRegistrationEnabled?: boolean | null;
   registrationApprovalRequired?: boolean | null;
   modelAllowedEndpoints?: Array<string> | null;
+  enabledEngines?: unknown;
   instantAnalysisMaxConcurrentPerProfile?: unknown;
   sandboxMemoryLimitMb?: unknown;
   sandboxCpuLimit?: unknown;
   sandboxPidsLimit?: unknown;
+  findingTranslationEnabled?: boolean | null;
+  findingTranslationLlmConfigId?: unknown;
+  logModelCallsEnabled?: boolean | null;
+  logRetentionDays?: unknown;
 }
 
 export interface TaskSummaryResponse {
