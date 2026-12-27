@@ -73,9 +73,12 @@ export function RuntimeActiveTasks({ tasks }: RuntimeActiveTasksProps) {
                 return (
                   <tr key={task.id} className="align-top hover:bg-muted/40">
                     <td className="max-w-xs px-4 py-3">
-                      <div className="break-words font-semibold">
+                      <a
+                        href={`/agent-audit/${encodeURIComponent(task.id)}`}
+                        className="break-words font-semibold underline-offset-2 hover:underline"
+                      >
                         {task.name?.trim() || t("admin:runtime.activeTasks.unnamed")}
-                      </div>
+                      </a>
                       <div className="mt-1 break-words text-xs text-muted-foreground">
                         {task.project_name || t("admin:runtime.activeTasks.unknownProject")}
                       </div>
@@ -105,7 +108,13 @@ export function RuntimeActiveTasks({ tasks }: RuntimeActiveTasksProps) {
                       </div>
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 text-xs text-muted-foreground">
-                      {formatDateTime(task.started_at, locale)}
+                      <div>{formatDateTime(task.started_at, locale)}</div>
+                      {task.updated_at && (
+                        <div className="mt-1 text-[11px]">
+                          {t("admin:runtime.activeTasks.updatedAt")}{" "}
+                          {formatDateTime(task.updated_at, locale)}
+                        </div>
+                      )}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 tabular-nums">
                       <span

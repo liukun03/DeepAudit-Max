@@ -17,11 +17,27 @@ import { statusKey } from "./runtimeFormat";
 export type ContainerAction = "start" | "stop" | "restart";
 
 const knownHealthStatuses = new Set(["healthy", "unhealthy", "starting", "none"]);
+const coreServiceNames = ["postgres", "postgresql", "redis", "mysql", "mongo", "mongodb"];
 
 export function containerActionButtonClassName(action: ContainerAction) {
   if (action === "stop") return "cyber-btn-danger";
   if (action === "restart") return "cyber-btn-info";
   return "cyber-btn-success";
+}
+
+export function containerRowActionButtonClassName(action: ContainerAction) {
+  if (action === "stop") return "cyber-btn-outline-danger";
+  if (action === "restart") return "cyber-btn-outline-info";
+  return "cyber-btn-outline-success";
+}
+
+export function isCoreServiceContainer(container: ManagedContainer) {
+  if (container.kind !== "service") return false;
+  const haystack = [container.service, container.name, container.image]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return coreServiceNames.some(name => haystack.includes(name));
 }
 
 export function ContainerStatusBadge({ status }: { status: string }) {
@@ -142,7 +158,7 @@ export function ContainerActions({
     return (
       <Button
         size="sm"
-        className={containerActionButtonClassName(activePending)}
+        className={containerRowActionButtonClassName(activePending)}
         disabled
       >
         <LoaderCircle className="motion-safe:animate-spin" aria-hidden="true" />
@@ -156,7 +172,7 @@ export function ContainerActions({
       {showRestart && container.can_restart && onRestart && (
         <Button
           size="sm"
-          className={containerActionButtonClassName("restart")}
+          className={containerRowActionButtonClassName("restart")}
           disabled={disabled}
           onClick={() => onRestart(container)}
         >
@@ -167,7 +183,7 @@ export function ContainerActions({
       {container.can_stop && (
         <Button
           size="sm"
-          className={containerActionButtonClassName("stop")}
+          className={containerRowActionButtonClassName("stop")}
           disabled={disabled}
           onClick={() => onStop(container)}
         >
@@ -178,7 +194,7 @@ export function ContainerActions({
       {container.can_start && (
         <Button
           size="sm"
-          className={containerActionButtonClassName("start")}
+          className={containerRowActionButtonClassName("start")}
           disabled={disabled}
           onClick={() => onStart(container)}
         >

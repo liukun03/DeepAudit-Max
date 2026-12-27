@@ -13,6 +13,7 @@ import {
   formatNumber,
   formatPercent,
   formatUptime,
+  shortContainerId,
 } from "./runtimeFormat";
 
 interface RuntimeSandboxTableProps {
@@ -35,7 +36,6 @@ export function RuntimeSandboxTable({
   const columns = [
     "container",
     "status",
-    "image",
     "ownership",
     "cpu",
     "memory",
@@ -67,7 +67,7 @@ export function RuntimeSandboxTable({
         </div>
       ) : containers.length ? (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[1040px] text-left text-sm">
+          <table className="w-full min-w-[940px] text-left text-sm">
             <thead className="text-xs uppercase tracking-wider text-muted-foreground">
               <tr>
                 {columns.map(column => (
@@ -76,8 +76,8 @@ export function RuntimeSandboxTable({
                     scope="col"
                     className={
                       column === "actions"
-                        ? "sticky right-0 z-20 whitespace-nowrap border-l border-border bg-background px-4 py-3 text-right font-semibold"
-                        : "whitespace-nowrap px-4 py-3 font-semibold"
+                        ? "sticky right-0 z-20 whitespace-nowrap border-l border-border bg-background px-3 py-3 text-right font-semibold"
+                        : "whitespace-nowrap px-3 py-3 font-semibold"
                     }
                   >
                     {t(`admin:runtime.containers.${column}`)}
@@ -102,15 +102,24 @@ export function RuntimeSandboxTable({
                 );
                 return (
                   <tr key={container.id} className="align-top hover:bg-muted/40">
-                    <td className="max-w-64 px-4 py-3">
+                    <td className="max-w-64 px-3 py-3">
                       <div className="break-all font-semibold">
                         {container.name || container.id}
                       </div>
                       {container.name && container.name !== container.id && (
-                        <div className="mt-1 break-all font-mono text-[11px] text-muted-foreground">
-                          {container.id}
+                        <div
+                          className="mt-1 truncate font-mono text-[11px] text-muted-foreground"
+                          title={container.id}
+                        >
+                          {shortContainerId(container.id)}
                         </div>
                       )}
+                      <div
+                        className="mt-1 truncate font-mono text-[11px] text-muted-foreground"
+                        title={container.image || undefined}
+                      >
+                        {container.image || t("admin:runtime.containers.noImage")}
+                      </div>
                       {container.metrics_error && (
                         <p className="mt-1 break-words text-xs text-amber-700 dark:text-amber-400">
                           {t("admin:runtime.containers.metricsUnavailable", {
@@ -119,7 +128,7 @@ export function RuntimeSandboxTable({
                         </p>
                       )}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3">
+                    <td className="whitespace-nowrap px-3 py-3">
                       <ContainerStatusBadge status={container.status} />
                       {stopped && container.exit_code !== null && (
                         <p className="mt-1 text-xs text-muted-foreground">
@@ -129,12 +138,7 @@ export function RuntimeSandboxTable({
                         </p>
                       )}
                     </td>
-                    <td className="max-w-56 px-4 py-3">
-                      <code className="break-all font-mono text-xs">
-                        {container.image || t("admin:runtime.containers.noImage")}
-                      </code>
-                    </td>
-                    <td className="max-w-80 px-4 py-3">
+                    <td className="max-w-64 px-3 py-3">
                       <div className="space-y-2">
                         <div className="break-words font-semibold">
                           {taskName ||
@@ -174,10 +178,10 @@ export function RuntimeSandboxTable({
                         )}
                       </div>
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 tabular-nums">
+                    <td className="whitespace-nowrap px-3 py-3 tabular-nums">
                       {formatPercent(container.cpu_percent, locale)}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 text-xs">
+                    <td className="whitespace-nowrap px-3 py-3 text-xs">
                       <div className="tabular-nums">
                         {formatBytes(container.memory_usage_bytes, locale)}
                       </div>
@@ -188,13 +192,13 @@ export function RuntimeSandboxTable({
                         </div>
                       ) : null}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 tabular-nums">
+                    <td className="whitespace-nowrap px-3 py-3 tabular-nums">
                       {formatUptime(container.uptime_seconds, locale)}
                     </td>
-                    <td className="whitespace-nowrap px-4 py-3 tabular-nums">
+                    <td className="whitespace-nowrap px-3 py-3 tabular-nums">
                       {formatNumber(container.restart_count, locale)}
                     </td>
-                    <td className="sticky right-0 z-10 whitespace-nowrap border-l border-border bg-background px-4 py-3 text-right">
+                    <td className="sticky right-0 z-10 whitespace-nowrap border-l border-border bg-background px-3 py-3 text-right">
                       <ContainerActions
                         container={container}
                         pending={pending}

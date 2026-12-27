@@ -27,25 +27,10 @@ export function RuntimeStatusSummary({ engine, docker }: RuntimeStatusSummaryPro
             <Activity aria-hidden="true" />
             {t(`admin:runtime.engine.${engineActive ? "active" : "idle"}`)}
           </Badge>
-          <Badge className={engine.healthy ? "cyber-badge-success" : "cyber-badge-danger"}>
-            {engine.healthy
-              ? <CircleCheck aria-hidden="true" />
-              : <CircleAlert aria-hidden="true" />}
-            {t(`admin:runtime.engine.${engine.healthy ? "healthy" : "unhealthy"}`)}
-          </Badge>
         </div>
         <div className="space-y-5 p-4">
           <dl className="grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2">
             <EngineDatum label={t("admin:runtime.engine.version")} value={engine.version || "—"} />
-            <EngineDatum
-              label={t("admin:runtime.engine.executionModel")}
-              value={t("admin:runtime.engine.inProcess")}
-            />
-            <EngineDatum
-              label={t("admin:runtime.engine.workerInstance")}
-              value={engine.worker_instance}
-              breakAll
-            />
             <EngineDatum label={t("admin:runtime.engine.workerPid")} value={engine.worker_pid} />
           </dl>
           <div>
@@ -104,7 +89,7 @@ export function RuntimeStatusSummary({ engine, docker }: RuntimeStatusSummaryPro
               <EngineDatum
                 label={t("admin:runtime.docker.runningSandboxes")}
                 value={docker.running_containers}
-                emphasis="success"
+                emphasis={docker.running_containers > 0 ? "success" : "muted"}
               />
               <EngineDatum
                 label={t("admin:runtime.docker.stoppedSandboxes")}

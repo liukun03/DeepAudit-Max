@@ -38,11 +38,13 @@ import {
   type AdminRuntimeSnapshot,
   type ContainerActionResponse,
   type ManagedContainer,
+  type RuntimeWindow,
 } from "@/shared/api/adminRuntime";
 import { RuntimeActiveTasks } from "./runtime/RuntimeActiveTasks";
 import {
   type ContainerAction,
   containerActionButtonClassName,
+  isCoreServiceContainer,
 } from "./runtime/RuntimeContainerControls";
 import { RuntimePerformanceSummary } from "./runtime/RuntimePerformanceSummary";
 import { RuntimeQueueSummary } from "./runtime/RuntimeQueueSummary";
@@ -179,6 +181,7 @@ export function RuntimeMonitor() {
   const [target, setTarget] = useState<ActionTarget | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [databaseRefreshToken, setDatabaseRefreshToken] = useState(0);
+  const [performanceWindow, setPerformanceWindow] = useState<RuntimeWindow>("24h");
   const [pending, setPending] = useState<{
     containerId: string;
     action: ContainerAction;
@@ -226,10 +229,10 @@ export function RuntimeMonitor() {
   useEffect(() => {
     if (!autoRefresh) return;
     const timer = window.setInterval(() => {
-      void load();
+      void refreshAll();
     }, refreshIntervalMs);
     return () => window.clearInterval(timer);
-  }, [autoRefresh, load]);
+  }, [autoRefresh, refreshAll]);
 
   const requestAction = (container: ManagedContainer, action: ContainerAction) => {
     if (pending) return;
@@ -334,16 +337,18 @@ export function RuntimeMonitor() {
       action === "stop" ? "stopping" : action === "restart" ? "restarting" : "starting"
     }`,
   );
+  const showCoreStopWarning =
+    action === "stop" &&
+    target?.container.kind === "service" &&
+    isCoreServiceContainer(target.container);
   const containerAlertCount = snapshot.docker.available
     ? snapshot.docker.unhealthy_services
     : 1;
   const containerAlertLabel = snapshot.docker.available
     ? t("admin:runtime.tabs.unhealthyServiceCount", { count: containerAlertCount })
     : t("admin:runtime.docker.unavailable");
-  const overviewAlertCount =
-    (snapshot.engine.healthy ? 0 : 1) +
-    (snapshot.docker.available ? snapshot.docker.unhealthy_services : 1);
-  const activeTaskCount = snapshot.active_tasks.length;
+  const overviewAlertCount = containerAlertCount;
+  const activeTaskCount = snapshot.active_task_count;
   const overviewTabLabel = overviewAlertCount > 0
     ? `${t("admin:runtime.tabs.overview")}, ${t("admin:runtime.tabs.issueCount", { count: overviewAlertCount })}`
     : t("admin:runtime.tabs.overview");
@@ -469,8 +474,14 @@ export function RuntimeMonitor() {
             activeTaskCount={snapshot.active_task_count}
             queuedTaskCount={snapshot.queued_task_count}
             windows={snapshot.performance_windows}
+            selectedWindow={performanceWindow}
+            onWindowChange={setPerformanceWindow}
           />
-          <RuntimeTrendChart windows={snapshot.performance_windows} />
+          <RuntimeTrendChart
+            windows={snapshot.performance_windows}
+            selectedWindow={performanceWindow}
+            onWindowChange={setPerformanceWindow}
+          />
         </TabsContent>
         <TabsContent value="activeTasks" className="mt-2">
           <RuntimeActiveTasks tasks={snapshot.active_tasks} />
@@ -497,6 +508,19 @@ export function RuntimeMonitor() {
               {actionDescription}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {showCoreStopWarning && (
+            <div
+              role="alert"
+              className="mx-6 flex items-start gap-2 rounded-sm border border-destructive/50 bg-destructive/10 p-3 text-sm text-destructive"
+            >
+              <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <p className="break-words font-semibold">
+                {t("admin:runtime.services.coreStopWarning", {
+                  name: target?.container.name || target?.container.service || "",
+                })}
+              </p>
+            </div>
+          )}
           {actionError && (
             <div
               role="alert"

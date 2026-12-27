@@ -161,6 +161,10 @@ export function knownPhaseKey(phase: string) {
   return knownPhases.get(phase) ?? null;
 }
 
+export function shortContainerId(id: string) {
+  return id.length > 12 ? `${id.slice(0, 12)}…` : id;
+}
+
 export function displayModeKey(mode: string) {
   return ["standard", "deep_joern", "deep_codeql"].includes(mode) ? mode : null;
 }

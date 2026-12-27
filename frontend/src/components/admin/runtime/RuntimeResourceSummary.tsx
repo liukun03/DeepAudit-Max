@@ -30,6 +30,11 @@ export function RuntimeResourceSummary({ resources }: RuntimeResourceSummaryProp
       .map(value => formatNumber(value, locale, 2))
       .join(" / ")
     : "—";
+  const loadDetail = resources.load_average && resources.cpu_count
+    ? `${t("admin:runtime.resources.loadIntervals")} · ${t("admin:runtime.resources.loadPerCore", {
+      value: formatNumber(resources.load_average[0] / resources.cpu_count, locale, 2),
+    })}`
+    : t("admin:runtime.resources.loadIntervals");
   const process = resources.backend_process;
   const hasProcessMetrics = [
     process.cpu_percent,
@@ -78,6 +83,7 @@ export function RuntimeResourceSummary({ resources }: RuntimeResourceSummaryProp
                 : t("admin:runtime.resources.logicalCores", {
                   count: formatNumber(resources.cpu_count, locale),
                 })}
+              percent={resources.cpu_percent}
               color="text-sky-600 dark:text-sky-400"
             />
             <ResourceMetric
@@ -88,6 +94,7 @@ export function RuntimeResourceSummary({ resources }: RuntimeResourceSummaryProp
                 used: formatBytes(resources.memory_used_bytes, locale),
                 total: formatBytes(resources.memory_total_bytes, locale),
               })}
+              percent={resources.memory_percent}
               color="text-violet-700 dark:text-violet-400"
             />
             <ResourceMetric
@@ -98,13 +105,14 @@ export function RuntimeResourceSummary({ resources }: RuntimeResourceSummaryProp
                 used: formatBytes(resources.disk_used_bytes, locale),
                 total: formatBytes(resources.disk_total_bytes, locale),
               })} · ${resources.disk_path}`}
+              percent={resources.disk_percent}
               color="text-emerald-700 dark:text-emerald-400"
             />
             <ResourceMetric
               icon={Waves}
               label={t("admin:runtime.resources.loadAverage")}
               value={loadAverage}
-              detail={t("admin:runtime.resources.loadIntervals")}
+              detail={loadDetail}
               color="text-amber-700 dark:text-amber-400"
             />
           </dl>
@@ -143,6 +151,9 @@ export function RuntimeResourceSummary({ resources }: RuntimeResourceSummaryProp
                 value={formatUptime(process.uptime_seconds, locale)}
               />
             </dl>
+            <p className="mt-3 text-xs text-muted-foreground">
+              {t("admin:runtime.resources.processCpuNote")}
+            </p>
           </div>
         )}
       </div>
@@ -156,13 +167,33 @@ function ResourceMetric({
   value,
   detail,
   color,
+  percent,
 }: {
   icon: typeof Cpu;
   label: string;
   value: string;
   detail: string;
   color: string;
+  percent?: number | null;
 }) {
+  const tone = percent === null || percent === undefined
+    ? "default"
+    : percent >= 85
+      ? "danger"
+      : percent >= 70
+        ? "warning"
+        : "default";
+  const valueTone = tone === "danger"
+    ? "text-rose-700 dark:text-rose-400"
+    : tone === "warning"
+      ? "text-amber-700 dark:text-amber-400"
+      : "";
+  const barTone = tone === "danger"
+    ? "bg-rose-500"
+    : tone === "warning"
+      ? "bg-amber-500"
+      : "bg-primary";
+
   return (
     <div className="min-w-0 rounded-sm border border-border/70 bg-muted/20 p-4">
       <dt className="stat-label flex items-center gap-2 text-[11px]">
@@ -170,7 +201,24 @@ function ResourceMetric({
         {label}
       </dt>
       <dd className="mt-2 min-w-0">
-        <p className="break-words text-2xl font-bold leading-tight tabular-nums">{value}</p>
+        <p className={`break-words text-2xl font-bold leading-tight tabular-nums ${valueTone}`}>
+          {value}
+        </p>
+        {percent !== null && percent !== undefined && (
+          <div
+            role="progressbar"
+            aria-label={label}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(Math.min(100, Math.max(0, percent)))}
+            className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-muted"
+          >
+            <div
+              className={`h-full rounded-full transition-all ${barTone}`}
+              style={{ width: `${Math.min(100, Math.max(0, percent))}%` }}
+            />
+          </div>
+        )}
         <p className="mt-2 break-words text-xs text-muted-foreground">{detail}</p>
       </dd>
     </div>

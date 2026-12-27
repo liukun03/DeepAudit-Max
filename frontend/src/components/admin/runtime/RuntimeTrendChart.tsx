@@ -1,10 +1,10 @@
-import { useState } from "react";
 import { ChartNoAxesCombined } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import {
+  Bar,
   CartesianGrid,
+  ComposedChart,
   Line,
-  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -27,6 +27,8 @@ import { RuntimeWindowToggle } from "./RuntimeWindowToggle";
 
 interface RuntimeTrendChartProps {
   windows: Record<RuntimeWindow, RuntimeWindowPerformance>;
+  selectedWindow: RuntimeWindow;
+  onWindowChange: (window: RuntimeWindow) => void;
 }
 
 interface TrendPoint extends RuntimePerformanceBucket {
@@ -46,14 +48,17 @@ const series = [
   { key: "tokens_used", labelKey: "admin:runtime.trend.tokens", color: "hsl(var(--primary))" },
   { key: "tool_calls", labelKey: "admin:runtime.trend.toolCalls", color: "hsl(var(--secondary))" },
   { key: "completed_tasks", labelKey: "admin:runtime.trend.completed", color: "hsl(var(--success))" },
+  { key: "failed_tasks", labelKey: "admin:runtime.trend.failed", color: "hsl(var(--destructive))" },
+  { key: "cancelled_tasks", labelKey: "admin:runtime.trend.cancelled", color: "hsl(var(--warning))" },
 ] as const;
 
 export function RuntimeTrendChart({
   windows,
+  selectedWindow,
+  onWindowChange,
 }: RuntimeTrendChartProps) {
   const { t } = useTranslation();
   const locale = uiLocale();
-  const [selectedWindow, setSelectedWindow] = useState<RuntimeWindow>("24h");
   const { performance_trend: buckets } = windows[selectedWindow];
   const isSevenDayWindow = selectedWindow === "7d";
   const title = t(
@@ -99,18 +104,17 @@ export function RuntimeTrendChart({
           )}
           <RuntimeWindowToggle
             value={selectedWindow}
-            onChange={setSelectedWindow}
+            onChange={onWindowChange}
           />
         </div>
       </div>
       {hasActivity ? (
-        <div
-          role="img"
-          aria-label={title}
-          className="p-4 pt-5"
-        >
+        <div role="img" aria-label={title} className="p-4 pt-5">
+          <p className="mb-2 text-[11px] text-muted-foreground">
+            {t("admin:runtime.trend.axisHint")}
+          </p>
           <ResponsiveContainer width="100%" height={280}>
-            <LineChart data={points} margin={{ top: 8, right: 2, left: -6, bottom: 0 }}>
+            <ComposedChart data={points} margin={{ top: 8, right: 2, left: -6, bottom: 0 }}>
               <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="var(--cyber-border)" />
               <XAxis
                 dataKey="label"
@@ -136,6 +140,7 @@ export function RuntimeTrendChart({
                 fontSize={11}
                 tick={{ fontFamily: "monospace" }}
               />
+              <YAxis yAxisId="tasks" hide width={0} allowDecimals={false} domain={[0, "auto"]} />
               <Tooltip content={<TrendTooltip />} cursor={{ stroke: "var(--cyber-border)" }} />
               <Line
                 yAxisId="tokens"
@@ -157,17 +162,31 @@ export function RuntimeTrendChart({
                 activeDot={{ r: 4 }}
                 isAnimationActive={false}
               />
-              <Line
-                yAxisId="activity"
-                type="monotone"
+              <Bar
+                yAxisId="tasks"
+                stackId="tasks"
                 dataKey="completed_tasks"
-                stroke="hsl(var(--success))"
-                strokeWidth={2}
-                dot={false}
-                activeDot={{ r: 4 }}
+                fill="hsl(var(--success))"
+                fillOpacity={0.75}
                 isAnimationActive={false}
               />
-            </LineChart>
+              <Bar
+                yAxisId="tasks"
+                stackId="tasks"
+                dataKey="failed_tasks"
+                fill="hsl(var(--destructive))"
+                fillOpacity={0.75}
+                isAnimationActive={false}
+              />
+              <Bar
+                yAxisId="tasks"
+                stackId="tasks"
+                dataKey="cancelled_tasks"
+                fill="hsl(var(--warning))"
+                fillOpacity={0.75}
+                isAnimationActive={false}
+              />
+            </ComposedChart>
           </ResponsiveContainer>
         </div>
       ) : (

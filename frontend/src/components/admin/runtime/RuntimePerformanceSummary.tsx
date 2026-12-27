@@ -1,16 +1,15 @@
-import { useState } from "react";
 import {
   BarChart3,
-  CircleCheck,
   Clock3,
   Coins,
   Gauge,
-  ListTree,
+  Hash,
   Timer,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { Badge } from "@/components/ui/badge";
 import { uiLocale } from "@/i18n";
 import type {
   RuntimeWindow,
@@ -28,16 +27,19 @@ interface RuntimePerformanceSummaryProps {
   activeTaskCount: number;
   queuedTaskCount: number;
   windows: Record<RuntimeWindow, RuntimeWindowPerformance>;
+  selectedWindow: RuntimeWindow;
+  onWindowChange: (window: RuntimeWindow) => void;
 }
 
 export function RuntimePerformanceSummary({
   activeTaskCount,
   queuedTaskCount,
   windows,
+  selectedWindow,
+  onWindowChange,
 }: RuntimePerformanceSummaryProps) {
   const { t } = useTranslation();
   const locale = uiLocale();
-  const [selectedWindow, setSelectedWindow] = useState<RuntimeWindow>("24h");
   const { performance } = windows[selectedWindow];
   const exchangeRate = new Intl.NumberFormat(locale, {
     minimumFractionDigits: 2,
@@ -45,14 +47,28 @@ export function RuntimePerformanceSummary({
   }).format(performance.usd_to_cny_rate);
   const isSevenDayWindow = selectedWindow === "7d";
   const outputTokensPerSecond = performance.output_tokens_per_minute / 60;
+  const hasCostData = performance.costed_tasks > 0;
+  const costDetail = hasCostData
+    ? performance.costed_tasks < performance.total_tasks
+      ? t("admin:runtime.performance.costCoverage", {
+        costed: formatNumber(performance.costed_tasks, locale),
+        total: formatNumber(performance.total_tasks, locale),
+        rate: exchangeRate,
+      })
+      : t("admin:runtime.performance.conversionRate", { rate: exchangeRate })
+    : t("admin:runtime.performance.noCostData");
+  const avgDurationDetail = performance.avg_active_duration_ms !== null
+    ? t("admin:runtime.performance.avgDurationSamples", {
+      samples: formatNumber(performance.duration_sample_count, locale),
+      total: formatNumber(performance.total_tasks, locale),
+    })
+    : undefined;
+  const toolLatencyDetail = performance.avg_tool_duration_ms !== null
+    ? t("admin:runtime.performance.toolLatencySamples", {
+      samples: formatNumber(performance.tool_latency_samples, locale),
+    })
+    : undefined;
   const metrics: Metric[] = [
-    {
-      label: t("admin:runtime.performance.currentTasks"),
-      value: formatNumber(activeTaskCount, locale),
-      detail: `${t("admin:runtime.performance.queued")} ${formatNumber(queuedTaskCount, locale)}`,
-      icon: ListTree,
-      color: "text-sky-600 dark:text-sky-400",
-    },
     {
       label: t(
         isSevenDayWindow
@@ -64,22 +80,28 @@ export function RuntimePerformanceSummary({
         completed: formatNumber(performance.completed_tasks, locale),
         failed: formatNumber(performance.failed_tasks, locale),
         cancelled: formatNumber(performance.cancelled_tasks, locale),
+        rate: formatNumber(performance.success_rate, locale, 1),
       }),
       icon: BarChart3,
       color: "text-violet-700 dark:text-violet-400",
     },
     {
-      label: t("admin:runtime.performance.completed"),
-      value: formatNumber(performance.completed_tasks, locale),
-      detail: t("admin:runtime.performance.successRate", {
-        rate: formatNumber(performance.success_rate, locale, 1),
+      label: t("admin:runtime.performance.tokensUsed"),
+      value: formatTokenCount(performance.tokens_used, locale),
+      valueTitle: `${formatNumber(performance.tokens_used, locale)} ${t("common:tokenUnit")}`,
+      detail: t("admin:runtime.performance.tokensCompletion", {
+        output: formatTokenCount(performance.tokens_completion, locale),
       }),
-      icon: CircleCheck,
-      color: "text-emerald-700 dark:text-emerald-400",
+      detailTitle: t("admin:runtime.performance.tokensCompletion", {
+        output: formatNumber(performance.tokens_completion, locale),
+      }),
+      icon: Hash,
+      color: "text-sky-600 dark:text-sky-400",
     },
     {
       label: t("admin:runtime.performance.avgDuration"),
       value: formatDurationMs(performance.avg_active_duration_ms, locale),
+      detail: avgDurationDetail,
       icon: Timer,
       color: "text-amber-700 dark:text-amber-400",
     },
@@ -104,8 +126,10 @@ export function RuntimePerformanceSummary({
     },
     {
       label: t("admin:runtime.performance.estimatedCost"),
-      value: formatCny(performance.estimated_cost_cny, locale),
-      detail: t("admin:runtime.performance.conversionRate", { rate: exchangeRate }),
+      value: hasCostData
+        ? formatCny(performance.estimated_cost_cny, locale)
+        : t("admin:runtime.performance.noValue"),
+      detail: costDetail,
       icon: Coins,
       color: "text-rose-700 dark:text-rose-400",
     },
@@ -118,6 +142,7 @@ export function RuntimePerformanceSummary({
     {
       label: t("admin:runtime.performance.toolLatency"),
       value: formatMilliseconds(performance.avg_tool_duration_ms, locale),
+      detail: toolLatencyDetail,
       icon: Clock3,
       color: "text-fuchsia-700 dark:text-fuchsia-400",
     },
@@ -134,10 +159,16 @@ export function RuntimePerformanceSummary({
               : "admin:runtime.performance.title24h",
           )}
         </h2>
+        <Badge className={activeTaskCount > 0 ? "cyber-badge-info" : "cyber-badge-muted"}>
+          {t("admin:runtime.performance.liveTasks", {
+            active: formatNumber(activeTaskCount, locale),
+            queued: formatNumber(queuedTaskCount, locale),
+          })}
+        </Badge>
         <div className="ml-auto">
           <RuntimeWindowToggle
             value={selectedWindow}
-            onChange={setSelectedWindow}
+            onChange={onWindowChange}
           />
         </div>
       </div>
