@@ -22,6 +22,7 @@ export default {
   "apiError": "API error",
   "apiRequestError": "API request error: {{method}} {{url}}",
   "apiRequestFailed": "API request failed: {{method}} {{url}} ({{status}})",
+  "auditConfig": "Audit Rules & Prompts",
   "auditProgress": "Audit progress",
   "auditRules": "Audit Rules",
   "auditTasks": "Audit Tasks",

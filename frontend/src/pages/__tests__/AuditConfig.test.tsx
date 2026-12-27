@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { api } from "@/shared/config/database";
 import { apiClient } from "@/shared/api/serverClient";
-import PromptManager from "../PromptManager";
+import AuditConfig from "../AuditConfig";
 
 const auth = { isAdmin: false, user: { is_superuser: false } };
 vi.mock("@/shared/context/AuthContext", () => ({ useAuth: () => auth }));
@@ -77,7 +77,11 @@ it("loads model configs, defaults to the default profile, and tests with the sel
   });
   const user = userEvent.setup();
 
-  render(<MemoryRouter><PromptManager /></MemoryRouter>);
+  render(
+    <MemoryRouter initialEntries={["/prompts"]}>
+      <AuditConfig />
+    </MemoryRouter>,
+  );
   await screen.findByText("Baseline");
   await user.click(screen.getByRole("button", { name: "Test" }));
 
@@ -108,7 +112,11 @@ it("keeps default model fallback when no enabled model configs are available", a
   });
   const user = userEvent.setup();
 
-  render(<MemoryRouter><PromptManager /></MemoryRouter>);
+  render(
+    <MemoryRouter initialEntries={["/prompts"]}>
+      <AuditConfig />
+    </MemoryRouter>,
+  );
   await screen.findByText("Baseline");
   await user.click(screen.getByRole("button", { name: "Test" }));
 
@@ -126,7 +134,7 @@ it("keeps default model fallback when no enabled model configs are available", a
 it("shows a return link only when opened from instant analysis", async () => {
   const { unmount } = render(
     <MemoryRouter initialEntries={["/prompts"]}>
-      <PromptManager />
+      <AuditConfig />
     </MemoryRouter>,
   );
   await screen.findByText("Baseline");
@@ -135,9 +143,49 @@ it("shows a return link only when opened from instant analysis", async () => {
   unmount();
   render(
     <MemoryRouter initialEntries={["/prompts?returnTo=instant-analysis"]}>
-      <PromptManager />
+      <AuditConfig />
     </MemoryRouter>,
   );
   expect(await screen.findByRole("link", { name: "Back to instant analysis" }))
     .toHaveAttribute("href", "/instant-analysis");
+});
+
+it("shows rule sets and prompt templates under one page and switches tabs by path", async () => {
+  const ruleSet = {
+    id: "rule-set-1",
+    name: "OWASP Core",
+    description: "Core security rules",
+    language: "all",
+    rule_type: "security",
+    severity_weights: {},
+    is_default: false,
+    is_system: true,
+    is_active: true,
+    sort_order: 0,
+    rules: [],
+    rules_count: 3,
+    enabled_rules_count: 2,
+  };
+  const get = vi.spyOn(apiClient, "get").mockImplementation(async (url: string) => {
+    if (url.startsWith("/rules")) return { data: { items: [ruleSet], total: 1 } };
+    return { data: { items: [template], total: 1 } };
+  });
+  const user = userEvent.setup();
+
+  render(
+    <MemoryRouter initialEntries={["/audit-rules"]}>
+      <AuditConfig />
+    </MemoryRouter>,
+  );
+
+  expect(await screen.findByText("OWASP Core")).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Rule sets" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByText("Baseline")).toBeNull();
+
+  await user.click(screen.getByRole("tab", { name: "Prompt templates" }));
+
+  expect(await screen.findByText("Baseline")).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Prompt templates" })).toHaveAttribute("aria-selected", "true");
+  expect(screen.queryByText("OWASP Core")).toBeNull();
+  expect(get).toHaveBeenCalledWith("/prompts");
 });

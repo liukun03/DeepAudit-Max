@@ -22,6 +22,7 @@ export default {
   "apiError": "API错误",
   "apiRequestError": "API请求异常: {{method}} {{url}}",
   "apiRequestFailed": "API请求失败: {{method}} {{url}} ({{status}})",
+  "auditConfig": "审计规则与提示词",
   "auditProgress": "审计进度",
   "auditRules": "审计规则",
   "auditTasks": "审计任务",

@@ -1,6 +1,6 @@
 /**
- * Prompt Template Manager Page
- * Cyberpunk Terminal Aesthetic
+ * Prompt Templates Panel
+ * Rendered inside the merged Audit Config page.
  */
 
 import { useTranslation } from "react-i18next";
@@ -50,7 +50,7 @@ import {
 } from '@/shared/api/prompts';
 import { api } from '@/shared/config/database';
 import type { LLMConfigProfile } from '@/shared/api/llmConfig';
-import { TEST_CODE_SAMPLES, TEMPLATE_TEST_CODES } from './prompt-manager/testCodeSamples';
+import { TEST_CODE_SAMPLES, TEMPLATE_TEST_CODES } from './testCodeSamples';
 
 const TEMPLATE_TYPES = [
   { value: 'system', get label() { return i18n.t("rulesPrompts:systemPrompt"); } },
@@ -67,7 +67,7 @@ const getTemplateIcon = (type: string) => {
   }
 };
 
-export default function PromptManager() {
+export default function PromptsPanel() {
   const { t: translate } = useTranslation();
   const [searchParams] = useSearchParams();
   const { isAdmin } = useAuth();
@@ -241,7 +241,7 @@ export default function PromptManager() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen cyber-bg-elevated">
+      <div className="flex items-center justify-center py-16">
         <div className="text-center space-y-4">
           <div className="loading-spinner mx-auto" />
           <p className="text-muted-foreground font-mono text-sm uppercase tracking-wider">{translate("common:loading")}</p>
@@ -278,34 +278,20 @@ export default function PromptManager() {
   ];
 
   return (
-    <div className="relative min-h-screen p-4 font-mono cyber-bg-elevated sm:p-6">
-      {/* Grid background */}
-      <div className="absolute inset-0 cyber-grid-subtle pointer-events-none" />
-
-      <div className="relative z-10 mx-auto w-full max-w-[1600px] space-y-4">
-        <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0 max-md:pl-12">
-            {shouldReturnToInstantAnalysis && (
-              <Link
-                to="/instant-analysis"
-                className="mb-2 inline-flex items-center gap-1.5 rounded-sm px-1 py-0.5 text-xs font-semibold text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                {translate("common:backToInstantAnalysis")}
-              </Link>
-            )}
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-primary/30 bg-primary/10 text-primary">
-                <Terminal className="h-4 w-4" />
-              </span>
-              <h1 className="break-words text-xl font-bold uppercase tracking-wider text-foreground sm:text-2xl">
-                {translate("rulesPrompts:promptTemplates")}
-              </h1>
-            </div>
-            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-              {translate("rulesPrompts:promptManagerDescription")}
-            </p>
-          </div>
+    <div className="space-y-4">
+        {shouldReturnToInstantAnalysis && (
+          <Link
+            to="/instant-analysis"
+            className="inline-flex items-center gap-1.5 rounded-sm px-1 py-0.5 text-xs font-semibold text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            {translate("common:backToInstantAnalysis")}
+          </Link>
+        )}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
+            {translate("rulesPrompts:promptManagerDescription")}
+          </p>
           <Button
             onClick={() => { resetForm(); setShowCreateDialog(true); }}
             className="cyber-btn-primary h-10 w-full shrink-0 sm:h-9 sm:w-auto"
@@ -313,7 +299,7 @@ export default function PromptManager() {
             <Plus className="mr-2 h-4 w-4" />
             {translate("rulesPrompts:newTemplate")}
           </Button>
-        </header>
+        </div>
 
         <div className="cyber-card grid grid-cols-2 gap-px overflow-hidden bg-border sm:grid-cols-4">
           {templateStats.map(stat => {
@@ -464,7 +450,6 @@ export default function PromptManager() {
             })
           )}
         </div>
-      </div>
 
       {/* Create/Edit Dialog */}
       <Dialog open={showCreateDialog || showEditDialog} onOpenChange={(open) => { if (!open) { setShowCreateDialog(false); setShowEditDialog(false); } }}>

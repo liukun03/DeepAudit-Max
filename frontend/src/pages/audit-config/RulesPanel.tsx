@@ -1,6 +1,6 @@
 /**
- * Audit Rules Management Page
- * Cyberpunk Terminal Aesthetic
+ * Audit Rules Panel
+ * Rendered inside the merged Audit Config page.
  */
 
 import { useTranslation } from "react-i18next";
@@ -82,7 +82,7 @@ const RULE_TYPES = [
   { value: 'custom', get label() { return i18n.t("rulesPrompts:customRules"); } },
 ];
 
-export default function AuditRules() {
+export default function RulesPanel() {
   const { t: translate } = useTranslation();
   const { isAdmin } = useAuth();
   const [ruleSets, setRuleSets] = useState<AuditRuleSet[]>([]);
@@ -239,7 +239,7 @@ export default function AuditRules() {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-screen cyber-bg-elevated">
+      <div className="flex items-center justify-center py-16">
         <div className="text-center space-y-4">
           <div className="loading-spinner mx-auto" />
           <p className="text-muted-foreground font-mono text-sm uppercase tracking-wider">{translate("common:loading")}</p>
@@ -276,25 +276,11 @@ export default function AuditRules() {
   ];
 
   return (
-    <div className="relative min-h-screen p-4 font-mono cyber-bg-elevated sm:p-6">
-      {/* Grid background */}
-      <div className="absolute inset-0 cyber-grid-subtle pointer-events-none" />
-
-      <div className="relative z-10 mx-auto w-full max-w-[1600px] space-y-4">
-        <header className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-          <div className="min-w-0 max-md:pl-12">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-primary/30 bg-primary/10 text-primary">
-                <Shield className="h-4 w-4" />
-              </span>
-              <h1 className="break-words text-xl font-bold uppercase tracking-wider text-foreground sm:text-2xl">
-                {translate("rulesPrompts:auditRuleManagement")}
-              </h1>
-            </div>
-            <p className="mt-2 max-w-2xl text-sm leading-relaxed text-muted-foreground">
-              {translate("rulesPrompts:auditRulesDescription")}
-            </p>
-          </div>
+    <div className="space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="max-w-2xl text-sm leading-relaxed text-muted-foreground">
+            {translate("rulesPrompts:auditRulesDescription")}
+          </p>
           <div className="grid w-full shrink-0 grid-cols-2 gap-2 sm:flex sm:w-auto">
             <Button variant="outline" onClick={() => setShowImportDialog(true)} className="cyber-btn-outline h-10 w-full sm:h-9 sm:w-auto">
               <Upload className="mr-2 h-4 w-4" />
@@ -305,7 +291,7 @@ export default function AuditRules() {
               {translate("rulesPrompts:newRuleSet")}
             </Button>
           </div>
-        </header>
+        </div>
 
         <div className="cyber-card grid grid-cols-2 gap-px overflow-hidden bg-border sm:grid-cols-4">
           {ruleSetStats.map(stat => {
@@ -553,7 +539,6 @@ export default function AuditRules() {
             })
           )}
         </div>
-      </div>
 
       {/* Create Rule Set Dialog */}
       <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>

@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import i18n from "@/i18n";
 import InstantAnalysis from "@/pages/InstantAnalysis";
-import PromptManager from "@/pages/PromptManager";
+import AuditConfig from "@/pages/AuditConfig";
 import { apiClient } from "@/shared/api/serverClient";
 import { api } from "@/shared/config/database";
 import type { InstantAnalysis as InstantAnalysisRecord } from "@/shared/types";
@@ -47,7 +47,7 @@ function renderInstantAnalysisPage() {
     <MemoryRouter initialEntries={["/instant-analysis"]}>
       <Routes>
         <Route path="/instant-analysis" element={<InstantAnalysis />} />
-        <Route path="/prompts" element={<PromptManager />} />
+        <Route path="/prompts" element={<AuditConfig />} />
       </Routes>
     </MemoryRouter>,
   );

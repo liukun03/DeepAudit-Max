@@ -4,8 +4,8 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { apiClient } from "@/shared/api/serverClient";
-import AuditRules from "../AuditRules";
-import PromptManager from "../PromptManager";
+import AuditConfig from "../AuditConfig";
+import RulesPanel from "../audit-config/RulesPanel";
 
 const auth = { isAdmin: false, user: { is_superuser: true } };
 vi.mock("@/shared/context/AuthContext", () => ({ useAuth: () => auth }));
@@ -21,7 +21,7 @@ it.each([true, false])("uses isAdmin=%s to protect system rule switches", async 
     rules: [{ id: "rule", rule_code: "R1", category: "security", name: "Example rule", severity: "medium", enabled: true }],
   };
   vi.spyOn(apiClient, "get").mockResolvedValue({ data: { items: [ruleSet], total: 1 } });
-  render(<AuditRules />);
+  render(<RulesPanel />);
   await userEvent.click(await screen.findByText("Shared rules"));
   const toggle = screen.getByRole("switch", { name: "Example rule" });
   if (isAdmin) expect(toggle).toBeEnabled();
@@ -35,7 +35,7 @@ it.each([true, false])("restricts changing system template status and defaults (
   vi.spyOn(apiClient, "get").mockResolvedValue({ data: { items: [template], total: 1 } });
   const put = vi.spyOn(apiClient, "put").mockResolvedValue({ data: template });
   const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: {} });
-  render(<MemoryRouter><PromptManager /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={["/prompts"]}><AuditConfig /></MemoryRouter>);
   await screen.findByText("Baseline");
   if (isAdmin) {
     await userEvent.click(screen.getByRole("switch", { name: /Enable template/ }));
