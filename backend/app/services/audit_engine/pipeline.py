@@ -6,9 +6,8 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, DirectoryPath, Field, field_validator
-
 from app.services.llm import LLMService
+from pydantic import BaseModel, ConfigDict, DirectoryPath, Field, field_validator
 
 from .blackboard import AuditSlice, CandidateFinding, SastSignal
 from .runtime import TaskEventBus

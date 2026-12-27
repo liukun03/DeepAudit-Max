@@ -1636,8 +1636,6 @@ async def test_same_file_critics_serialize_with_fresh_verdicts_and_preserve_part
     assert result.usage.cost_usd == pytest.approx(0.03)
 
 
-
-
 async def test_profile_iteration_budgets_and_role_model_routing(tmp_path):
     small_p2 = AuditSlice(
         slice_id="small",

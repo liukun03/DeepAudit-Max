@@ -12,9 +12,6 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import delete, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import is_queue_execution_mode
 from app.core.encryption import decrypt_sensitive_data
 from app.models.agent_task import (
@@ -39,6 +36,8 @@ from app.services.realtime import TaskEventPublisher, get_broker
 from app.utils.file_extensions import get_language_from_path, is_text_file
 from app.utils.file_path_filters import should_exclude
 from app.utils.repo_utils import repository_token
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from .agents.orchestrator import TaskCompleteEvent
 from .persistence import (

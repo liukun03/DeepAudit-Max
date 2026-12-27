@@ -1001,10 +1001,7 @@ async def list_agent_report_jobs(
             .limit(100)
         )
     ).all()
-    return [
-        _serialize_report_job(job, name or job.task_id[:8])
-        for job, name in rows
-    ]
+    return [_serialize_report_job(job, name or job.task_id[:8]) for job, name in rows]
 
 
 @router.get("/report-jobs/{job_id}/download")
@@ -1250,7 +1247,9 @@ async def get_agent_finding(
     return _serialize_finding(finding)
 
 
-@router.post("/{task_id}/findings/{finding_id}/translate", response_model=FindingTranslationResponse)
+@router.post(
+    "/{task_id}/findings/{finding_id}/translate", response_model=FindingTranslationResponse
+)
 async def translate_agent_finding(
     task_id: str,
     finding_id: str,

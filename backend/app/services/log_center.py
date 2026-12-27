@@ -8,14 +8,13 @@ import time
 import traceback
 from typing import Any
 
-from fastapi import Request
-from sqlalchemy.ext.asyncio import AsyncSession
-from starlette.middleware.base import BaseHTTPMiddleware
-
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal
 from app.models.log_entry import LogEntry
 from app.models.user import User
+from fastapi import Request
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.middleware.base import BaseHTTPMiddleware
 
 logger = logging.getLogger(__name__)
 

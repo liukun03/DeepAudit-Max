@@ -8,9 +8,6 @@ from datetime import UTC, datetime, timedelta
 import httpx
 import pytest
 import sqlalchemy as sa
-from fastapi import FastAPI, HTTPException, Request
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 from app.db.base import Base
 from app.models.log_entry import LogEntry
 from app.models.user import User
@@ -23,6 +20,8 @@ from app.services.log_center import (
     reset_log_write_breaker,
     resource_for_route,
 )
+from fastapi import FastAPI, HTTPException, Request
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
 @pytest.fixture
@@ -442,13 +441,10 @@ async def test_system_settings_expose_log_controls_and_record_config_changes(log
     assert updated.json()["logModelCallsEnabled"] is True
     assert updated.json()["logRetentionDays"] == 14
 
-    rejected = await logs_client.put(
-        "/config/system-settings", json={"logRetentionDays": 99999}
-    )
+    rejected = await logs_client.put("/config/system-settings", json={"logRetentionDays": 99999})
     assert rejected.status_code == 400
     current = (await logs_client.get("/config/system-settings")).json()
     assert current["logRetentionDays"] == 14
-
 
 
 async def test_middleware_merges_request_log_detail(log_sessions, monkeypatch):

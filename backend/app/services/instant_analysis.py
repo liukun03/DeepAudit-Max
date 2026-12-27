@@ -10,15 +10,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.db.session import AsyncSessionLocal
 from app.models.analysis import InstantAnalysis
 from app.services.llm.config_profiles import resolve_llm_config
 from app.services.llm.service import LLMService
 from app.services.log_center import record_log
 from app.services.system_settings import get_instant_analysis_max_concurrent_per_profile
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -102,9 +101,7 @@ async def mark_analyzing(session_factory, payload: InstantAnalysisPayload) -> bo
         record.status = "analyzing"
         record.started_at = datetime.now(UTC)
         record.error_message = None
-        await _record_instant_event(
-            record, "instant_analysis.started", db=db, commit=False
-        )
+        await _record_instant_event(record, "instant_analysis.started", db=db, commit=False)
         await db.commit()
         return True
 

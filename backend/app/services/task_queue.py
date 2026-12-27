@@ -11,14 +11,13 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from sqlalchemy import func, select, update
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.models.agent_task import AgentTask, AgentTaskRun, AgentTaskStatus
 from app.models.analysis import InstantAnalysis
 from app.models.task_job import TaskJob, TaskJobKind, TaskJobStatus
 from app.services.system_settings import get_instant_analysis_max_concurrent_per_profile
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 

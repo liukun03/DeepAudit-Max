@@ -541,11 +541,10 @@ async def ensure_admin(db: AsyncSession) -> None:
             password = secret.get_secret_value()
             if len(password.strip()) < 12 or len(password.encode("utf-8")) > 72:
                 raise RuntimeError("管理员初始密码至少需要 12 个字符，且不能超过 72 个 UTF-8 字节")
-            if (
-                await db.scalar(select(User.id).where(User.email == normalized_email))
-                is not None
-            ):
-                raise RuntimeError("管理员初始化邮箱已被占用，请为 BOOTSTRAP_ADMIN_EMAIL 选择新邮箱")
+            if await db.scalar(select(User.id).where(User.email == normalized_email)) is not None:
+                raise RuntimeError(
+                    "管理员初始化邮箱已被占用，请为 BOOTSTRAP_ADMIN_EMAIL 选择新邮箱"
+                )
         else:
             username = DEFAULT_ADMIN_USERNAME
             normalized_email = None

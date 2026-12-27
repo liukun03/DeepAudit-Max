@@ -3,7 +3,6 @@
 import json
 
 import pytest
-
 from app.core import security
 from app.core.security import create_access_token
 from app.models import AgentTask, InstantAnalysis, Project, SystemSetting, User
@@ -781,9 +780,7 @@ def test_enabled_engine_normalizer_orders_and_deduplicates():
     ]
 
 
-async def test_tasks_can_only_use_enabled_analysis_engines(
-    rbac_client, rbac_sessions, monkeypatch
-):
+async def test_tasks_can_only_use_enabled_analysis_engines(rbac_client, rbac_sessions, monkeypatch):
     from app.api.v1.endpoints import agent_tasks
 
     async with rbac_sessions() as db:
@@ -796,9 +793,7 @@ async def test_tasks_can_only_use_enabled_analysis_engines(
     monkeypatch.setattr(agent_tasks, "_execute_agent_task", fake_execute)
 
     async def create_task(**extra):
-        return await rbac_client.post(
-            "/agent-tasks/", json={"project_id": "engine-repo", **extra}
-        )
+        return await rbac_client.post("/agent-tasks/", json={"project_id": "engine-repo", **extra})
 
     standard = await create_task(engine_mode="standard")
     assert standard.status_code == 200, standard.text

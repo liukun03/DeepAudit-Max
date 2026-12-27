@@ -8,7 +8,6 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-
 from app.core import security
 from app.models import (
     AgentEvent,

@@ -942,7 +942,9 @@ class AgentReportJob(Base):
     format = Column(String(16), nullable=False)
     locale = Column(String(16), nullable=False, default="en-US", server_default="en-US")
     options = Column(JSON, nullable=False, default=dict)
-    status = Column(String(20), nullable=False, default="queued", server_default="queued", index=True)
+    status = Column(
+        String(20), nullable=False, default="queued", server_default="queued", index=True
+    )
     progress_current = Column(Integer, nullable=False, default=0, server_default="0")
     progress_total = Column(Integer, nullable=False, default=0, server_default="0")
     content = Column(LargeBinary, nullable=True)

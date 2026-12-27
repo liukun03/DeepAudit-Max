@@ -15,13 +15,12 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import Literal
 
-from docker.errors import DockerException
-
 from app.core.config import settings
 from app.services.llm import LLMService
 from app.services.llm.types import FatalLLMError
 from app.services.log_center import record_sandbox_log
 from app.utils.async_utils import prepare_in_thread
+from docker.errors import DockerException
 
 from ..blackboard import AuditBlackboard, AuditSlice, CustomTaintSpec, HardGateValidator, SastSignal
 from ..blackboard.artifacts import MAX_INLINE_CHARS, MAX_INLINE_LINES

@@ -6,10 +6,9 @@ import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete
-
 from app.models.log_entry import LogEntry
 from app.services.system_settings import get_log_retention_days
+from sqlalchemy import delete
 
 logger = logging.getLogger(__name__)
 

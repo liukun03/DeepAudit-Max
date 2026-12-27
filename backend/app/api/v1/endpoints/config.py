@@ -321,9 +321,7 @@ class SystemSettingsUpdate(BaseModel):
     )
     findingTranslationEnabled: bool | None = Field(
         None,
-        validation_alias=AliasChoices(
-            "findingTranslationEnabled", "finding_translation_enabled"
-        ),
+        validation_alias=AliasChoices("findingTranslationEnabled", "finding_translation_enabled"),
     )
     findingTranslationLlmConfigId: Any = Field(
         None,
@@ -333,9 +331,7 @@ class SystemSettingsUpdate(BaseModel):
     )
     logModelCallsEnabled: bool | None = Field(
         None,
-        validation_alias=AliasChoices(
-            "logModelCallsEnabled", "log_model_calls_enabled"
-        ),
+        validation_alias=AliasChoices("logModelCallsEnabled", "log_model_calls_enabled"),
     )
     logRetentionDays: Any = Field(
         None,

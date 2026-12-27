@@ -4,7 +4,6 @@ import asyncio
 import json
 
 import pytest
-
 from app.api.v1.endpoints import agent_tasks
 from app.core.security import create_access_token
 from app.models import AgentFinding, AgentTask, LLMConfigProfile, Project
@@ -84,7 +83,9 @@ def fake_llm(monkeypatch):
         async def chat_completion(self, messages, **kwargs):
             del kwargs
             calls[-1]["messages"] = messages
-            source = json.loads(messages[1]["content"].split("<finding_json>")[1].split("</finding_json>")[0])
+            source = json.loads(
+                messages[1]["content"].split("<finding_json>")[1].split("</finding_json>")[0]
+            )
             translated = {}
             for key, value in source.items():
                 if isinstance(value, str):

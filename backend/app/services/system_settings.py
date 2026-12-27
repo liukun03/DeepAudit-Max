@@ -4,14 +4,13 @@ import json
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.core.config import settings
 from app.models.system_setting import SystemSetting
 from app.services.llm.types import (
     set_runtime_allowed_endpoints,
     validate_model_allowlist_endpoint,
 )
+from sqlalchemy.ext.asyncio import AsyncSession
 
 PUBLIC_REGISTRATION_ENABLED_KEY = "public_registration_enabled"
 REGISTRATION_APPROVAL_REQUIRED_KEY = "registration_approval_required"
@@ -172,10 +171,7 @@ def normalize_finding_translation_llm_config_id(value: object) -> str:
 
 
 def normalize_enabled_engines(entries: Iterable[object]) -> list[str]:
-    if (
-        isinstance(entries, (str, bytes, Mapping))
-        or not isinstance(entries, Iterable)
-    ):
+    if isinstance(entries, (str, bytes, Mapping)) or not isinstance(entries, Iterable):
         raise ValueError("分析引擎配置必须是列表")
     selected: set[str] = set()
     for raw in entries:
@@ -438,9 +434,7 @@ async def set_system_settings(
         normalize_enabled_engines(enabled_engines) if enabled_engines is not None else None
     )
     normalized_log_retention_days = (
-        normalize_log_retention_days(log_retention_days)
-        if log_retention_days is not None
-        else None
+        normalize_log_retention_days(log_retention_days) if log_retention_days is not None else None
     )
     normalized_translation_config_id = (
         normalize_finding_translation_llm_config_id(finding_translation_llm_config_id)

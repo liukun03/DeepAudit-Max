@@ -11,10 +11,6 @@ from uuid import uuid4
 
 import httpx
 import pytest
-from fastapi import FastAPI
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-
 from app.api import deps
 from app.api.v1.endpoints import agent_tasks
 from app.db.base import Base
@@ -61,6 +57,9 @@ from app.services.audit_engine.pipeline import (
     AuditUsage,
 )
 from app.services.audit_engine.runtime import RuntimeEvent, TaskEventBus
+from fastapi import FastAPI
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 
 @pytest.fixture
@@ -142,11 +141,7 @@ async def test_v2_task_crud_start_cancel_delete_and_authz(api_env):
     client = api_env["client"]
     project = api_env["project"]
     async with api_env["session_factory"]() as db:
-        db.add(
-            SystemSetting(
-                key="enabled_engines", value=json.dumps(["standard", "deep_joern"])
-            )
-        )
+        db.add(SystemSetting(key="enabled_engines", value=json.dumps(["standard", "deep_joern"])))
         await db.commit()
 
     resp = await client.post(
@@ -1809,9 +1804,8 @@ async def test_worker_resumes_pipeline_once_and_materializes_each_write(
 async def test_running_sibling_and_ordered_blackboard_deltas_restore_at_historical_checkpoints(
     api_env, tmp_path
 ):
-    from test_pipeline import ScriptedLLM, submit, tool
-
     from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
+    from test_pipeline import ScriptedLLM, submit, tool
 
     client, factory = api_env["client"], api_env["session_factory"]
     task_id = (

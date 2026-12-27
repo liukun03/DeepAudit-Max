@@ -15,11 +15,10 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from jinja2 import Template
-from markupsafe import Markup
-
 from app.services.report_locale import ReportLocale
 from app.services.task_markdown_report import build_task_markdown_report
+from jinja2 import Template
+from markupsafe import Markup
 
 logger = logging.getLogger(__name__)
 

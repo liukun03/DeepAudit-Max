@@ -8,13 +8,10 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-import httpx
-import pytest
-from fastapi import FastAPI
-from sqlalchemy import func, select, update
-
 import app.services.task_queue as task_queue_module
 import app.worker as worker_module
+import httpx
+import pytest
 from app.api import deps
 from app.api.v1.endpoints import agent_tasks, projects, scan
 from app.core.encryption import encrypt_sensitive_data
@@ -45,6 +42,8 @@ from app.services.task_queue import (
     recover_expired_jobs,
     renew_lease,
 )
+from fastapi import FastAPI
+from sqlalchemy import func, select, update
 
 
 @pytest.fixture(autouse=True)

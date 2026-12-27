@@ -40,7 +40,10 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _validate_password(password: str) -> str:
-    if len(password.strip()) < MIN_PASSWORD_LENGTH or len(password.encode("utf-8")) > MAX_PASSWORD_BYTES:
+    if (
+        len(password.strip()) < MIN_PASSWORD_LENGTH
+        or len(password.encode("utf-8")) > MAX_PASSWORD_BYTES
+    ):
         raise ValueError(
             f"密码至少需要 {MIN_PASSWORD_LENGTH} 个非空白字符，且不能超过 {MAX_PASSWORD_BYTES} 个 UTF-8 字节"
         )

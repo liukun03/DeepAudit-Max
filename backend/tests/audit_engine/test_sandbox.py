@@ -561,12 +561,12 @@ async def test_docker_background_children_survive_exec_and_can_be_stopped(runnin
         "/bin/sh",
         "-c",
         (
-            'set -eu\n'
+            "set -eu\n"
             'log="$1"; pidfile="$2"; shift 2\n'
             'mkdir -p "$(dirname "$log")" "$(dirname "$pidfile")"\n'
             'rm -f "$pidfile"\n'
             '"$@" >>"$log" 2>&1 &\n'
-            'pid=$!\n'
+            "pid=$!\n"
             'printf "%s\\n" "$pid" >"$pidfile"\n'
             'printf "%s\\n" "$pid"\n'
         ),

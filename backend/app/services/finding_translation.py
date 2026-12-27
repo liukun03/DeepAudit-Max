@@ -279,7 +279,9 @@ def merge_translation(source: dict[str, Any], output: dict[str, Any]) -> dict[st
         elif key == "poc_steps" and isinstance(value, list):
             translated_steps = translated if isinstance(translated, list) else []
             content[key] = [
-                _translated_text(step, translated_steps[index] if index < len(translated_steps) else None)
+                _translated_text(
+                    step, translated_steps[index] if index < len(translated_steps) else None
+                )
                 for index, step in enumerate(value)
             ]
         elif key in {"evidence_chain", "counter_evidence"} and isinstance(value, list):
@@ -306,7 +308,9 @@ def merge_translation(source: dict[str, Any], output: dict[str, Any]) -> dict[st
     return content
 
 
-async def translate_finding_fields(source: dict[str, Any], llm_service: LLMService) -> dict[str, Any]:
+async def translate_finding_fields(
+    source: dict[str, Any], llm_service: LLMService
+) -> dict[str, Any]:
     messages = [
         {"role": "system", "content": SYSTEM_PROMPT},
         {

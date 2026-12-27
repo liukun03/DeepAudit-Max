@@ -1160,7 +1160,9 @@ Please analyze the following code:
                 max_tokens=self.config.output_token_limit(),
             )
 
-            response = await self._complete_with_log(adapter, request, "model.analyze_custom_prompt")
+            response = await self._complete_with_log(
+                adapter, request, "model.analyze_custom_prompt"
+            )
             if response.finish_reason == "length":
                 raise OutputLimitError(
                     f"模型达到输出上限 ({request.max_tokens} tokens)，未完成分析"
@@ -1214,10 +1216,9 @@ Please analyze the following code:
         rules = None
 
         if db_session:
+            from app.models.prompt_template import PromptTemplate
             from sqlalchemy.future import select
             from sqlalchemy.orm import selectinload
-
-            from app.models.prompt_template import PromptTemplate
 
             # 获取提示词模板
             if prompt_template_id:

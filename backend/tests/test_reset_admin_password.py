@@ -1,14 +1,13 @@
 """Shell command that resets a forgotten system administrator password."""
 
-import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
-
 import app.reset_admin_password as cli
+import pytest
 from app.core.security import get_password_hash, verify_password
 from app.db.base import Base
 from app.models.user import User
 from app.reset_admin_password import DEFAULT_ADMIN_PASSWORD, main, reset_admin_password
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 
 @pytest.fixture
@@ -60,9 +59,7 @@ async def test_reset_admin_password_uses_default_initial_password(session_factor
 async def test_reset_admin_password_accepts_custom_password_and_case_insensitive_username(
     session_factory,
 ):
-    username = await reset_admin_password(
-        "ADMIN", "NewAdminPass1", session_factory=session_factory
-    )
+    username = await reset_admin_password("ADMIN", "NewAdminPass1", session_factory=session_factory)
     assert username == "admin"
     async with session_factory() as db:
         admin = await db.scalar(select(User).where(User.username == "admin"))

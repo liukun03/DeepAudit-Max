@@ -8,9 +8,6 @@ import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select, update
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.db.session import async_session_factory
 from app.models.agent_task import (
     AgentFinding,
@@ -44,6 +41,8 @@ from app.services.system_settings import (
     get_finding_translation_enabled,
     get_finding_translation_llm_config_id,
 )
+from sqlalchemy import func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -236,7 +235,9 @@ async def _render_report(
     prefix = "quick-scan" if task.analysis_mode == AnalysisMode.FILE_SCAN else "audit-report"
     filename = f"{prefix}-{task.id[:8]}-{job.locale}.{job.format}"
     if job.format == "html":
-        content = build_html_report(task, project_name, findings, locale=job.locale, options=options)
+        content = build_html_report(
+            task, project_name, findings, locale=job.locale, options=options
+        )
         return content.encode("utf-8"), "text/html; charset=utf-8", filename
     if job.format == "json":
         document = apply_json_report_options(

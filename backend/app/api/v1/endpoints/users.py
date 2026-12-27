@@ -372,7 +372,11 @@ async def update_user(
     if changes:
         set_request_log_detail(
             request,
-            {"target_username": display_username(user), "target_user_id": user.id, "changes": changes},
+            {
+                "target_username": display_username(user),
+                "target_user_id": user.id,
+                "changes": changes,
+            },
         )
     if password_reset:
         await record_log(
