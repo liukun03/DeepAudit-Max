@@ -121,7 +121,7 @@ def test_markdown_report_has_readable_structure_and_escaped_cells():
     assert "| 有效漏洞数 | 2 |" in markdown
     assert "| 已验证漏洞 | 1/2 (50%) |" in markdown
     assert "| 静态确认漏洞 | 1/2 (50%) |" in markdown
-    assert "| Critic 拦截项 | 1 |" in markdown
+    assert "| 复核拦截项 | 1 |" in markdown
     assert "| 切片覆盖率 | 4/4 (100%) |" in markdown
     assert "| SAST 信号处理 | 9/10 (90%) |" in markdown
     assert "| 高危 | 1 |" in markdown
@@ -130,8 +130,8 @@ def test_markdown_report_has_readable_structure_and_escaped_cells():
     assert "被拦截的候选" not in markdown
 
     assert "### 1. [HIGH] SQL | 注入 风险" in markdown
-    assert "- **Critic 裁决**: 接受 (`accepted`)" in markdown
-    assert "- **Critic 置信度**: 86%" in markdown
+    assert "- **复核结论**: 接受 (`accepted`)" in markdown
+    assert "- **复核置信度**: 86%" in markdown
     assert "1. **[source]** `src/api.py:8` · `req.query` — 请求值进入查询 第二行内容" in markdown
     assert "\n````\nconst q = '```';\nrun(q)\n````\n" in markdown
     assert "\n````diff\n```diff\n- query(raw)\n+ query('?', [raw])\n```\n````\n" in markdown
@@ -279,7 +279,7 @@ def test_markdown_report_keeps_complete_structure_without_active_findings():
     assert "## 发现总览" not in markdown
     assert "本次审计未能完成任何切片" in markdown
     assert "| 有效漏洞数 | 0 |" in markdown
-    assert "| Critic 拦截项 | 1 |" in markdown
+    assert "| 复核拦截项 | 1 |" in markdown
     assert "本次报告没有需要展开的有效漏洞。" in markdown
     assert "Rejected candidate" not in markdown
 

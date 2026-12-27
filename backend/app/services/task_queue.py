@@ -11,13 +11,14 @@ from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.models.agent_task import AgentTask, AgentTaskRun, AgentTaskStatus
 from app.models.analysis import InstantAnalysis
 from app.models.task_job import TaskJob, TaskJobKind, TaskJobStatus
 from app.services.system_settings import get_instant_analysis_max_concurrent_per_profile
-from sqlalchemy import func, select, update
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -507,7 +508,7 @@ async def collect_queue_overview(db: AsyncSession, *, now: datetime | None = Non
         bucket[str(status)] = int(count)
 
     oldest_queued_at = await db.scalar(
-        select(func.min(TaskJob.available_at)).where(TaskJob.status == TaskJobStatus.QUEUED)
+        select(func.min(TaskJob.created_at)).where(TaskJob.status == TaskJobStatus.QUEUED)
     )
     if oldest_queued_at is not None and oldest_queued_at.tzinfo is None:
         oldest_queued_at = oldest_queued_at.replace(tzinfo=UTC)
@@ -561,6 +562,7 @@ async def collect_queue_overview(db: AsyncSession, *, now: datetime | None = Non
         "oldest_queued_age_seconds": oldest_age,
         "lease_owners": lease_owners,
         "running_jobs": running_jobs,
+        "running_jobs_total": int(counts.get(TaskJobStatus.RUNNING, 0)),
     }
 
 

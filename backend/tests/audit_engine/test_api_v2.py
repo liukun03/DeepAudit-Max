@@ -11,6 +11,10 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from fastapi import FastAPI
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
 from app.api import deps
 from app.api.v1.endpoints import agent_tasks
 from app.db.base import Base
@@ -34,6 +38,7 @@ from app.models.agent_task import (
     AuditSlice as AuditSliceRecord,
 )
 from app.models.project import Project
+from app.models.system_setting import SystemSetting
 from app.models.user import User
 from app.services.audit_engine.blackboard import (
     AuditSlice,
@@ -56,9 +61,6 @@ from app.services.audit_engine.pipeline import (
     AuditUsage,
 )
 from app.services.audit_engine.runtime import RuntimeEvent, TaskEventBus
-from fastapi import FastAPI
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 
 @pytest.fixture
@@ -139,6 +141,13 @@ async def api_env(monkeypatch):
 async def test_v2_task_crud_start_cancel_delete_and_authz(api_env):
     client = api_env["client"]
     project = api_env["project"]
+    async with api_env["session_factory"]() as db:
+        db.add(
+            SystemSetting(
+                key="enabled_engines", value=json.dumps(["standard", "deep_joern"])
+            )
+        )
+        await db.commit()
 
     resp = await client.post(
         "/api/v1/agent-tasks/",
@@ -1273,7 +1282,6 @@ async def test_legacy_v1_readonly_compatibility(api_env):
     [
         ({}, "deep"),
         ({"audit_profile": None, "token_budget": None, "timeout_seconds": None}, "deep"),
-        ({"audit_profile": "quick", "token_budget": 0, "timeout_seconds": 0}, "quick"),
         ({"audit_profile": "standard"}, "standard"),
         ({"audit_profile": "deep"}, "deep"),
     ],
@@ -1290,6 +1298,15 @@ async def test_create_unlimited_defaults_and_legacy_profiles(api_env, options, p
     async with factory() as db:
         row = await db.get(AgentTask, data["id"])
         assert row.token_budget is row.timeout_seconds is None
+
+
+async def test_create_rejects_retired_quick_profile(api_env):
+    client = api_env["client"]
+    resp = await client.post(
+        "/api/v1/agent-tasks/",
+        json={"project_id": api_env["project"].id, "audit_profile": "quick"},
+    )
+    assert resp.status_code == 422
 
 
 async def test_create_task_persists_role_model_overrides(api_env):
@@ -1792,8 +1809,9 @@ async def test_worker_resumes_pipeline_once_and_materializes_each_write(
 async def test_running_sibling_and_ordered_blackboard_deltas_restore_at_historical_checkpoints(
     api_env, tmp_path
 ):
-    from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
     from test_pipeline import ScriptedLLM, submit, tool
+
+    from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
 
     client, factory = api_env["client"], api_env["session_factory"]
     task_id = (

@@ -458,7 +458,7 @@ async def running_sandbox(tmp_path, docker_client):
         docker_client.volumes.get(volume)
 
 
-async def test_docker_upload_permissions_and_persistent_tools(running_sandbox):
+async def test_docker_upload_permissions_and_persistent_tools(running_sandbox, tmp_path):
     sandbox, container = running_sandbox
     config, host = container.attrs["Config"], container.attrs["HostConfig"]
     assert config["User"] == "1000:1000" and config["Cmd"] == ["sleep", "infinity"]
@@ -473,17 +473,20 @@ async def test_docker_upload_permissions_and_persistent_tools(running_sandbox):
     assert (
         await sandbox.exec(["stat", "-c", "%a:%u", "/workspace", "sample.py"])
     ).stdout.splitlines() == [
-        "555:0",
-        "444:0",
+        "777:0",
+        "644:1000",
     ]
     for cmd in [
         ["touch", "new"],
-        ["chmod", "u+w", "sample.py"],
-        ["chmod", "u+w", "/workspace"],
-        ["rm", "sample.py"],
-        "echo changed >>sample.py",
+        ["cp", "sample.py", "copy.py"],
+        "echo changed >>new",
     ]:
-        assert (await sandbox.exec(cmd)).exit_code != 0
+        assert (await sandbox.exec(cmd)).exit_code == 0
+    assert (await sandbox.exec(["test", "-f", "/workspace/new"])).exit_code == 0
+    # Writes stay in this task's workspace copy; the original project is untouched.
+    host_project = tmp_path / "repo"
+    assert not (host_project / "new").exists()
+    assert (host_project / "sample.py").read_text().strip().endswith("print(answer(42))")
     assert not (await sandbox.exec(["touch", "/work/marker"])).exit_code
     started = time.monotonic()
     for _ in range(3):
@@ -552,6 +555,40 @@ async def test_docker_binary_files_symlinks_argv_and_bounded_output(running_sand
     assert (await sandbox.exec(["sh", "-c", "exit 124"])).timed_out is False
 
 
+async def test_docker_background_children_survive_exec_and_can_be_stopped(running_sandbox):
+    sandbox, _ = running_sandbox
+    launch = [
+        "/bin/sh",
+        "-c",
+        (
+            'set -eu\n'
+            'log="$1"; pidfile="$2"; shift 2\n'
+            'mkdir -p "$(dirname "$log")" "$(dirname "$pidfile")"\n'
+            'rm -f "$pidfile"\n'
+            '"$@" >>"$log" 2>&1 &\n'
+            'pid=$!\n'
+            'printf "%s\\n" "$pid" >"$pidfile"\n'
+            'printf "%s\\n" "$pid"\n'
+        ),
+        "sh",
+        "/work/service.log",
+        "/work/service.pid",
+        "sleep",
+        "30",
+    ]
+    started = await sandbox.exec(
+        launch, workdir="/workspace", timeout=5, env={"QZAUDIT_KEEP_CHILDREN": "1"}
+    )
+    assert started.exit_code == 0
+    pid = int(started.stdout.strip())
+    assert pid > 0
+    alive = await sandbox.exec(["sh", "-c", f"kill -0 {pid} && echo alive"], timeout=5)
+    assert alive.stdout.strip() == "alive"
+    await sandbox.exec(["sh", "-c", f"kill {pid}"], timeout=5)
+    stopped = await sandbox.exec(["sh", "-c", f"kill -0 {pid}"], timeout=5)
+    assert stopped.exit_code != 0
+
+
 async def test_docker_timeout_and_cancellation_kill_children_only(running_sandbox):
     sandbox, _ = running_sandbox
     sibling = asyncio.create_task(sandbox.exec("sleep 2.5; printf completed", timeout=10))
@@ -611,7 +648,9 @@ async def test_shared_volume_exposes_only_the_project(tmp_path, docker_client):
         async with PersistentSandbox(spec, project, client=docker_client) as sandbox:
             assert (await sandbox.exec(["ls", "-A"])).stdout == "src\n"
             assert (await sandbox.exec(["cat", "src"])).stdout == "shared\n"
-            assert (await sandbox.exec(["touch", "new"])).exit_code != 0
+            assert (await sandbox.exec(["touch", "new"])).exit_code == 0
+            assert (await sandbox.exec(["test", "-f", "/workspace/new"])).exit_code == 0
+            assert (await sandbox.exec(["touch", "/opt/project-source/new"])).exit_code != 0
             await sandbox.write_work_file("copy", "ok")
         assert docker_client.volumes.get(name).name == name
     finally:

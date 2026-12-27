@@ -905,7 +905,6 @@ class DatabaseHealthResponse(BaseModel):
     status: str  # healthy, warning, error
     database_connected: bool
     total_records: int
-    last_backup_date: str | None
     issues: list[str]
     warnings: list[str]
 
@@ -923,7 +922,6 @@ async def check_database_health(
         warnings = []
         database_connected = True
         total_records = 0
-        last_backup_date = None
 
         # 1. 检查数据库连接
         try:
@@ -985,7 +983,6 @@ async def check_database_health(
             status=status,
             database_connected=database_connected,
             total_records=total_records,
-            last_backup_date=last_backup_date,
             issues=issues,
             warnings=warnings,
         )

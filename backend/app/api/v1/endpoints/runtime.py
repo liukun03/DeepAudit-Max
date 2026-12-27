@@ -24,9 +24,7 @@ router = APIRouter(dependencies=[Depends(deps.get_current_admin)])
 
 class EngineStatusResponse(BaseModel):
     status: Literal["active", "idle"]
-    healthy: bool
     version: str
-    execution_model: Literal["in_process"]
     worker_instance: str
     worker_pid: int
     supported_modes: list[str]
@@ -113,10 +111,13 @@ class PerformanceSummaryResponse(BaseModel):
     estimated_cost_usd: float
     estimated_cost_cny: float
     usd_to_cny_rate: float
+    costed_tasks: int = 0
     active_duration_ms_total: int
     avg_active_duration_ms: int | None = None
+    duration_sample_count: int = 0
     tool_calls_total: int
     avg_tool_duration_ms: float | None = None
+    tool_latency_samples: int = 0
 
 
 class PerformanceBucketResponse(BaseModel):
@@ -175,6 +176,7 @@ class QueueOverviewResponse(BaseModel):
     oldest_queued_age_seconds: float | None = None
     lease_owners: list[QueueLeaseOwnerResponse]
     running_jobs: list[QueueRunningJobResponse]
+    running_jobs_total: int = 0
 
 
 class RuntimeSnapshotResponse(BaseModel):

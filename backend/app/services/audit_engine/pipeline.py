@@ -6,8 +6,9 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from app.services.llm import LLMService
 from pydantic import BaseModel, ConfigDict, DirectoryPath, Field, field_validator
+
+from app.services.llm import LLMService
 
 from .blackboard import AuditSlice, CandidateFinding, SastSignal
 from .runtime import TaskEventBus
@@ -24,11 +25,12 @@ class AuditPipelineConfig(BaseModel):
 
     project_root: DirectoryPath
     task_id: str = Field(default_factory=lambda: str(uuid4()), min_length=1)
+    created_by: str | None = None
     run_id: str | None = None
     task_dir: Path | None = Field(
         None, description="Optional task-owned directory for retained tool artifacts."
     )
-    audit_profile: Literal["quick", "standard", "deep"] = "deep"
+    audit_profile: Literal["standard", "deep"] = "deep"
     engine_mode: Literal["standard", "deep_joern", "deep_codeql"] = "standard"
     role_model_overrides: dict[str, str] = Field(default_factory=dict)
     exclude_patterns: list[str] = Field(default_factory=list)

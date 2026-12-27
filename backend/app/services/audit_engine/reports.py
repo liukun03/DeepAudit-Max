@@ -7,14 +7,20 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.models.agent_task import AgentFinding, AgentTask, CriticVerdict, FindingStatus
+from app.services.finding_translation import localize_findings
 from app.services.report_locale import ReportLocale
 from app.services.report_options import ReportOptions, compact_markdown
 
 
 def build_json_report(
-    task: AgentTask, project_name: str, findings: list[AgentFinding]
+    task: AgentTask,
+    project_name: str,
+    findings: list[AgentFinding],
+    *,
+    locale: str = "zh",
 ) -> dict[str, Any]:
     """Build structured JSON audit report covering both v2 evidence chains and legacy v1 rows."""
+    findings = localize_findings(findings, locale)
     active = [f for f in findings if f.critic_verdict != CriticVerdict.REJECTED_FP]
     rejected = [f for f in findings if f.critic_verdict == CriticVerdict.REJECTED_FP]
     duration = (
@@ -147,6 +153,7 @@ def build_markdown_report(
     """Build a presentation-friendly Markdown audit report with evidence chains."""
     options = options or ReportOptions()
     t = ReportLocale(locale)
+    findings = localize_findings(findings, locale)
     file_scan = getattr(task, "analysis_mode", None) == "file_scan"
     scope = (
         (
@@ -206,7 +213,7 @@ def build_markdown_report(
     elif total:
         conclusion = t(
             "本次审计识别出 **{total}** 个有效漏洞，其中 **{verified}** 个已动态验证、"
-            "**{static}** 个静态确认；Critic 在候选阶段拦截了 **{rejected}** 个不可复现项。",
+            "**{static}** 个静态确认；复核阶段在候选阶段拦截了 **{rejected}** 个不可复现项。",
             "This audit identified **{total}** active findings, with **{verified}** verified by "
             "dynamic proof and **{static}** statically confirmed; the Critic filtered "
             "**{rejected}** candidates before they became findings.",
@@ -296,7 +303,7 @@ def build_markdown_report(
             [
                 f"| {t('已验证漏洞', 'Verified Findings')} | {_markdown_ratio(verified_count, total)} |",
                 f"| {t('静态确认漏洞', 'Statically Confirmed Findings')} | {_markdown_ratio(static_count, total)} |",
-                f"| {t('Critic 拦截项', 'Critic Filtered')} | {rejected_count} |",
+                f"| {t('复核拦截项', 'Critic Filtered')} | {rejected_count} |",
                 f"| {t('切片覆盖率', 'Slice Coverage')} | {_markdown_ratio(task.slices_completed or 0, task.slices_total or 0)} |",
                 f"| {t('SAST 信号处理', 'SAST Signal Triage')} | {_markdown_ratio(task.signals_triaged or 0, task.signals_total or 0)} |",
             ]
@@ -340,7 +347,7 @@ def build_markdown_report(
         else:
             lines.extend(
                 [
-                    f"| # | {t('严重度', 'Severity')} | {t('发现', 'Finding')} | {t('主位置', 'Primary Location')} | {t('验证级别', 'Verification Tier')} | {t('Critic 裁决', 'Critic Verdict')} |",
+                    f"| # | {t('严重度', 'Severity')} | {t('发现', 'Finding')} | {t('主位置', 'Primary Location')} | {t('验证级别', 'Verification Tier')} | {t('复核结论', 'Critic Verdict')} |",
                     "| ---: | --- | --- | --- | --- | --- |",
                 ]
             )
@@ -432,13 +439,13 @@ def build_markdown_report(
                 [
                     f"- **{t('验证级别', 'Verification Tier')}**: "
                     f"{_markdown_inline_code(finding.verification_tier or 'unverified')}",
-                    f"- **{t('Critic 裁决', 'Critic Verdict')}**: {verdict_display}",
+                    f"- **{t('复核结论', 'Critic Verdict')}**: {verdict_display}",
                 ]
             )
         lines.extend(item_lines)
         if not file_scan and finding.critic_confidence is not None:
             confidence = max(0.0, min(1.0, finding.critic_confidence))
-            lines.append(f"- **{t('Critic 置信度', 'Critic Confidence')}**: {confidence:.0%}")
+            lines.append(f"- **{t('复核置信度', 'Critic Confidence')}**: {confidence:.0%}")
         lines.append("")
 
         if finding.description:

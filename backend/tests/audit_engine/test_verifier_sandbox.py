@@ -242,6 +242,56 @@ async def test_sandbox_exec_modes_and_isolation_guards(fixture_index, tmp_path):
     )
 
 
+async def test_sandbox_exec_background_service_launch(fixture_index, tmp_path):
+    exec_mock = AsyncMock(
+        return_value=ExecResult(
+            exit_code=0,
+            stdout="4321\n",
+            stderr="",
+            duration_ms=8,
+            timed_out=False,
+            truncated=False,
+        )
+    )
+    sandbox = SimpleNamespace(write_work_file=AsyncMock(), exec=exec_mock)
+    ctx = _make_verifier_ctx(fixture_index, tmp_path / "bg", sandbox)
+    tools, _ = _verifier_tools(ctx, ["f1"], allow_sandbox=True)
+    sb_exec = tools["sandbox_exec"]
+
+    assert (
+        await sb_exec.run(
+            {
+                "command": ["python", "-m", "http.server", "8080"],
+                "background": True,
+                "expect_output": "ignored",
+            }
+        )
+    ).is_error
+
+    await sb_exec.run({"command": ["./mvnw", "-o", "test"]})
+    assert exec_mock.await_args.args[0] == ["mvn", "-o", "test"]
+    await sb_exec.run({"command": ["/workspace/gradlew", "--offline", "test"]})
+    assert exec_mock.await_args.args[0] == ["gradle", "--offline", "test"]
+
+    result = await sb_exec.run(
+        {
+            "command": ["python", "-m", "http.server", "8080"],
+            "background": True,
+            "service_name": "web",
+        }
+    )
+    assert not result.is_error
+    payload = json.loads(result.content)
+    assert payload["background"] is True
+    assert payload["pid"] == 4321
+    assert payload["log_path"] == "/work/web.log"
+    assert payload["pid_path"] == "/work/web.pid"
+    launch = exec_mock.await_args.args[0]
+    assert launch[:3] == ["/bin/sh", "-c", launch[2]]
+    assert "/work/web.log" in launch
+    assert exec_mock.await_args.kwargs["env"]["QZAUDIT_KEEP_CHILDREN"] == "1"
+
+
 async def test_verifier_tier_a_loopback_http_and_poc_validation(fixture_index, tmp_path):
     ok_probe = ExecResult(
         exit_code=0,
@@ -412,10 +462,10 @@ async def test_verifier_inconclusive_needs_no_proof_and_invalid_expectations_do_
 def test_sandbox_tools_keep_their_own_time_limit(fixture_index, tmp_path):
     sandbox = AsyncMock(spec=SandboxProtocol)
     # The task-wide tool timeout (60s by default) must not cut a sandbox call short of the
-    # 120s / 60s its own timeout argument allows.
+    # 300s / 60s its own timeout argument allows.
     ctx = _make_verifier_ctx(fixture_index, tmp_path / "t60", sandbox)
     tools, _ = _verifier_tools(replace(ctx, tool_timeout_seconds=60.0), ["f1"], allow_sandbox=True)
-    assert tools["sandbox_exec"].timeout_seconds == 130.0
+    assert tools["sandbox_exec"].timeout_seconds == 310.0
     assert tools["sandbox_http"].timeout_seconds == 65.0
     assert tools["read_code"].timeout_seconds == 60.0
 
@@ -423,7 +473,7 @@ def test_sandbox_tools_keep_their_own_time_limit(fixture_index, tmp_path):
     timed_tools, _ = _verifier_tools(
         replace(ctx, tool_timeout_seconds=15.0), ["f1"], allow_sandbox=True
     )
-    assert timed_tools["sandbox_exec"].timeout_seconds == 130.0
+    assert timed_tools["sandbox_exec"].timeout_seconds == 310.0
     assert timed_tools["sandbox_http"].timeout_seconds == 65.0
     assert timed_tools["read_code"].timeout_seconds == 15.0
 

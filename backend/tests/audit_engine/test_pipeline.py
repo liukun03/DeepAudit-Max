@@ -1041,7 +1041,7 @@ async def test_resume_reopens_outstanding_slices_up_to_explicit_cap(cap):
     config = AuditPipelineConfig(
         task_id=board["task_id"],
         project_root=FIXTURE,
-        audit_profile="quick",
+        audit_profile="standard",
         use_sandbox=False,
         resume_state={
             "version": 2,
@@ -1636,21 +1636,6 @@ async def test_same_file_critics_serialize_with_fresh_verdicts_and_preserve_part
     assert result.usage.cost_usd == pytest.approx(0.03)
 
 
-async def test_quick_profile_caps_slices_iterations_and_skips_verification(tmp_path):
-    from app.services.audit_engine.agents.orchestrator import AuditOrchestrator
-
-    config = AuditPipelineConfig(
-        task_id="quick-task",
-        project_root=tmp_path,
-        audit_profile="quick",
-        use_sandbox=False,
-    )
-    orchestrator = AuditOrchestrator(config, ScriptedLLM(lambda *_: []))
-    assert orchestrator.slicer.cap == 6
-    assert orchestrator._iterations(30) == 12
-    assert orchestrator._iterations(50) == 20
-    assert orchestrator._iterations(40) == 15
-    assert orchestrator._iterations(900) == 450
 
 
 async def test_profile_iteration_budgets_and_role_model_routing(tmp_path):

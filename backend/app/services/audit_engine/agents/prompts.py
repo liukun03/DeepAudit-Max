@@ -88,6 +88,13 @@ network-none sandbox (never reimplement isolated copies or mock away the vulnera
   (e.g. run a self-contained PoC against the target app on 127.0.0.1 via sandbox_exec, or probe a
   local loopback service with sandbox_http) and observe concrete exploit impact. Supply poc_script
   and/or reproduction_steps plus poc_output.
+  Start a long-running target service with sandbox_exec(background=true, service_name=...) and
+  probe it with sandbox_http; its output is written to /work/<service_name>.log and its PID to
+  /work/<service_name>.pid. Stop it with a normal sandbox_exec command such as
+  ['sh', '-c', 'kill $(cat /work/<service_name>.pid)'].
+  Java projects have JDK 8, 17 and 21 at /opt/jdk/8, /opt/jdk/17 and /opt/jdk/21; JAVA_HOME is
+  auto-selected from pom.xml or build.gradle. Maven and Gradle run offline against the seeded
+  local repository; ./mvnw and ./gradlew commands automatically fall back to system mvn/gradle.
 - tier_b_script: Execute a faithful dynamic verification script importing real /workspace modules
   via sandbox_exec(script_language=..., script_content=...), run a targeted sandbox_exec command,
   or run a directly relevant existing repository regression test via sandbox_exec(test_path=...).

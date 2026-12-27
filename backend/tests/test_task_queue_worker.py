@@ -8,10 +8,13 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
-import app.services.task_queue as task_queue_module
-import app.worker as worker_module
 import httpx
 import pytest
+from fastapi import FastAPI
+from sqlalchemy import func, select, update
+
+import app.services.task_queue as task_queue_module
+import app.worker as worker_module
 from app.api import deps
 from app.api.v1.endpoints import agent_tasks, projects, scan
 from app.core.encryption import encrypt_sensitive_data
@@ -42,8 +45,6 @@ from app.services.task_queue import (
     recover_expired_jobs,
     renew_lease,
 )
-from fastapi import FastAPI
-from sqlalchemy import func, select, update
 
 
 @pytest.fixture(autouse=True)
@@ -837,7 +838,7 @@ async def test_collect_queue_overview_reports_depth_leases_and_by_kind(rbac_sess
                     task_id="t1",
                     status=TaskJobStatus.QUEUED,
                     priority=TaskJobPriority.INSTANT_ANALYSIS,
-                    available_at=now - timedelta(seconds=30),
+                    available_at=now - timedelta(seconds=60),
                     created_at=now - timedelta(seconds=30),
                 ),
                 TaskJob(
@@ -869,6 +870,7 @@ async def test_collect_queue_overview_reports_depth_leases_and_by_kind(rbac_sess
     assert overview["by_kind"][TaskJobKind.AGENT_AUDIT]["running"] == 1
     assert overview["oldest_queued_age_seconds"] == 30.0
     assert overview["lease_owners"] == [{"worker_id": "worker-a", "running_jobs": 1}]
+    assert overview["running_jobs_total"] == 1
     assert len(overview["running_jobs"]) == 1
     assert overview["running_jobs"][0]["task_id"] == "t3"
 

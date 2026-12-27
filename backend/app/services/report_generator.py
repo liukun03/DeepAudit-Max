@@ -15,10 +15,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from app.services.report_locale import ReportLocale
-from app.services.task_markdown_report import build_task_markdown_report
 from jinja2 import Template
 from markupsafe import Markup
+
+from app.services.report_locale import ReportLocale
+from app.services.task_markdown_report import build_task_markdown_report
 
 logger = logging.getLogger(__name__)
 
@@ -361,7 +362,7 @@ class ReportGenerator:
 
                 {% if not file_scan and issue.critic_reasoning %}
                 <div class="suggestion">
-                    <strong>{{ t('Critic 审查', 'Critic Review') }}:</strong> [{{ issue.critic_verdict or 'reviewed' }}] {{ issue.critic_reasoning }}
+                    <strong>{{ t('独立复核', 'Critic Review') }}:</strong> [{{ issue.critic_verdict or 'reviewed' }}] {{ issue.critic_reasoning }}
                 </div>
                 {% endif %}
 

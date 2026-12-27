@@ -15,7 +15,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
+import docker
 import psutil
+from docker.errors import DockerException, InvalidVersion, NotFound
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.currency import get_usd_to_cny_rate, usd_to_cny
 from app.models.agent_task import (
     AgentEvent,
@@ -31,11 +36,6 @@ from app.services.audit_engine.persistence import (
     worker_identity,
 )
 from app.services.task_queue import collect_queue_overview
-from docker.errors import DockerException, InvalidVersion, NotFound
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-import docker
 
 logger = logging.getLogger(__name__)
 
@@ -592,7 +592,9 @@ def _collect_resources_sync(checked_at: datetime | None = None) -> dict[str, Any
     except Exception as exc:
         errors.append(f"memory: {_exception_detail(exc)}")
 
-    disk_path = Path.cwd().anchor or os.path.abspath(os.sep)
+    disk_path = os.getcwd()
+    if not disk_path or os.path.normpath(disk_path) == os.path.normpath(os.sep):
+        disk_path = os.path.abspath(os.sep)
     disk_used_bytes = None
     disk_total_bytes = None
     disk_percent = None
@@ -679,9 +681,7 @@ def _collect_engine_status() -> dict[str, Any]:
     )
     return {
         "status": "active" if active_workers else "idle",
-        "healthy": True,
         "version": "v2",
-        "execution_model": "in_process",
         "worker_instance": str(identity["worker_instance"]),
         "worker_pid": identity["worker_pid"],
         "supported_modes": [
@@ -753,9 +753,9 @@ async def _orchestrator_durations(
 async def _average_tool_latency(
     db: AsyncSession,
     task_ids: set[str],
-) -> float | None:
+) -> tuple[float | None, int]:
     if not task_ids:
-        return None
+        return None, 0
     duration_total = 0
     sample_count = 0
     ordered = sorted(task_ids)
@@ -774,8 +774,8 @@ async def _average_tool_latency(
         duration_total += int(total or 0)
         sample_count += int(count or 0)
     if sample_count == 0:
-        return None
-    return round(duration_total / sample_count, 2)
+        return None, 0
+    return round(duration_total / sample_count, 2), sample_count
 
 
 def _percent(part: int, total: int) -> float:
@@ -904,14 +904,14 @@ async def _collect_database_runtime(
         project_names = dict(rows.all())
 
     performance_windows: dict[str, Any] = {}
-    for window, (window_hours, _) in _RUNTIME_WINDOWS.items():
-        window_since = now - timedelta(hours=window_hours)
+    for window, _ in _RUNTIME_WINDOWS.items():
+        window_since, _, _ = _window_bounds(window, now)
         window_tasks = [
             task
             for task in terminal_tasks
             if (ended_at := _terminal_at(task)) is not None and ended_at >= window_since
         ]
-        tool_latency = await _average_tool_latency(
+        tool_latency, tool_latency_samples = await _average_tool_latency(
             db,
             {task.id for task in window_tasks},
         )
@@ -921,6 +921,7 @@ async def _collect_database_runtime(
             window_tasks,
             fallback_durations,
             tool_latency,
+            tool_latency_samples,
         )
 
     active_snapshots = []
@@ -952,17 +953,35 @@ async def _collect_database_runtime(
     }
 
 
+def _window_bounds(
+    window: Literal["24h", "7d"],
+    now: datetime,
+) -> tuple[datetime, int, int]:
+    """Return aligned window bounds and bucket geometry.
+
+    Buckets start on natural clock boundaries (hourly for 24h, every 6 hours
+    for 7d) and include the current partial bucket.
+    """
+    window_hours, bucket_hours = _RUNTIME_WINDOWS[window]
+    bucket_seconds = bucket_hours * 3600
+    epoch = int(now.timestamp())
+    bucket_end_epoch = (epoch // bucket_seconds + 1) * bucket_seconds
+    bucket_end = datetime.fromtimestamp(bucket_end_epoch, tz=UTC)
+    since = bucket_end - timedelta(hours=window_hours)
+    return since, bucket_seconds, window_hours // bucket_hours
+
+
 def _build_performance_window(
     window: Literal["24h", "7d"],
     now: datetime,
     terminal_tasks: list[AgentTask],
     fallback_durations: Mapping[str, int],
     tool_latency: float | None,
+    tool_latency_samples: int,
 ) -> dict[str, Any]:
-    window_hours, bucket_hours = _RUNTIME_WINDOWS[window]
-    since = now - timedelta(hours=window_hours)
-    bucket_seconds = bucket_hours * 3600
-    bucket_count = window_hours // bucket_hours
+    window_hours, _ = _RUNTIME_WINDOWS[window]
+    since, bucket_seconds, bucket_count = _window_bounds(window, now)
+    bucket_hours = bucket_seconds // 3600
 
     buckets = [
         {
@@ -985,6 +1004,7 @@ def _build_performance_window(
     completion_tokens_total = 0
     tool_calls_total = 0
     cost_total = 0.0
+    costed_tasks = 0
     duration_total = 0
     duration_samples = 0
     for task in terminal_tasks:
@@ -995,7 +1015,9 @@ def _build_performance_window(
         tokens_total += tokens
         completion_tokens_total += completion_tokens
         tool_calls_total += tool_calls
-        cost_total += _safe_float(task.estimated_cost_usd)
+        if task.estimated_cost_usd is not None:
+            cost_total += _safe_float(task.estimated_cost_usd)
+            costed_tasks += 1
         if duration is not None:
             duration_total += duration
             duration_samples += 1
@@ -1052,12 +1074,15 @@ def _build_performance_window(
             "estimated_cost_usd": round(cost_total, 6),
             "estimated_cost_cny": usd_to_cny(cost_total),
             "usd_to_cny_rate": get_usd_to_cny_rate(),
+            "costed_tasks": costed_tasks,
             "active_duration_ms_total": duration_total,
             "avg_active_duration_ms": round(duration_total / duration_samples)
             if duration_samples
             else None,
+            "duration_sample_count": duration_samples,
             "tool_calls_total": tool_calls_total,
             "avg_tool_duration_ms": tool_latency,
+            "tool_latency_samples": tool_latency_samples,
         },
         "performance_trend": buckets,
     }

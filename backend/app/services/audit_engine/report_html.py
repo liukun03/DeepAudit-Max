@@ -59,7 +59,9 @@ def build_html_report(
 ) -> str:
     """Render an escaped HTML report using the same report document and options as JSON."""
     options = options or ReportOptions()
-    document = apply_json_report_options(build_json_report(task, project_name, findings), options)
+    document = apply_json_report_options(
+        build_json_report(task, project_name, findings, locale=locale), options
+    )
     t = ReportLocale(locale)
     metadata = document.get("report_metadata") or {}
     summary = document.get("summary") or {}
@@ -147,7 +149,7 @@ def build_html_report(
             (t("有效漏洞数", "Active Findings"), summary.get("total_findings", active_count)),
             (t("已验证漏洞", "Verified Findings"), verified),
             (t("静态确认漏洞", "Statically Confirmed Findings"), static_confirmed),
-            (t("Critic 拦截项", "Critic Filtered"), summary.get("findings_rejected_fp", 0)),
+            (t("复核拦截项", "Critic Filtered"), summary.get("findings_rejected_fp", 0)),
             (
                 t("切片覆盖率", "Slice Coverage"),
                 f"{summary.get('slices_completed', 0)}/{summary.get('slices_total', 0)}",
@@ -189,7 +191,7 @@ def build_html_report(
                 t("发现", "Finding"),
                 t("主位置", "Primary Location"),
                 t("验证级别", "Verification Tier"),
-                t("Critic 裁决", "Critic Verdict"),
+                t("复核结论", "Critic Verdict"),
             )
         )
         parts.append(
@@ -264,12 +266,12 @@ def build_html_report(
                         t("验证级别", "Verification Tier"),
                         item.get("verification_tier") or "unverified",
                     ),
-                    (t("Critic 裁决", "Critic Verdict"), item.get("critic_verdict") or "N/A"),
+                    (t("复核结论", "Critic Verdict"), item.get("critic_verdict") or "N/A"),
                 ]
             )
             if item.get("critic_confidence") is not None:
                 confidence = max(0.0, min(1.0, float(item["critic_confidence"])))
-                facts.append((t("Critic 置信度", "Critic Confidence"), f"{confidence:.0%}"))
+                facts.append((t("复核置信度", "Critic Confidence"), f"{confidence:.0%}"))
             if item.get("file_path"):
                 location = (
                     f"{item.get('file_path')}:{item.get('line_start')}"

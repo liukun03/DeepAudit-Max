@@ -8,6 +8,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
+
 from app.core import security
 from app.models import (
     AgentEvent,
@@ -464,6 +465,7 @@ def test_collects_system_and_engine_resource_metrics(monkeypatch):
     assert result["disk_used_bytes"] == 64_000
     assert result["disk_total_bytes"] == 100_000
     assert result["disk_percent"] == 64.0
+    assert result["disk_path"] == runtime_monitor.os.getcwd()
     assert result["load_average"] == [1.23, 0.99, 0.88]
     assert result["backend_process"] == {
         "pid": runtime_monitor.os.getpid(),
@@ -563,10 +565,13 @@ async def test_admin_runtime_overview_degrades_but_remains_readable(
         "estimated_cost_usd": 0.0,
         "estimated_cost_cny": 0.0,
         "usd_to_cny_rate": 7.2,
+        "costed_tasks": 0,
         "active_duration_ms_total": 0,
         "avg_active_duration_ms": None,
+        "duration_sample_count": 0,
         "tool_calls_total": 0,
         "avg_tool_duration_ms": None,
+        "tool_latency_samples": 0,
     }
     collect_database_runtime = AsyncMock(
         return_value={
@@ -634,7 +639,6 @@ async def test_admin_runtime_overview_degrades_but_remains_readable(
     assert payload["docker"]["unhealthy_services"] == 0
     assert payload["containers"] == []
     assert payload["services"] == []
-    assert payload["engine"]["execution_model"] == "in_process"
     assert payload["resources"]["available"] is False
     assert payload["resources"]["error"] == "resource probe failed"
     assert payload["resources"]["platform"] == "Linux"
@@ -1105,10 +1109,13 @@ async def test_runtime_aggregates_recent_performance_and_active_tasks(rbac_sessi
         "estimated_cost_usd": 0.31,
         "estimated_cost_cny": 2.232,
         "usd_to_cny_rate": 7.2,
+        "costed_tasks": 3,
         "active_duration_ms_total": 180_000,
         "avg_active_duration_ms": 60_000,
+        "duration_sample_count": 3,
         "tool_calls_total": 4,
         "avg_tool_duration_ms": 200.0,
+        "tool_latency_samples": 2,
     }
     twenty_four_hour_trend = twenty_four_hour_window["performance_trend"]
     assert len(twenty_four_hour_trend) == 24
@@ -1132,8 +1139,11 @@ async def test_runtime_aggregates_recent_performance_and_active_tasks(rbac_sessi
     assert seven_day_performance["tokens_completion"] == 320
     assert seven_day_performance["estimated_cost_usd"] == 9.31
     assert seven_day_performance["estimated_cost_cny"] == 67.032
+    assert seven_day_performance["costed_tasks"] == 4
+    assert seven_day_performance["duration_sample_count"] == 3
+    assert seven_day_performance["tool_latency_samples"] == 2
     seven_day_trend = seven_day_window["performance_trend"]
     assert len(seven_day_trend) == 28
-    assert seven_day_trend[0]["bucket_start"] == (now - timedelta(days=7))
-    assert seven_day_trend[-1]["bucket_start"] == (now - timedelta(hours=6))
+    assert seven_day_trend[0]["bucket_start"] == (now - timedelta(days=7) + timedelta(hours=6))
+    assert seven_day_trend[-1]["bucket_start"] == now
     assert sum(bucket["tokens_used"] for bucket in seven_day_trend) == 10_600
