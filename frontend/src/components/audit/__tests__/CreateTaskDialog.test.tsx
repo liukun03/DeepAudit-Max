@@ -103,3 +103,21 @@ it("discards a pending archive and ignores ZIP lookups for a previous project", 
   expect(screen.getByRole("button", { name: "Start Agent Audit" })).toBeDisabled();
   expect(upload).not.toHaveBeenCalled();
 });
+
+it("disables engines turned off by administrators and selects the first enabled one", async () => {
+  vi.spyOn(api, "getPublicFeatures").mockResolvedValue({
+    findingTranslationEnabled: false,
+    enabledEngines: ["deep_joern"],
+  });
+  vi.spyOn(api, "getProjectBranches").mockResolvedValue({ branches: ["main"], default_branch: "main" });
+  const user = openDialog([project("Repo", "repository")]);
+  await user.click(await screen.findByText("Repo"));
+  const standard = await screen.findByRole("radio", { name: /Standard engine/ });
+  const joern = screen.getByRole("radio", { name: /Deep analysis \/ Joern/ });
+  const codeql = screen.getByRole("radio", { name: /Deep analysis \/ CodeQL/ });
+  expect(standard).toBeDisabled();
+  expect(codeql).toBeDisabled();
+  await waitFor(() => expect(joern).toBeChecked());
+  expect(joern).not.toBeDisabled();
+  expect(screen.getAllByText("Disabled")).toHaveLength(2);
+});

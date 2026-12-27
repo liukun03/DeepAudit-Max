@@ -49,13 +49,18 @@ import { toast } from "sonner";
 import { api } from "@/shared/config/database";
 import { getRuleSets, type AuditRuleSet } from "@/shared/api/rules";
 import { getPromptTemplates, type PromptTemplate } from "@/shared/api/prompts";
-import { createAgentTask, type EngineMode } from "@/shared/api/agentTasks";
+import {
+  createAgentTask,
+  DEFAULT_ENABLED_ENGINES,
+  normalizeEnabledEngines,
+  type EngineMode,
+} from "@/shared/api/agentTasks";
 
 import { useProjects } from "./hooks/useProjects";
 import { useZipFile, formatFileSize } from "./hooks/useZipFile";
 import FileSelectionDialog from "./FileSelectionDialog";
 import AgentModeSelector, { type AuditMode } from "@/components/agent/AgentModeSelector";
-import { AgentEngineOptions, AgentMetadataFields } from "@/components/agent/AgentEngineOptions";
+import { AgentEngineOptions, AgentMetadataFields, AgentTaskNameField } from "@/components/agent/AgentEngineOptions";
 
 import { validateZipFile } from "@/shared/utils/zipValidation";
 import { isRepositoryProject, isZipProject } from "@/shared/utils/projectUtils";
@@ -101,6 +106,7 @@ export default function CreateTaskDialog({
 
   const [auditMode, setAuditMode] = useState<AuditMode>("agent");
   const [engineMode, setEngineMode] = useState<EngineMode>("standard");
+  const [enabledEngines, setEnabledEngines] = useState<EngineMode[]>(DEFAULT_ENABLED_ENGINES);
   const [maxConcurrency, setMaxConcurrency] = useState("6");
   const [tokenBudget, setTokenBudget] = useState("0");
   const [timeoutSeconds, setTimeoutSeconds] = useState("0");
@@ -209,6 +215,25 @@ export default function CreateTaskDialog({
       .catch(() => { if (active) setLLMConfigs([]); });
     return () => { active = false; };
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    api.getPublicFeatures()
+      .then(data => {
+        if (active) setEnabledEngines(normalizeEnabledEngines(data?.enabledEngines));
+      })
+      .catch(() => {
+        if (active) setEnabledEngines(DEFAULT_ENABLED_ENGINES);
+      });
+    return () => { active = false; };
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    setEngineMode(previous =>
+      enabledEngines.includes(previous) ? previous : (enabledEngines[0] ?? "standard"));
+  }, [open, enabledEngines]);
 
   useEffect(() => {
     if (open) {
@@ -389,6 +414,15 @@ export default function CreateTaskDialog({
               </ScrollArea>
             </div>
 
+            <AgentTaskNameField
+              value={taskName}
+              onChange={setTaskName}
+              placeholder={selectedProject
+                ? translate(auditMode === "fast" ? "agent:quickAuditName" : "agent:whiteBoxAudit", { name: selectedProject.name })
+                : ""}
+              disabled={creating}
+            />
+
             {/* 审计模式选择 */}
             {selectedProject && (
               <AgentModeSelector
@@ -486,6 +520,7 @@ export default function CreateTaskDialog({
                     timeout={timeoutSeconds}
                     onTimeoutChange={setTimeoutSeconds}
                     disabled={creating}
+                    enabledEngines={enabledEngines}
                   />
                 )}
 
@@ -553,6 +588,7 @@ export default function CreateTaskDialog({
                           targets={targetVulnerabilities}
                           onTargetsChange={setTargetVulnerabilities}
                           disabled={creating}
+                          includeName={false}
                         />
                       </div>
                     )}

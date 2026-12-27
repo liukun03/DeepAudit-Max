@@ -1,3 +1,4 @@
+import type { EngineMode } from "./agentTasks";
 import type { LLMConfigProfile, LLMConfigProfileCreate, LLMConfigProfileUpdate, LLMProvider, UserConfigResponse, UserConfigUpdate } from "./llmConfig";
 import { isAxiosError } from "axios";
 import i18n, { uiLocale } from "@/i18n";
@@ -24,10 +25,20 @@ export interface SystemSettings {
   publicRegistrationEnabled: boolean;
   registrationApprovalRequired: boolean;
   modelAllowedEndpoints: string[];
+  enabledEngines: EngineMode[];
   instantAnalysisMaxConcurrentPerProfile: number;
   sandboxMemoryLimitMb: number;
   sandboxCpuLimit: number;
   sandboxPidsLimit: number;
+  findingTranslationEnabled: boolean;
+  findingTranslationLlmConfigId: string;
+  logModelCallsEnabled: boolean;
+  logRetentionDays: number;
+}
+
+export interface PublicFeatures {
+  findingTranslationEnabled: boolean;
+  enabledEngines: EngineMode[];
 }
 
 export interface InstantAnalysisHistoryPage {
@@ -314,6 +325,11 @@ export const api = {
     return res.data;
   },
 
+  async getPublicFeatures(): Promise<PublicFeatures> {
+    const res = await apiClient.get('/config/features');
+    return res.data;
+  },
+
   async getLLMModels(params: {
     provider: string;
     apiKey?: string;
@@ -428,7 +444,6 @@ export const api = {
     status: 'healthy' | 'warning' | 'error';
     database_connected: boolean;
     total_records: number;
-    last_backup_date: string | null;
     issues: string[];
     warnings: string[];
   }> {
@@ -440,7 +455,6 @@ export const api = {
         status: 'error',
         database_connected: false,
         total_records: 0,
-        last_backup_date: null,
         issues: [i18n.t("system:couldNotConnectToTheDatabase")],
         warnings: [],
       };

@@ -13,7 +13,21 @@ import { EventSourceParserStream } from "eventsource-parser/stream";
 // ============ Types ============
 
 export type EngineMode = "standard" | "deep_joern" | "deep_codeql";
-export type AuditProfile = "quick" | "standard" | "deep";
+export const ENGINE_MODES: EngineMode[] = ["standard", "deep_joern", "deep_codeql"];
+export const DEFAULT_ENABLED_ENGINES: EngineMode[] = ["standard"];
+
+export function normalizeEnabledEngines(value: unknown): EngineMode[] {
+  if (!Array.isArray(value)) return [...DEFAULT_ENABLED_ENGINES];
+  const selected = new Set(
+    value.filter(
+      (item): item is EngineMode =>
+        typeof item === "string" && (ENGINE_MODES as string[]).includes(item),
+    ),
+  );
+  const engines = ENGINE_MODES.filter(mode => selected.has(mode));
+  return engines.length ? engines : [...DEFAULT_ENABLED_ENGINES];
+}
+export type AuditProfile = "standard" | "deep";
 export type AgentModelRole = "architect" | "hunter" | "critic" | "verifier";
 export type RoleModelOverrides = Partial<Record<AgentModelRole, string>>;
 export type VerificationTier = "tier_a_poc" | "tier_b_script" | "tier_c_static" | "legacy_verified" | "unverified";
@@ -154,6 +168,19 @@ export interface AgentTask {
   llm_config_id?: string | null;
 }
 
+export interface FindingTranslation {
+  title?: string | null;
+  description?: string | null;
+  suggestion?: string | null;
+  fix_description?: string | null;
+  ai_explanation?: string | null;
+  critic_reasoning?: string | null;
+  attack_preconditions?: string | null;
+  poc_steps?: (string | null)[] | null;
+  evidence_chain?: ({ step?: string | number | null; explanation?: string | null } | null)[] | null;
+  counter_evidence?: ({ note?: string | null; observation?: string | null } | null)[] | null;
+}
+
 export interface AgentFinding {
   id: string;
   candidate_id?: string | null;
@@ -192,6 +219,7 @@ export interface AgentFinding {
   slice_id: string | null;
   signal_id: string | null;
   fix_description: string | null;
+  translation?: FindingTranslation | null;
 
   created_at: string;
 }
@@ -414,6 +442,26 @@ export async function getAgentBlackboard(taskId: string, noteType?: string): Pro
 export async function getAgentFinding(taskId: string, findingId: string): Promise<AgentFinding> {
   const response = await apiClient.get(`/agent-tasks/${taskId}/findings/${findingId}`);
   return response.data;
+}
+
+/**
+ * 翻译单个发现（后端使用系统配置的翻译模型并缓存结果）
+ */
+export async function translateAgentFinding(
+  taskId: string,
+  findingId: string
+): Promise<{ finding_id: string; locale: string; translation: FindingTranslation; model?: string | null; cached?: boolean }> {
+  const response = await apiClient.post(`/agent-tasks/${taskId}/findings/${findingId}/translate`);
+  return response.data;
+}
+
+export async function getFindingTranslationEnabled(): Promise<boolean> {
+  try {
+    const response = await apiClient.get("/config/features");
+    return Boolean(response.data?.findingTranslationEnabled);
+  } catch {
+    return false;
+  }
 }
 
 /**
