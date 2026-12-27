@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
 import { apiClient } from "@/shared/api/serverClient";
 import ReportExportDialog, { bindReportAnchorNavigation } from "../components/ReportExportDialog";
 import { task } from "./fixtures";
@@ -9,6 +10,64 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("requests reports in the selected language independently from the UI language", async () => {
+  const reportCalls: Array<Record<string, unknown>> = [];
+  vi.spyOn(apiClient, "get").mockImplementation(async (url, config) => {
+    const params = (config?.params ?? {}) as Record<string, unknown>;
+    if (String(url).includes("report-translation-status")) {
+      return { data: { task_id: "task", total_findings: 0, translated_findings: 0, missing_findings: 0 } };
+    }
+    reportCalls.push(params);
+    return { data: "# Report body" };
+  });
+  render(<ReportExportDialog open onOpenChange={vi.fn()} findings={[]} task={task({ name: "report-task" })} />);
+  await screen.findByText(/Report body/);
+  const user = userEvent.setup();
+  expect(reportCalls[0].locale).toBe("en-US");
+
+  await user.click(screen.getByRole("button", { name: "中文" }));
+  await waitFor(() => expect(reportCalls.some(call => call.locale === "zh-CN")).toBe(true));
+  await user.click(screen.getByRole("button", { name: "英文" }));
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "英文" })).toHaveAttribute("aria-pressed", "true")
+  );
+  expect(screen.getByRole("button", { name: "中文" })).toHaveAttribute("aria-pressed", "false");
+});
+
+it("queues a background Chinese report when findings are untranslated", async () => {
+  vi.spyOn(apiClient, "get").mockImplementation(async (url) => {
+    if (String(url).includes("report-translation-status")) {
+      return { data: { task_id: "task", total_findings: 2, translated_findings: 1, missing_findings: 1 } };
+    }
+    return { data: "# Report body" };
+  });
+  const create = vi.spyOn(apiClient, "post").mockResolvedValue({
+    data: {
+      id: "job-1", task_id: "task", task_name: "report-task", project_id: "project",
+      format: "markdown", locale: "zh-CN", status: "queued", progress_current: 0,
+      progress_total: 1, error_message: null, filename: null, media_type: null,
+      created_at: "2026-01-01T00:00:00Z", completed_at: null,
+    },
+  });
+  render(
+    <MemoryRouter>
+      <ReportExportDialog open onOpenChange={vi.fn()} findings={[]} task={task({ name: "report-task" })} />
+    </MemoryRouter>
+  );
+  const user = userEvent.setup();
+
+  await user.click(screen.getByRole("button", { name: "中文" }));
+  expect(await screen.findByText("中文报告需要后台生成")).toBeVisible();
+  expect(screen.getByText(/1 条漏洞尚未翻译/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "创建后台报告任务" }));
+  await waitFor(() => expect(create).toHaveBeenCalledWith(
+    "/agent-tasks/task/report-jobs",
+    expect.objectContaining({ format: "markdown", locale: "zh-CN" })
+  ));
+  expect(await screen.findByText("报告任务已创建")).toBeVisible();
+  expect(screen.getByRole("link", { name: "前往报告管理" })).toHaveAttribute("href", "/projects/project?tab=reports");
 });
 
 it("downloads backend-rendered HTML reports with the selected export options", async () => {
@@ -46,7 +105,7 @@ it("downloads backend-rendered HTML reports with the selected export options", a
   expect(html).toBe(safeHtml);
   const htmlCall = calls.find(call => call.params.format === "html");
   expect(htmlCall?.params).toMatchObject({
-    locale: "zh-CN",
+    locale: "en-US",
     include_code_snippets: true,
     include_remediation: true,
     include_metadata: true,

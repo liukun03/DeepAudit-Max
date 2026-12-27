@@ -1,11 +1,11 @@
 import { useTranslation } from "react-i18next";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { AlertTriangle, Fingerprint, ListFilter, ShieldCheck, Terminal } from "lucide-react";
 import { toast } from "sonner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cancelAgentTask, resumeAgentTask } from "@/shared/api/agentTasks";
-import CreateAgentTaskDialog from "@/components/agent/CreateAgentTaskDialog";
+import CreateTaskDialog from "@/components/audit/CreateTaskDialog";
 import { AgentErrorBoundary } from "./components/AgentErrorBoundary";
 import { SplashScreen } from "./components/SplashScreen";
 import { Header } from "./components/Header";
@@ -25,14 +25,16 @@ import "./workbench.css";
 
 function Workbench({ taskId, onNew }: { taskId: string; onNew: () => void }) {
   const { t: translate } = useTranslation();
+  const [searchParams] = useSearchParams();
+  const initialFindingId = searchParams.get("finding");
   const audit = useAgentAuditState(taskId);
   const { user } = useAuth();
   const { canCancel, canScan, canTriage } = useTaskPermissions(audit.task.data, user);
-  const [tab, setTab] = useState("trace");
+  const [tab, setTab] = useState(initialFindingId ? "findings" : "trace");
   const [sideTab, setSideTab] = useState("tree");
   const [signalId, setSignalId] = useState<string | null>(null);
   const [agent, setAgent] = useState("");
-  const [focusId, setFocusId] = useState<string | null>(null);
+  const [focusId, setFocusId] = useState<string | null>(initialFindingId);
   const [exportOpen, setExportOpen] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [resuming, setResuming] = useState(false);
@@ -150,6 +152,6 @@ export default function AgentAuditPage() {
   const openCreate = () => setCreating(true);
   return <AgentErrorBoundary key={taskId} taskId={taskId} onRetry={() => window.location.reload()}>
     {taskId ? <Workbench taskId={taskId} onNew={openCreate} /> : <SplashScreen onComplete={openCreate} />}
-    {creating && <CreateAgentTaskDialog open={creating} onOpenChange={setCreating} />}
+    {creating && <CreateTaskDialog open={creating} onOpenChange={setCreating} onTaskCreated={() => setCreating(false)} />}
   </AgentErrorBoundary>;
 }

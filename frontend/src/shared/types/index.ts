@@ -160,6 +160,7 @@ export type LatestProblem = {
   line_end?: number | null;
   category?: string | null;
   status?: string;
+  translation?: import("@/shared/api/agentTasks").FindingTranslation | null;
 };
 
 // 表单相关类型

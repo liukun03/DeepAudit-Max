@@ -7,10 +7,10 @@ import { TabsContent } from "@/components/ui/tabs";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { exportAgentEvents, type AgentFinding, type AgentTask, type AgentTreeNode } from "@/shared/api/agentTasks";
-import { cn, downloadBlob, formatNumber, formatTokenCount } from "@/shared/utils/utils";
+import { cn, downloadBlob } from "@/shared/utils/utils";
 import type { AgentAuditStateHook, TraceConnection } from "../hooks/useAgentAuditState";
 import type { TracePosition, TraceState } from "../trace";
-import { agentNameLabel, auditTokens, isFileScanTask, isV2Task, phaseLabel, statusLabels } from "../workbench";
+import { agentNameLabel, isFileScanTask, phaseLabel, statusLabels } from "../workbench";
 import { LogEntry } from "./LogEntry";
 import { Empty, FilterSelect } from "./WorkbenchUI";
 
@@ -167,7 +167,6 @@ function LiveTrace({ trace, state, view, findingsById, task, running, agent, onA
   }
   const fileProgress = translate("agent:fileScanFilesScanned", { scanned: task.analyzed_files ?? 0, total: task.total_files ?? 0 });
   const action = running ? (fileScan ? fileProgress : runningNames.join(", ") || task.current_step || phaseLabel(task.current_phase)) : statusLabels[task.status] ?? task.status;
-  const tokenCount = auditTokens(task);
 
   return <>
     {agent && !fileScan && <div className="flex shrink-0 items-center justify-between gap-2 border-b border-primary/25 bg-primary/10 px-4 py-1.5 font-mono text-xs text-primary">
@@ -208,16 +207,7 @@ function LiveTrace({ trace, state, view, findingsById, task, running, agent, onA
         <span className="truncate" title={action || ""}>{action || ""}</span>
       </span>
       <span className="relative flex shrink-0 items-center gap-2 tabular-nums text-muted-foreground">
-        {fileScan ? <span>{fileProgress}</span>
-          : isV2Task(task) ? <span>{translate("agent:slices")} {task.slices_completed}/{task.slices_total}</span>
-            : <span>{translate("common:files")} {task.analyzed_files}/{task.total_files}</span>}
-        {!fileScan && <span className="border-l border-border pl-2">{translate("agent:tools")} {task.tool_calls_count}</span>}
-        <span
-          title={`${formatNumber(tokenCount)} ${translate("common:tokenUnit")}`}
-          className="border-l border-border pl-2"
-        >
-          {translate("agent:tokenUsage")} {formatTokenCount(tokenCount)}
-        </span>
+        {!fileScan && <span>{translate("agent:tools")} {task.tool_calls_count}</span>}
       </span>
     </footer>
   </>;

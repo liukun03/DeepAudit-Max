@@ -6,7 +6,7 @@
  */
 
 import { useTranslation } from "react-i18next";
-import { uiLocale } from "@/i18n";
+import { Link } from "react-router-dom";
 import { useState, useEffect, useLayoutEffect, useCallback, memo, useMemo, useRef } from "react";
 import {
   Dialog,
@@ -28,6 +28,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { Switch } from "@/components/ui/switch";
 import {
   FileText,
+  Languages,
   FileJson,
   FileCode,
   Download,
@@ -50,6 +51,12 @@ import {
   Clock,
 } from "lucide-react";
 import { apiClient } from "@/shared/api/serverClient";
+import {
+  createReportJob,
+  getReportTranslationStatus,
+  type AgentReportJob,
+  type ReportTranslationStatus,
+} from "@/shared/api/reportJobs";
 import type { AgentTask, AgentFinding } from "@/shared/api/agentTasks";
 
 // ============ Types ============
@@ -559,6 +566,11 @@ export const ReportExportDialog = memo(function ReportExportDialog({
   const { t: translate } = useTranslation();
   // 基础状态
   const [activeFormat, setActiveFormat] = useState<ReportFormat>("markdown");
+  const [reportLocale, setReportLocale] = useState<string>("en-US");
+  const [translationStatus, setTranslationStatus] = useState<ReportTranslationStatus | null>(null);
+  const [statusLoading, setStatusLoading] = useState(false);
+  const [creatingJob, setCreatingJob] = useState(false);
+  const [reportJob, setReportJob] = useState<AgentReportJob | null>(null);
   const [loadedPreview, setPreview] = useState<ReportPreview>({
     content: "",
     key: "",
@@ -577,7 +589,11 @@ export const ReportExportDialog = memo(function ReportExportDialog({
   // 预览缓存
   const previewCache = useRef<Map<string, string>>(new Map());
   const previewRequest = useRef(0);
-  const cacheKey = JSON.stringify([task?.id, activeFormat, uiLocale(), exportOptions]);
+  const chineseReport = reportLocale === "zh-CN";
+  const missingTranslationCount = translationStatus?.missing_findings ?? 0;
+  const awaitingTranslationStatus = chineseReport && (statusLoading || translationStatus === null);
+  const needsBackgroundReport = chineseReport && !statusLoading && missingTranslationCount > 0;
+  const cacheKey = JSON.stringify([task?.id, activeFormat, reportLocale, exportOptions]);
   const preview = loadedPreview.key === cacheKey ? loadedPreview : { content: "", loading: true, error: null };
   const printFrame = useRef<HTMLIFrameElement | null>(null);
 
@@ -609,7 +625,7 @@ export const ReportExportDialog = memo(function ReportExportDialog({
       // applies the selected export options consistently (code/remediation/metadata/compact).
       const params = {
         format: activeFormat,
-        locale: uiLocale(),
+        locale: reportLocale,
         include_code_snippets: exportOptions.includeCodeSnippets,
         include_remediation: exportOptions.includeRemediation,
         include_metadata: exportOptions.includeMetadata,
@@ -637,15 +653,51 @@ export const ReportExportDialog = memo(function ReportExportDialog({
         setPreview({ key: cacheKey, content: "", loading: false, error: translate("agent:couldNotLoadPreviewTryAgain") });
       }
     }
-  }, [task, activeFormat, exportOptions, cacheKey, translate]);
+  }, [task, activeFormat, reportLocale, exportOptions, cacheKey, translate]);
 
   // Load preview when format changes or dialog opens
   useEffect(() => {
-    if (open && task) {
+    setReportJob(null);
+  }, [reportLocale, activeFormat]);
+
+  useEffect(() => {
+    if (!open || !task || reportLocale !== "zh-CN") {
+      setTranslationStatus(null);
+      setStatusLoading(false);
+      return;
+    }
+    let active = true;
+    setStatusLoading(true);
+    setTranslationStatus(null);
+    getReportTranslationStatus(task.id)
+      .then(status => {
+        if (active) setTranslationStatus(status);
+      })
+      .catch(() => {
+        if (active) {
+          const translated = findings.filter(finding => Boolean(finding.translation)).length;
+          setTranslationStatus({
+            task_id: task.id,
+            total_findings: findings.length,
+            translated_findings: translated,
+            missing_findings: findings.length - translated,
+          });
+        }
+      })
+      .finally(() => {
+        if (active) setStatusLoading(false);
+      });
+    return () => { active = false; };
+  }, [open, task, reportLocale]);
+
+  // Preview only when the report can be rendered immediately; Chinese reports with
+  // missing translations are queued as background jobs instead.
+  useEffect(() => {
+    if (open && task && !awaitingTranslationStatus && !needsBackgroundReport) {
       void fetchPreview();
     }
     return () => { previewRequest.current++; };
-  }, [open, task, fetchPreview]);
+  }, [open, task, fetchPreview, awaitingTranslationStatus, needsBackgroundReport]);
 
   // 清除缓存当对话框关闭时
   useEffect(() => {
@@ -688,6 +740,27 @@ export const ReportExportDialog = memo(function ReportExportDialog({
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, cacheKey, preview.content]);
+
+  async function handleCreateBackgroundReport() {
+    if (!task || creatingJob || !needsBackgroundReport) return;
+    setCreatingJob(true);
+    try {
+      const job = await createReportJob(task.id, {
+        format: activeFormat,
+        locale: reportLocale,
+        include_code_snippets: exportOptions.includeCodeSnippets,
+        include_remediation: exportOptions.includeRemediation,
+        include_metadata: exportOptions.includeMetadata,
+        compact: exportOptions.compactMode,
+      });
+      setReportJob(job);
+      toast.success(translate("agent:reportJobCreated"));
+    } catch {
+      toast.error(translate("agent:reportJobCreateFailed"));
+    } finally {
+      setCreatingJob(false);
+    }
+  }
 
   // Handle copy to clipboard
   const handleCopy = async () => {
@@ -804,7 +877,7 @@ export const ReportExportDialog = memo(function ReportExportDialog({
           </div>
 
           {/* 两栏布局：左侧配置，右侧预览 */}
-          <div className="flex-1 flex min-h-0">
+          <div className="flex min-h-0 min-w-0 flex-1">
             {/* 左侧：格式选择和配置 */}
             <div className="w-72 flex-shrink-0 border-r border-border bg-card/50 p-4 space-y-4 overflow-y-auto">
               {/* 格式选择 */}
@@ -817,6 +890,42 @@ export const ReportExportDialog = memo(function ReportExportDialog({
                   activeFormat={activeFormat}
                   onFormatChange={setActiveFormat}
                 />
+              </div>
+
+              {/* 报告语言 */}
+              <div>
+                <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider mb-3 flex items-center gap-2">
+                  <Languages className="w-3.5 h-3.5" />
+                  {translate("agent:reportLanguage")}
+                </h3>
+                <div className="grid grid-cols-2 gap-2" role="group" aria-label={translate("agent:reportLanguage")}>
+                  {([
+                    { value: "zh-CN", labelKey: "agent:reportLanguageChinese" },
+                    { value: "en-US", labelKey: "agent:reportLanguageEnglish" },
+                  ] as const).map(option => {
+                    const active = reportLocale === option.value;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setReportLocale(option.value)}
+                        className={`h-9 rounded-lg border px-3 text-xs font-semibold transition-colors ${
+                          active
+                            ? "border-primary/50 bg-primary/10 text-primary"
+                            : "border-border bg-background text-muted-foreground hover:border-primary/30 hover:text-foreground"
+                        }`}
+                      >
+                        {translate(option.labelKey)}
+                      </button>
+                    );
+                  })}
+                </div>
+                {reportLocale === "zh-CN" && findings.some(finding => !finding.translation) && (
+                  <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
+                    {translate("agent:reportLanguageTranslationHint")}
+                  </p>
+                )}
               </div>
 
               {/* 导出选项 */}
@@ -846,9 +955,9 @@ export const ReportExportDialog = memo(function ReportExportDialog({
             </div>
 
             {/* 右侧：预览区域 */}
-            <div className="flex-1 flex flex-col min-h-0 cyber-dialog">
+            <div className="flex-1 min-w-0 flex flex-col min-h-0 cyber-dialog">
               {/* 预览工具栏 */}
-              <div className="flex-shrink-0 flex items-center justify-between px-4 py-2.5 border-b border-border bg-muted/50">
+              <div className="flex-shrink-0 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2.5 border-b border-border bg-muted/50">
                 <div className="flex items-center gap-3">
                   <div className="flex items-center gap-2">
                     <Eye className="w-4 h-4 text-muted-foreground" />
@@ -859,7 +968,7 @@ export const ReportExportDialog = memo(function ReportExportDialog({
                   </Badge>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2">
                   {/* 搜索框 */}
                   <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-muted border border-border">
                     <Search className="w-3.5 h-3.5 text-muted-foreground" />
@@ -868,7 +977,7 @@ export const ReportExportDialog = memo(function ReportExportDialog({
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
                       placeholder={translate("agent:search")}
-                      className="w-24 bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none"
+                      className="w-20 sm:w-24 bg-transparent text-xs text-foreground placeholder:text-muted-foreground outline-none"
                     />
                     {searchQuery && (
                       <span className="text-xs text-muted-foreground font-mono">
@@ -910,7 +1019,29 @@ export const ReportExportDialog = memo(function ReportExportDialog({
               <div className="flex-1 min-h-0 overflow-hidden">
                 <ScrollArea className="h-full">
                   <div className="p-5">
-                  {preview.loading ? (
+                  {awaitingTranslationStatus ? (
+                    <div className="flex min-h-[300px] flex-col items-center justify-center gap-3 px-6 text-center">
+                      <Loader2 className="size-6 motion-safe:animate-spin text-primary" aria-hidden="true" />
+                      <p className="text-sm font-semibold text-foreground">{translate("agent:reportCheckingTranslation")}</p>
+                    </div>
+                  ) : needsBackgroundReport ? (
+                    <div className="flex min-h-[300px] flex-col items-center justify-center gap-3 px-6 text-center">
+                      <span className="flex size-12 items-center justify-center rounded-full border border-primary/30 bg-primary/10 text-primary">
+                        <FileText className="size-5" aria-hidden="true" />
+                      </span>
+                      <div>
+                        <p className="text-sm font-semibold text-foreground">
+                          {translate(reportJob ? "agent:reportJobCreated" : "agent:reportNeedsBackground")}
+                        </p>
+                        <p className="mt-1 max-w-md text-xs leading-5 text-muted-foreground">
+                          {translate(
+                            reportJob ? "agent:reportJobCreatedHint" : "agent:reportNeedsBackgroundDescription",
+                            { count: missingTranslationCount }
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                  ) : preview.loading ? (
                     <PreviewSkeleton />
                   ) : preview.error ? (
                     <div className="flex items-center justify-center py-16">
@@ -977,39 +1108,65 @@ export const ReportExportDialog = memo(function ReportExportDialog({
                 {translate("common:cancel")}
               </Button>
 
-              {activeFormat === "html" && (
+              {!needsBackgroundReport && activeFormat === "html" && (
                 <Button variant="outline" onClick={printHtmlReport} disabled={!preview.content}>
                   {translate("agent:printOrSavePdf")}
                 </Button>
               )}
-              <Button
-                onClick={handleDownload}
-                disabled={downloading || preview.loading || !preview.content}
-                className={`
+              {needsBackgroundReport ? (
+                reportJob ? (
+                  <Link
+                    to={`/projects/${task.project_id}?tab=reports`}
+                    onClick={() => onOpenChange(false)}
+                    className="inline-flex h-10 items-center gap-2 rounded-md bg-primary px-6 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
+                  >
+                    <FileText className="size-4" aria-hidden="true" />
+                    {translate("agent:reportGoToManagement")}
+                  </Link>
+                ) : (
+                  <Button
+                    onClick={() => void handleCreateBackgroundReport()}
+                    disabled={creatingJob || awaitingTranslationStatus}
+                    className="h-10 px-6 text-sm font-medium bg-primary hover:bg-primary/90"
+                  >
+                    {creatingJob ? (
+                      <Loader2 className="mr-2 size-4 motion-safe:animate-spin" aria-hidden="true" />
+                    ) : (
+                      <FileText className="mr-2 size-4" aria-hidden="true" />
+                    )}
+                    {translate(creatingJob ? "agent:reportCreatingJob" : "agent:reportCreateJob")}
+                  </Button>
+                )
+              ) : (
+                <Button
+                  onClick={handleDownload}
+                  disabled={downloading || preview.loading || !preview.content}
+                  className={`
                   h-10 px-6 text-sm font-medium transition-all duration-300
                   ${downloadSuccess
                     ? "bg-emerald-600 hover:bg-emerald-600"
                     : "bg-primary hover:bg-primary/90"
                   }
                 `}
-              >
-                {downloading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                    {translate("common:exporting")}
-                  </>
-                ) : downloadSuccess ? (
-                  <>
-                    <Check className="w-4 h-4 mr-2" />
-                    {translate("common:exportComplete")}
-                  </>
-                ) : (
-                  <>
-                    <Download className="w-4 h-4 mr-2" />
-                    {translate("agent:download")} {FORMAT_CONFIG[activeFormat].label}
-                  </>
-                )}
-              </Button>
+                >
+                  {downloading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                      {translate("common:exporting")}
+                    </>
+                  ) : downloadSuccess ? (
+                    <>
+                      <Check className="w-4 h-4 mr-2" />
+                      {translate("common:exportComplete")}
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-4 h-4 mr-2" />
+                      {translate("agent:download")} {FORMAT_CONFIG[activeFormat].label}
+                    </>
+                  )}
+                </Button>
+              )}
             </div>
           </div>
         </div>

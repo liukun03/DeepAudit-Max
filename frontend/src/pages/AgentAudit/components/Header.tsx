@@ -1,5 +1,5 @@
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Cpu, Download, Loader2, Plus, RotateCcw, Square } from "lucide-react";
+import { ArrowLeft, Download, Loader2, Plus, RotateCcw, Square } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { isFileScanTask, isV2Task } from "../workbench";
@@ -22,18 +22,7 @@ export function Header({ task, isRunning, canCancel, isCancelling, onCancel, can
       <Link to="/agent-audit" aria-label={translate("agent:backToAuditTasks")} title={translate("agent:backToAuditTasks")} className="grid size-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground">
         <ArrowLeft className="size-4" />
       </Link>
-      <div className="flex shrink-0 items-center gap-2 border-r border-border pr-2.5">
-        <span className="relative rounded-lg border border-primary/35 bg-primary/10 p-1.5 text-primary">
-          <Cpu className="size-4" aria-label="QZAUDIT" />
-          {isRunning && <span className="absolute -right-1 -top-1 size-2 rounded-full bg-emerald-500"><span className="absolute inset-0 rounded-full bg-emerald-500 motion-safe:animate-ping" /></span>}
-        </span>
-        <span className="hidden flex-col leading-none xl:flex">
-          <strong className="text-sm tracking-widest">QZ<span className="text-primary">AUDIT</span></strong>
-          <span className="mt-0.5 text-[9px] uppercase tracking-[0.16em] text-muted-foreground">{translate("common:uiSecurityAgent")}</span>
-        </span>
-      </div>
       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 lg:flex-nowrap">
-        <span className="rounded border border-border bg-background px-1.5 py-0.5 text-[10px] tracking-wider text-muted-foreground">{translate("agent:taskLabel")}</span>
         <h1 className="min-w-0 truncate font-mono text-sm font-semibold" title={name}>{name}</h1>
         <StatusBadge status={task.status} size="sm" />
         {fileScan && <span className="shrink-0 rounded border border-violet-500/35 bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300">{translate("agent:quickScanMode")}</span>}
@@ -45,18 +34,16 @@ export function Header({ task, isRunning, canCancel, isCancelling, onCancel, can
       </div>
     </div>
     <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
-      {v2 && canResume && <Button size="sm" variant="outline" disabled={isResuming} onClick={onResume}
-        className={`${control} border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300`}>
+      {v2 && canResume && <Button size="sm" variant="outline" disabled={isResuming} onClick={onResume} className={control}>
         {isResuming ? <Loader2 className="motion-safe:animate-spin" /> : <RotateCcw />}{fileScan ? translate("agent:rescan") : translate("agent:resumeFromCheckpoint")}
       </Button>}
-      {v2 && canCancel && isRunning && <Button size="sm" variant="outline" disabled={isCancelling} onClick={onCancel}
-        className={`${control} border-rose-500/35 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:text-rose-300`}>
+      {v2 && canCancel && isRunning && <Button size="sm" variant="destructive" disabled={isCancelling} onClick={onCancel} className={control}>
         {isCancelling ? <Loader2 className="motion-safe:animate-spin" /> : <Square />}{translate("agent:stopTask")}
       </Button>}
-      <Button size="sm" variant="outline" onClick={onExport} className={`${control} border-cyan-500/35 bg-cyan-500/10 text-cyan-700 hover:bg-cyan-500/20 dark:text-cyan-300`}>
+      <Button size="sm" variant="outline" onClick={onExport} className={control}>
         <Download />{translate("common:exportReport")}
       </Button>
-      <Button size="sm" onClick={onNewAudit} className={`${control} border-primary/40 bg-primary/15 text-primary hover:bg-primary/25`}><Plus />{translate("agent:newAudit")}</Button>
+      <Button size="sm" onClick={onNewAudit} className={control}><Plus />{translate("agent:newAudit")}</Button>
     </div>
     {isRunning && <div className="pointer-events-none absolute inset-x-1/4 bottom-0 h-px bg-gradient-to-r from-transparent via-emerald-500/60 to-transparent" />}
   </header>;

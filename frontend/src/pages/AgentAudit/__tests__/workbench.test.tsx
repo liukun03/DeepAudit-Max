@@ -31,6 +31,7 @@ vi.mock("@/shared/api/agentTasks", async importOriginal => ({
   getAgentTask: vi.fn(), getAgentFindings: vi.fn(), getAgentTree: vi.fn(), getAgentSlices: vi.fn(),
   getAgentBlackboard: vi.fn(), getAgentSignals: vi.fn(), getAgentEvents: vi.fn(), listAgentEvents: vi.fn(), updateAgentFinding: vi.fn(),
   streamAgentEvents: vi.fn(), resumeAgentTask: vi.fn(),
+  getFindingTranslationEnabled: vi.fn(), translateAgentFinding: vi.fn(),
 }));
 afterEach(cleanup);
 
@@ -110,7 +111,9 @@ describe("audit presentation", () => {
     expect(findingGroup(finding({ verification_tier: "tier_c_static", critic_verdict: null }), false)).toBe("review");
     expect(findingGroup(finding({ verification_tier: "tier_c_static", critic_verdict: "rejected_fp" }), false)).toBe("rejected");
     expect(findingGroup(finding({ verification_tier: "unverified", critic_verdict: "accepted" }), false)).toBe("review");
-    expect(tierLabel("tier_b_script")).toContain("B 级");
+    expect(tierLabel("tier_a_poc")).toBe("PoC 已复现");
+    expect(tierLabel("tier_b_script")).toBe("脚本实测");
+    expect(tierLabel("tier_c_static")).toBe("静态证据链确证");
     expect(tierLabel("unverified")).toBe("待验证");
     expect(verdictLabel("rejected_fp")).toBe("拦截误报");
     expect(verdictLabel(null)).toBe("待审查");
@@ -157,7 +160,7 @@ describe("audit presentation", () => {
   });
 });
 
-const renderTask = () => render(<MemoryRouter initialEntries={["/agent-audit/task"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+const renderTask = (path = "/agent-audit/task") => render(<MemoryRouter initialEntries={[path]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
   <Routes><Route path="/agent-audit/:taskId" element={<AgentAuditPage />} /></Routes>
 </MemoryRouter>);
 
@@ -196,6 +199,7 @@ describe("workbench route", () => {
     vi.mocked(api.getAgentSlices).mockResolvedValue([]);
     vi.mocked(api.getAgentSignals).mockResolvedValue([]);
     vi.mocked(api.getAgentBlackboard).mockResolvedValue([]);
+    vi.mocked(api.getFindingTranslationEnabled).mockResolvedValue(false);
   });
 
   it("shows the estimated task cost in CNY", async () => {
@@ -206,6 +210,83 @@ describe("workbench route", () => {
     renderTask();
 
     expect(await screen.findByText(/¥0\.072/)).toBeVisible();
+  });
+
+  it("hides the translation button when finding translation is disabled", async () => {
+    renderTask();
+    await userEvent.click(await screen.findByRole("tab", { name: /漏洞与证据链/ }));
+    await screen.findByText("校验缺失");
+    expect(screen.queryByRole("button", { name: "翻译为中文" })).toBeNull();
+  });
+
+  it("translates all finding text fields and toggles back to the original", async () => {
+    vi.mocked(api.getFindingTranslationEnabled).mockResolvedValue(true);
+    const source = finding({
+      id: "translated-finding",
+      title: "English title",
+      description: "English description",
+      is_verified: true,
+      verification_tier: "tier_b_script",
+      critic_verdict: "accepted",
+      critic_reasoning: "English reasoning",
+      attack_preconditions: "English preconditions",
+      fix_description: "English fix",
+      poc_steps: ["English step"],
+      evidence_chain: [{
+        step: 1, role: "source", file_path: "src/a.ts", line_start: 1, line_end: 2,
+        explanation: "English explanation",
+      }],
+      counter_evidence: [{ file_path: "src/a.ts", line_start: 3, line_end: 4, note: "English note" }],
+    });
+    vi.mocked(api.getAgentFindings).mockResolvedValue([source]);
+    vi.mocked(api.translateAgentFinding).mockResolvedValue({
+      finding_id: source.id,
+      locale: "zh-CN",
+      cached: false,
+      translation: {
+        title: "中文标题",
+        description: "中文描述",
+        critic_reasoning: "中文理由",
+        attack_preconditions: "中文前置条件",
+        fix_description: "中文修复",
+        poc_steps: ["中文步骤"],
+        evidence_chain: [{ step: 1, explanation: "中文解释" }],
+        counter_evidence: [{ note: "中文备注" }],
+      },
+    });
+    renderTask();
+    await userEvent.click(await screen.findByRole("tab", { name: /漏洞与证据链/ }));
+    await userEvent.click(await screen.findByText("English title"));
+    await userEvent.click(screen.getByRole("button", { name: "翻译为中文" }));
+
+    expect(api.translateAgentFinding).toHaveBeenCalledWith("task", source.id);
+    expect((await screen.findAllByText("中文标题")).length).toBeGreaterThan(0);
+    expect(screen.getByText("中文描述")).toBeVisible();
+    expect(screen.getByText("中文解释")).toBeVisible();
+    expect(screen.getByText("中文理由")).toBeVisible();
+    expect(screen.getByText("中文前置条件")).toBeVisible();
+    expect(screen.getByText("中文备注")).toBeVisible();
+    expect(screen.getByText("中文步骤")).toBeVisible();
+    expect(screen.getByText("中文修复")).toBeVisible();
+
+    await userEvent.click(screen.getByRole("button", { name: "显示原文" }));
+    expect(screen.getByText("English description")).toBeVisible();
+    expect(screen.queryByText("中文描述")).toBeNull();
+  });
+
+  it("opens the findings tab focused on the linked finding", async () => {
+    vi.mocked(api.getAgentFindings).mockResolvedValue([
+      finding({ id: "first", title: "First finding", is_verified: true, verification_tier: "tier_b_script", critic_verdict: "accepted" }),
+      finding({ id: "target", title: "Target finding", is_verified: true, verification_tier: "tier_b_script", critic_verdict: "accepted" }),
+    ]);
+    renderTask("/agent-audit/task?finding=target");
+
+    expect(await screen.findByRole("tab", { name: /漏洞与证据链/ })).toHaveAttribute("aria-selected", "true");
+    const target = await screen.findByText("Target finding");
+    expect(target.closest('[role="button"]')).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("First finding").closest('[role="button"]')).toHaveAttribute("aria-expanded", "false");
+    expect(target.closest("article")?.textContent).toContain("#2");
+    expect(screen.getByText("First finding").closest("article")?.textContent).toContain("#1");
   });
 
   it("shows file scan progress as files and only loads file scan resources", async () => {
@@ -229,7 +310,7 @@ describe("workbench route", () => {
     expect(screen.queryByRole("tab", { name: "审计切片" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Agent 执行树" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "攻击面与安全黑板" })).toBeNull();
-    expect(screen.queryByRole("tab", { name: "SAST 信号消化池" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "静态扫描告警" })).toBeNull();
     expect(api.getAgentTree).not.toHaveBeenCalled();
     expect(api.getAgentSignals).not.toHaveBeenCalled();
     expect(api.getAgentBlackboard).not.toHaveBeenCalled();
@@ -255,13 +336,14 @@ describe("workbench route", () => {
 
     await userEvent.click(await screen.findByRole("tab", { name: "漏洞与证据链" }));
     expect(await screen.findByRole("button", { name: /扫描发现.*1/ })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(screen.getByText("校验缺失"));
     expect(screen.getByText("缺少边界检查")).toBeVisible();
     expect(screen.getByRole("heading", { name: "修复建议与人工处置" })).toBeVisible();
     expect(screen.getByText("补充输入校验")).toBeVisible();
     expect(screen.queryByText("待验证")).toBeNull();
     expect(screen.queryByText("待审查")).toBeNull();
     expect(screen.queryByText("验证与修复")).toBeNull();
-    expect(screen.queryByText("Critic 审查")).toBeNull();
+    expect(screen.queryByText("独立复核")).toBeNull();
     expect(screen.getByRole("button", { name: "确认漏洞" })).toBeEnabled();
     expect(screen.getByText("扫描发现 1")).toBeVisible();
     expect(screen.queryByText("已验证 0")).toBeNull();
@@ -383,7 +465,7 @@ describe("workbench route", () => {
     [null, "标准引擎 / 全仓深扫"],
     [["src/a.ts", "src/b.ts"], "标准引擎 / 定向深扫 (2 文件)"],
   ] as const)("shows the v2 review scope for %j", async (files, label) => {
-    vi.mocked(api.getAgentTask).mockResolvedValue(task({ audit_profile: "quick", target_files: files && [...files] }));
+    vi.mocked(api.getAgentTask).mockResolvedValue(task({ audit_profile: "standard", target_files: files && [...files] }));
     renderTask();
     expect(await screen.findByText(label)).toBeVisible();
   });
@@ -404,7 +486,7 @@ describe("workbench route", () => {
     expect(screen.queryByRole("button", { name: "确认漏洞" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "审计切片" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "攻击面与安全黑板" })).toBeNull();
-    expect(screen.queryByRole("tab", { name: "SAST 信号消化池" })).toBeNull();
+    expect(screen.queryByRole("tab", { name: "静态扫描告警" })).toBeNull();
     expect(api.getAgentSlices).not.toHaveBeenCalled();
     expect(api.getAgentBlackboard).not.toHaveBeenCalled();
     expect(api.getAgentSignals).not.toHaveBeenCalled();
@@ -511,7 +593,8 @@ describe("workbench route", () => {
     // The progress panel shows the same verified and statically confirmed counts
     expect(screen.getByText("已验证 0")).toBeVisible();
     expect(screen.getByText("静态确认 1")).toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: /Critic 已拦截误报.*1/ }));
+    await userEvent.click(screen.getByRole("button", { name: /复核已拦截误报.*1/ }));
+    await userEvent.click(screen.getByText("已检查的信号"));
     expect(screen.getByText("已有校验")).toBeVisible();
     expect(screen.getByText("0%")).toBeVisible();
     expect(screen.getByText("validator")).toBeVisible();
@@ -585,10 +668,12 @@ describe("workbench route", () => {
     await user.selectOptions(status, "new");
     vi.mocked(api.updateAgentFinding).mockResolvedValue(updated);
     vi.mocked(api.getAgentFindings).mockResolvedValue([updated]);
+    await user.click(screen.getByText("校验缺失"));
     await user.click(screen.getByRole("button", { name: "可疑 / 待复核" }));
     expect(api.updateAgentFinding).toHaveBeenCalledWith(entry.task_id, entry.id, { status: "needs_review" });
     expect(await screen.findByText("当前筛选下没有发现")).toBeVisible();
     await user.selectOptions(status, "needs_review");
+    await user.click(screen.getByText("校验缺失"));
     expect(screen.getByRole("button", { name: "可疑 / 待复核" })).toBeDisabled();
     expect(screen.getByText("人工处置")).toHaveTextContent("可疑 / 待复核");
   });
@@ -602,6 +687,9 @@ describe("workbench route", () => {
     vi.mocked(api.getAgentBlackboard).mockResolvedValue([{
       id: "note", task_id: "task", note_type: "custom_rule", note_key: "bounds", author_agent_id: "one",
       created_at: "2026-01-01T00:00:00Z", payload: { rule_id: "bounds" },
+    }, {
+      id: "defense-note", task_id: "task", note_type: "defense", note_key: "def-csrf", author_agent_id: "one",
+      created_at: "2026-01-01T00:00:00Z", payload: { name: "CSRF guard" },
     }]);
     vi.mocked(api.getAgentSignals).mockResolvedValue([{
       id: "signal", task_id: "task", tool_name: "custom_rule", rule_id: "bounds", cwe_id: null, severity: "high",
@@ -621,16 +709,17 @@ describe("workbench route", () => {
     expect(screen.getByLabelText("按 Agent 筛选")).toHaveValue("");
     expect(screen.getByText("src/input.ts")).toBeVisible();
     await userEvent.click(screen.getByRole("tab", { name: "攻击面与安全黑板" }));
-    expect(screen.getByText("1 条关联信号")).toBeVisible();
-    await userEvent.click(screen.getByText("1 条关联信号"));
+    expect(screen.getByRole("heading", { name: /全局防护措施/ })).toBeVisible();
+    expect(screen.getByText("1 条关联告警")).toBeVisible();
+    await userEvent.click(screen.getByText("1 条关联告警"));
     await userEvent.click(screen.getByRole("button", { name: /src\/input.ts:1-2.*输入范围/ }));
-    expect(screen.getByRole("tab", { name: "SAST 信号消化池" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "静态扫描告警" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByRole("button", { name: "查看关联发现" })).toBeVisible();
     await userEvent.click(screen.getByRole("tab", { name: "攻击面与安全黑板" }));
-    await userEvent.click(screen.getByRole("tab", { name: "SAST 信号消化池" }));
-    fireEvent.change(screen.getByLabelText("信号工具"), { target: { value: "bandit" } });
-    expect(screen.getByText("当前筛选下没有信号")).toBeVisible();
-    fireEvent.change(screen.getByLabelText("信号工具"), { target: { value: "custom_rule" } });
+    await userEvent.click(screen.getByRole("tab", { name: "静态扫描告警" }));
+    fireEvent.change(screen.getByLabelText("扫描工具"), { target: { value: "bandit" } });
+    expect(screen.getByText("当前筛选下没有告警")).toBeVisible();
+    fireEvent.change(screen.getByLabelText("扫描工具"), { target: { value: "custom_rule" } });
     await userEvent.click(screen.getByText("输入范围"));
     await userEvent.click(screen.getByRole("button", { name: "查看关联发现" }));
     expect(screen.getByText("校验缺失")).toBeVisible();
@@ -651,7 +740,7 @@ describe("workbench route", () => {
     renderTask();
     expect(await screen.findByText("复核结果")).toBeVisible();
     const entries = within(screen.getByLabelText("执行流记录")).getAllByRole("listitem");
-    const tags = ["工具", "思考", "工具", "评审", "漏洞"];
+    const tags = ["工具", "思考", "工具", "复核", "漏洞"];
     expect(entries).toHaveLength(tags.length);
     tags.forEach((tag, i) => expect(within(entries[i]).getByText(tag)).toBeVisible());
     expect(within(entries[1]).queryByText("已记录")).not.toBeInTheDocument();
@@ -669,7 +758,7 @@ describe("workbench route", () => {
     expect(within(entries[3]).getByText("边界已验证")).toBeVisible();
     await userEvent.click(within(entries[3]).getByRole("button", { name: "查看证据链" }));
     expect(screen.getByRole("tab", { name: "漏洞与证据链" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("button", { name: /Critic 已拦截误报/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /复核已拦截误报/ })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("先前已检查")).toBeVisible();
   });
 

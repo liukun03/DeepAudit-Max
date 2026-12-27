@@ -116,7 +116,7 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
           { input: cmd, output: "Opening audit task history..." },
         ]);
         setTimeout(() => {
-          navigate("/agent-audit");
+          navigate("/agent-audit/tasks");
         }, 250);
         return;
       }
@@ -431,7 +431,7 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
             </div>
             <button
               type="button"
-              onClick={() => navigate("/agent-audit")}
+              onClick={() => navigate("/agent-audit/tasks")}
               className="inline-flex items-center gap-1.5 text-xs font-mono text-muted-foreground hover:text-primary transition-colors"
             >
               <ClipboardList className="w-3.5 h-3.5" />

@@ -36,14 +36,130 @@ function expandNestedJson(value: unknown, depth = 0): unknown {
   return value;
 }
 
+const TRUNCATED_SUFFIX = /\s*\.\.\.\s*\((?:truncated|\d+\s+chars?\s+truncated)\)\s*$/i;
+
+/** Close a JSON document that was cut mid-value so it can still be pretty-printed. */
+function repairTruncatedJson(source: string): string | null {
+  type Frame = { kind: "{" | "["; state: "keyOrEnd" | "colon" | "value" | "commaOrEnd" | "valueOrEnd"; keyStart?: number };
+  const stack: Frame[] = [];
+  let inString = false;
+  let escape = false;
+  let stringIsKey = false;
+  let stringStart = -1;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (inString) {
+      if (escape) { escape = false; continue; }
+      if (ch === "\\") { escape = true; continue; }
+      if (ch === '"') {
+        inString = false;
+        const current = stack[stack.length - 1];
+        if (current) current.state = current.kind === "{" && stringIsKey ? "colon" : "commaOrEnd";
+      }
+      continue;
+    }
+    if (ch === '"') {
+      const current = stack[stack.length - 1];
+      inString = true;
+      escape = false;
+      stringStart = i;
+      stringIsKey = current?.kind === "{" && current.state === "keyOrEnd";
+      if (stringIsKey && current) current.keyStart = i;
+      continue;
+    }
+    if (/\s/.test(ch)) continue;
+    const current = stack[stack.length - 1];
+    if (ch === "{") { stack.push({ kind: "{", state: "keyOrEnd" }); continue; }
+    if (ch === "[") { stack.push({ kind: "[", state: "valueOrEnd" }); continue; }
+    if (ch === "}" || ch === "]") {
+      stack.pop();
+      const parent = stack[stack.length - 1];
+      if (parent) parent.state = "commaOrEnd";
+      continue;
+    }
+    if (ch === ":") { if (current?.kind === "{") current.state = "value"; continue; }
+    if (ch === ",") { if (current) current.state = current.kind === "{" ? "keyOrEnd" : "valueOrEnd"; continue; }
+    let end = i;
+    while (end < source.length && !/[\s,}\]]/.test(source[end])) end++;
+    i = end - 1;
+    if (current) current.state = "commaOrEnd";
+  }
+
+  const current = stack[stack.length - 1];
+  let out: string;
+  if (inString) {
+    if (stringIsKey) {
+      let cut = stringStart;
+      while (cut > 0 && /\s/.test(source[cut - 1])) cut--;
+      if (source[cut - 1] === ",") cut--;
+      out = source.slice(0, Math.max(0, cut)).trimEnd();
+      if (current) current.state = current.kind === "{" ? "keyOrEnd" : "valueOrEnd";
+    } else {
+      const end = escape ? source.length - 1 : source.length;
+      out = source.slice(0, end) + '"';
+      if (current) current.state = "commaOrEnd";
+    }
+  } else {
+    out = source.trimEnd();
+    if (current?.kind === "{" && (current.state === "colon" || current.state === "value") && current.keyStart !== undefined) {
+      let cut = current.keyStart;
+      while (cut > 0 && /\s/.test(out[cut - 1])) cut--;
+      if (out[cut - 1] === ",") cut--;
+      out = out.slice(0, Math.max(0, cut)).trimEnd();
+      current.state = "keyOrEnd";
+    } else if (out.endsWith(",")) {
+      out = out.slice(0, -1).trimEnd();
+      if (current) current.state = current.kind === "{" ? "keyOrEnd" : "valueOrEnd";
+    }
+  }
+  for (let i = stack.length - 1; i >= 0; i--) out += stack[i].kind === "{" ? "}" : "]";
+  try {
+    JSON.parse(out);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** Pretty-print parsed JSON while rendering decoded string content so escaped code and output stay readable. */
+function formatReadableJsonValue(value: unknown, depth = 0): string {
+  const indent = "  ".repeat(depth);
+  const childIndent = "  ".repeat(depth + 1);
+  if (value === null) return "null";
+  if (typeof value === "string") return `"${value.replace(/\r\n?/g, "\n")}"`;
+  if (typeof value === "number" || typeof value === "boolean") return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    if (!value.length) return "[]";
+    return `[\n${value.map(item => childIndent + formatReadableJsonValue(item, depth + 1)).join(",\n")}\n${indent}]`;
+  }
+  if (typeof value === "object") {
+    const entries = Object.entries(value as Record<string, unknown>);
+    if (!entries.length) return "{}";
+    return `{\n${entries.map(([key, item]) => (
+      `${childIndent}${JSON.stringify(key)}: ${formatReadableJsonValue(item, depth + 1)}`
+    )).join(",\n")}\n${indent}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
 /** Pretty-print JSON tool output and expand JSON-encoded string fields such as artifact previews. */
 export function formatReadableJson(text: string): string {
   const trimmed = (text ?? "").trim();
   if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return text;
+  const truncated = trimmed.match(TRUNCATED_SUFFIX);
+  const body = truncated ? trimmed.slice(0, truncated.index).trimEnd() : trimmed;
+  const suffix = truncated ? `\n\n… ${truncated[0].trim().replace(/^\.\.\.\s*/, "")}` : "";
   try {
-    return JSON.stringify(expandNestedJson(JSON.parse(trimmed)), null, 2);
+    return formatReadableJsonValue(expandNestedJson(JSON.parse(body))) + suffix;
   } catch {
-    return text;
+    if (!truncated) return text;
+    const repaired = repairTruncatedJson(body);
+    if (!repaired) return text;
+    try {
+      return formatReadableJsonValue(expandNestedJson(JSON.parse(repaired))) + suffix;
+    } catch {
+      return text;
+    }
   }
 }
 

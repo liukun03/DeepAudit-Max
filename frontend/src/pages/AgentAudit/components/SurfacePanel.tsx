@@ -14,6 +14,14 @@ const categories = [
   { key: "custom_rule", get title() { return i18n.t("agent:customRulesAndMatches"); }, icon: FileSearch },
 ];
 
+const noteTypeAliases: Record<string, string> = {
+  defense: "defense_primitive",
+};
+
+function canonicalNoteType(type: string) {
+  return noteTypeAliases[type] ?? type;
+}
+
 function Entrypoints({ notes, extracted }: { notes: AuditBlackboardNote[]; extracted: unknown[] }) {
   const { t: translate } = useTranslation();
   const entries = notes.map(note => ({ title: note.note_key, payload: note.payload, agent: note.author_agent_id }));
@@ -52,7 +60,7 @@ export function SurfacePanel({ task, notes, signals, onSignal }: {
     delete summary.entrypoints;
     delete summary.entry_points;
   }
-  const otherTypes = [...new Set(notes.map(n => n.note_type))].filter(type => type !== "entrypoint" && !categories.some(c => c.key === type));
+  const otherTypes = [...new Set(notes.map(n => canonicalNoteType(n.note_type)))].filter(type => type !== "entrypoint" && !categories.some(c => c.key === type));
   const sections = [...categories, ...otherTypes.map(key => ({ key, title: key, icon: Braces }))];
   const hitsByRule = useMemo(() => {
     const rules = new Map<string, AuditSastSignal[]>();
@@ -73,7 +81,7 @@ export function SurfacePanel({ task, notes, signals, onSignal }: {
     </details>}
     <Entrypoints notes={notes.filter(note => note.note_type === "entrypoint")} extracted={Array.isArray(extracted) ? extracted : []} />
     {!notes.length ? <Empty>{translate("agent:noSharedBlackboardEntriesYet")}</Empty> : sections.map(({ key, title, icon: Icon }) => {
-      const entries = notes.filter(note => note.note_type === key);
+      const entries = notes.filter(note => canonicalNoteType(note.note_type) === key);
       if (!entries.length) return null;
       return <section key={key} className="space-y-2">
         <h3 className="flex items-center gap-2 text-sm font-semibold"><Icon size={15} />{title}<Tag>{entries.length}</Tag></h3>
