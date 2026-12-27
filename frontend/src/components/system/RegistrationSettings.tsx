@@ -115,7 +115,7 @@ export function RegistrationSettings() {
           </Button>
         </div>
       ) : (
-        <div className="p-6">
+        <div className="space-y-4 p-6">
           <div className="flex flex-col gap-4 rounded-lg border border-border bg-muted/20 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 items-start gap-3">
               <UserCheck className={`mt-0.5 size-5 shrink-0 ${
@@ -143,6 +143,10 @@ export function RegistrationSettings() {
                 onCheckedChange={checked => void saveSettings({ registrationApprovalRequired: checked })}
               />
             </div>
+          </div>
+          <div className="flex items-center gap-2 border-t border-dashed border-border pt-4 text-xs text-muted-foreground">
+            <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span>{translate("system:settingsAutoSavedHint")}</span>
           </div>
         </div>
       )}

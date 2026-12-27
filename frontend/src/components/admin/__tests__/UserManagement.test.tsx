@@ -55,6 +55,19 @@ async function choose(container: ReturnType<typeof within>, name: string, option
   fireEvent.click(await screen.findByRole("option", { name: option }));
 }
 
+it("shows the username as the primary label with full name and email on one line", async () => {
+  await open();
+  const cell = within(screen.getByText(member.username).closest("tr")!);
+  const primary = cell.getByText(member.username);
+  expect(primary).toHaveClass("font-semibold");
+  const nameLine = cell.getByText(member.full_name);
+  const emailLine = cell.getByText(member.email);
+  expect(nameLine.parentElement).toBe(emailLine.parentElement);
+  expect(nameLine.parentElement).toHaveClass("flex");
+  expect(nameLine.parentElement).toHaveTextContent("Team Member·member@example.org");
+  expect(cell.getByText(member.username)).not.toHaveTextContent(member.full_name);
+});
+
 it("pages, filters by role and status, debounces searches and keeps summary counts global", async () => {
   rows.push(...Array.from({ length: 18 }, (_, i) => ({
     ...member, id: String(i), full_name: "Test " + i, email: `test${i}@example.org`,
@@ -64,7 +77,7 @@ it("pages, filters by role and status, debounces searches and keeps summary coun
   expect(screen.getByText("Admins").nextElementSibling).toHaveTextContent("1");
   expect(screen.getByText("Pending approvals").nextElementSibling).toHaveTextContent("1");
   expect(screen.getByText("Disabled users").nextElementSibling).toHaveTextContent("1");
-  expect(row(member.email).getByText("555-1234")).toBeVisible();
+  expect(screen.queryByText("555-1234")).toBeNull();
   await user.click(screen.getByRole("button", { name: "Next" }));
   expect(await screen.findByText("test17@example.org")).toBeVisible();
   expect(apiClient.get).toHaveBeenLastCalledWith("/users/", { params: expect.objectContaining({ skip: 20, limit: 20 }) });
@@ -86,14 +99,14 @@ it("creates an inactive admin without a manual password and allows an empty emai
   const dialog = within(screen.getByRole("dialog"));
   await user.type(dialog.getByLabelText("Name"), "New User");
   await user.type(dialog.getByLabelText("Username (Employee ID)"), "newuser");
-  await user.type(dialog.getByLabelText("Phone (optional)"), "123456");
+  expect(dialog.queryByLabelText("Phone (optional)")).toBeNull();
   expect(dialog.queryByLabelText("Password")).toBeNull();
   expect(dialog.getByText(/Qzyh@123/)).toBeVisible();
   await choose(dialog, "Role", "Administrator");
   await user.click(dialog.getByRole("switch", { name: "Active" }));
   await user.click(dialog.getByRole("button", { name: "Create user" }));
   expect(post).toHaveBeenCalledWith("/users/", {
-    username: "newuser", full_name: "New User", email: undefined, phone: "123456", role: "admin", is_active: false,
+    username: "newuser", full_name: "New User", email: undefined, role: "admin", is_active: false,
   });
   expect(screen.queryByRole("dialog")).toBeNull();
 });
@@ -110,7 +123,7 @@ it("protects the current administrator and refreshes the signed-in profile after
   expect(dialog.getByDisplayValue("admin")).toBeDisabled();
   await user.type(dialog.getByLabelText("Name"), " Jr");
   await user.click(dialog.getByRole("button", { name: "Save changes" }));
-  expect(put).toHaveBeenCalledWith("/users/admin-id", { full_name: "Admin One Jr", email: me.email, phone: "" });
+  expect(put).toHaveBeenCalledWith("/users/admin-id", { full_name: "Admin One Jr", email: me.email });
   expect(auth.refreshUser).toHaveBeenCalledOnce();
 });
 
@@ -120,11 +133,10 @@ it("updates a profile and role without changing the password or activation state
   await user.click(row(member.email).getByRole("button", { name: "Edit user" }));
   const dialog = within(screen.getByRole("dialog"));
   await choose(dialog, "Role", "Administrator");
-  await user.clear(dialog.getByLabelText("Phone (optional)"));
   fireEvent.change(dialog.getByLabelText("Email (optional)"), { target: { value: "new@example.org" } });
   await user.click(dialog.getByRole("button", { name: "Save changes" }));
   expect(put).toHaveBeenCalledWith("/users/member", {
-    full_name: member.full_name, email: "new@example.org", phone: "", role: "admin",
+    full_name: member.full_name, email: "new@example.org", role: "admin",
   });
 });
 

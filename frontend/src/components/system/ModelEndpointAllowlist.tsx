@@ -4,13 +4,14 @@
 
 import { useEffect, useState } from "react";
 import { isAxiosError } from "axios";
-import { AlertCircle, CheckCircle2, Loader2, RotateCcw, Save, ShieldCheck } from "lucide-react";
+import { AlertCircle, CheckCircle2, ShieldCheck } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/shared/api/database";
+import { SettingsActionBar } from "./SettingsActionBar";
 import { SettingsHelpPopover } from "./SettingsHelpPopover";
 
 function parseEndpointLines(value: string): string[] {
@@ -143,19 +144,12 @@ export function ModelEndpointAllowlist() {
       ) : (
         <div className="space-y-5 p-6">
           <div className="space-y-2">
-            <div className="flex items-center justify-between gap-3">
-              <label
-                htmlFor="model-endpoint-allowlist"
-                className="text-xs font-bold uppercase text-muted-foreground"
-              >
-                {translate("system:allowedModelEndpoints")}
-              </label>
-              {dirty && !loading && (
-                <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
-                  {translate("system:unsavedChanges")}
-                </span>
-              )}
-            </div>
+            <label
+              htmlFor="model-endpoint-allowlist"
+              className="text-xs font-bold uppercase text-muted-foreground"
+            >
+              {translate("system:allowedModelEndpoints")}
+            </label>
             <Textarea
               id="model-endpoint-allowlist"
               aria-label={translate("system:allowedModelEndpoints")}
@@ -185,34 +179,18 @@ export function ModelEndpointAllowlist() {
             )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-dashed border-border pt-4">
-            <p className="text-xs text-muted-foreground">
-              {loading
+          <SettingsActionBar
+            dirty={dirty}
+            loading={loading}
+            saving={saving}
+            onReset={resetDraft}
+            onSave={() => void saveEndpoints()}
+            status={
+              loading
                 ? translate("common:loading")
-                : translate("system:modelEndpointUnsavedCount", { count: draftEndpoints.length })}
-            </p>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={resetDraft}
-                disabled={loading || saving || !dirty}
-              >
-                <RotateCcw />
-                {translate("common:reset")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => void saveEndpoints()}
-                disabled={loading || saving || !dirty}
-              >
-                {saving ? <Loader2 className="animate-spin" /> : <Save />}
-                {translate("common:save")}
-              </Button>
-            </div>
-          </div>
+                : translate("system:modelEndpointUnsavedCount", { count: draftEndpoints.length })
+            }
+          />
         </div>
       )}
     </div>

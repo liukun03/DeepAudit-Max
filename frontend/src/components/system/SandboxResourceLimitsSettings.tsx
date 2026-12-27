@@ -9,9 +9,6 @@ import {
   AlertCircle,
   CheckCircle2,
   Container,
-  Loader2,
-  RotateCcw,
-  Save,
   ShieldCheck,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -20,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api, type SystemSettings } from "@/shared/api/database";
+import { SettingsActionBar } from "./SettingsActionBar";
 import { SettingsHelpPopover } from "./SettingsHelpPopover";
 
 const MEMORY = { min: 256, max: 65536, fallback: 1024 };
@@ -291,35 +289,15 @@ export function SandboxResourceLimitsSettings() {
               <span>{saveError}</span>
             </p>
           )}
-          {dirty && !loading && (
-            <p className="text-xs font-medium text-amber-600 dark:text-amber-400">
-              {translate("system:unsavedChanges")}
-            </p>
-          )}
-
-          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-dashed border-border pt-4">
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={resetDraft}
-                disabled={loading || saving || !dirty}
-              >
-                <RotateCcw />
-                {translate("common:reset")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => void saveSettings()}
-                disabled={loading || saving || !dirty}
-              >
-                {saving ? <Loader2 className="animate-spin" /> : <Save />}
-                {translate("common:save")}
-              </Button>
-            </div>
-          </div>
+          <SettingsActionBar
+            dirty={dirty}
+            loading={loading}
+            saving={saving}
+            onReset={resetDraft}
+            onSave={() => void saveSettings()}
+            resetAriaLabel={translate("system:sandboxResourceLimitsResetAction")}
+            saveAriaLabel={translate("system:sandboxResourceLimitsSaveAction")}
+          />
         </div>
       )}
     </div>

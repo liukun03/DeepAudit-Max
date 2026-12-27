@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { api, type SystemSettings } from "@/shared/api/database";
+import type { EngineMode } from "@/shared/api/agentTasks";
 import { apiClient } from "@/shared/api/serverClient";
 import * as ssh from "@/shared/api/sshKeys";
 import { SystemConfig } from "../SystemConfig";
@@ -17,7 +18,16 @@ const initial: UserConfigResponse = {
   llmConfig: { llmProvider: "openrouter", llmModel: "openrouter/auto", llmApiKey: "" },
   otherConfig: { outputLanguage: "zh-CN" }, allowCustomEndpoints: false,
 };
-const defaultLimits = { sandboxMemoryLimitMb: 1024, sandboxCpuLimit: 2, sandboxPidsLimit: 256 };
+const defaultLimits = {
+  sandboxMemoryLimitMb: 1024,
+  sandboxCpuLimit: 2,
+  sandboxPidsLimit: 256,
+  findingTranslationEnabled: false,
+  findingTranslationLlmConfigId: "",
+  logModelCallsEnabled: false,
+  logRetentionDays: 30,
+  enabledEngines: ["standard"] as EngineMode[],
+};
 
 function profile(overrides: Partial<LLMConfigProfile> = {}): LLMConfigProfile {
   return {
@@ -72,6 +82,15 @@ afterEach(() => { vi.restoreAllMocks(); });
 
 async function openSettings(profiles = [profile()]) {
   mockProfiles(profiles);
+  if (!vi.isMockFunction(api.getSystemSettings)) {
+    vi.spyOn(api, "getSystemSettings").mockResolvedValue({
+      publicRegistrationEnabled: false,
+      registrationApprovalRequired: false,
+      modelAllowedEndpoints: [],
+      instantAnalysisMaxConcurrentPerProfile: 1,
+      ...defaultLimits,
+    });
+  }
   render(<SystemConfig />);
   await screen.findByText("LLM Configured (Server Env)");
   return userEvent.setup();
@@ -99,7 +118,7 @@ it("returns null only for a missing configuration and propagates server and netw
 
 it("saves only analysis parameters from system settings", async () => {
   const user = await openSettings();
-  await user.click(screen.getByRole("tab", { name: "Analysis parameters" }));
+  await user.click(screen.getByRole("tab", { name: "Analysis & engines" }));
   expect(screen.getByText("File-by-File Scan only")).toBeVisible();
   expect(screen.getByText("File-by-File Scan parameters")).toBeVisible();
   expect(
@@ -126,7 +145,7 @@ it("saves repository tokens from personal git integration settings", async () =>
 it("keeps runtime database diagnostics out of system settings", async () => {
   await openSettings();
   expect(screen.queryByRole("tab", { name: "Database health" })).not.toBeInTheDocument();
-  expect(screen.getByRole("tab", { name: "Model endpoint allowlist" })).toBeVisible();
+  expect(screen.getByRole("tab", { name: "Access control" })).toBeVisible();
 });
 
 it("lists multiple profiles and saves changes to the selected profile", async () => {
@@ -223,7 +242,7 @@ it("renders public profiles from other users as read-only", async () => {
   expect(screen.getByText("Team Shared")).toBeVisible();
   expect(screen.getByText(/read-only/)).toBeVisible();
   expect(screen.getByLabelText("Configuration name")).toBeDisabled();
-  expect(screen.queryByRole("switch")).toBeNull();
+  expect(screen.queryByRole("switch", { name: /Team Shared/ })).toBeNull();
   expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
 });
 
@@ -255,12 +274,15 @@ it("saves registration approval together with public registration", async () => 
       sandboxMemoryLimitMb: changes.sandboxMemoryLimitMb ?? settings.sandboxMemoryLimitMb,
       sandboxCpuLimit: changes.sandboxCpuLimit ?? settings.sandboxCpuLimit,
       sandboxPidsLimit: changes.sandboxPidsLimit ?? settings.sandboxPidsLimit,
+      enabledEngines: changes.enabledEngines ?? settings.enabledEngines,
+      findingTranslationEnabled: changes.findingTranslationEnabled ?? settings.findingTranslationEnabled,
+      findingTranslationLlmConfigId: changes.findingTranslationLlmConfigId ?? settings.findingTranslationLlmConfigId,
     };
     return { ...settings, modelAllowedEndpoints: [...settings.modelAllowedEndpoints] };
   });
   const user = await openSettings();
 
-  await user.click(screen.getByRole("tab", { name: "Registration settings" }));
+  await user.click(screen.getByRole("tab", { name: "Access control" }));
   const publicSwitch = await screen.findByRole("switch", { name: "Public registration" });
   const approvalSwitch = screen.getByRole("switch", {
     name: "Require administrator approval after registration",
@@ -303,7 +325,7 @@ it("saves, normalizes, resets, and clears the model endpoint allowlist", async (
   });
   const user = await openSettings();
 
-  await user.click(screen.getByRole("tab", { name: "Model endpoint allowlist" }));
+  await user.click(screen.getByRole("tab", { name: "Access control" }));
   const textarea = await screen.findByLabelText("Allowed model service URLs");
   expect(textarea).toHaveValue("https://existing.example.com/v1");
 
@@ -355,7 +377,7 @@ it("shows the backend validation error when an allowlist entry is rejected", asy
   });
   const user = await openSettings();
 
-  await user.click(screen.getByRole("tab", { name: "Model endpoint allowlist" }));
+  await user.click(screen.getByRole("tab", { name: "Access control" }));
   const textarea = await screen.findByLabelText("Allowed model service URLs");
   fireEvent.change(textarea, { target: { value: "not-a-url" } });
   await user.click(screen.getByRole("button", { name: "Save" }));
@@ -378,8 +400,8 @@ it("saves, validates, and resets instant analysis concurrency in the queue tab",
   });
   const user = await openSettings();
 
-  expect(screen.getAllByRole("tab")).toHaveLength(6);
-  await user.click(screen.getByRole("tab", { name: "Queue & concurrency" }));
+  expect(screen.getAllByRole("tab")).toHaveLength(4);
+  await user.click(screen.getByRole("tab", { name: "Runtime & resources" }));
   const input = await screen.findByLabelText(
     "Maximum concurrent analyses per user and model configuration",
   );
@@ -390,11 +412,11 @@ it("saves, validates, and resets instant analysis concurrency in the queue tab",
 
   fireEvent.change(input, { target: { value: "2" } });
   expect(screen.getByText("Unsaved changes")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Reset" }));
+  await user.click(screen.getByRole("button", { name: "Reset concurrency settings" }));
   expect(input).toHaveValue(1);
 
   fireEvent.change(input, { target: { value: "21" } });
-  await user.click(screen.getByRole("button", { name: "Save" }));
+  await user.click(screen.getByRole("button", { name: "Save concurrency settings" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Enter a whole number from 1 to 20.",
   );
@@ -402,12 +424,53 @@ it("saves, validates, and resets instant analysis concurrency in the queue tab",
   expect(input).toHaveAttribute("aria-invalid", "true");
 
   fireEvent.change(input, { target: { value: "3" } });
-  await user.click(screen.getByRole("button", { name: "Save" }));
+  await user.click(screen.getByRole("button", { name: "Save concurrency settings" }));
   await waitFor(() =>
     expect(update).toHaveBeenLastCalledWith({ instantAnalysisMaxConcurrentPerProfile: 3 }),
   );
   await waitFor(() => expect(input).toHaveValue(3));
   expect(screen.getByText("3 concurrent")).toBeVisible();
+});
+
+it("saves finding translation toggle and model source in the translation tab", async () => {
+  let settings: SystemSettings = {
+    publicRegistrationEnabled: true,
+    registrationApprovalRequired: false,
+    modelAllowedEndpoints: [],
+    instantAnalysisMaxConcurrentPerProfile: 1,
+    ...defaultLimits,
+  };
+  vi.spyOn(api, "getSystemSettings").mockImplementation(async () => ({ ...settings }));
+  const update = vi.spyOn(api, "updateSystemSettings").mockImplementation(async changes => {
+    settings = { ...settings, ...changes };
+    return { ...settings };
+  });
+  const user = await openSettings([
+    profile(),
+    profile({ id: "profile-2", name: "DeepSeek Private", llmConfig: { llmProvider: "deepseek", llmModel: "deepseek-chat", llmApiKey: "key" }, hasApiKey: true }),
+  ]);
+
+  await user.click(screen.getByRole("tab", { name: "Models & translation" }));
+  const toggle = await screen.findByRole("switch", { name: "Enable finding translation" });
+  const select = screen.getByLabelText("Translation model source");
+  expect(toggle).not.toBeChecked();
+  expect(select).toHaveValue("");
+
+  await user.click(toggle);
+  await user.selectOptions(select, "profile-2");
+  await user.click(screen.getByRole("button", { name: "Save translation settings" }));
+  await waitFor(() => expect(update).toHaveBeenLastCalledWith({
+    findingTranslationEnabled: true,
+    findingTranslationLlmConfigId: "profile-2",
+  }));
+  await waitFor(() => expect(screen.getByText("Translation enabled")).toBeVisible());
+
+  await user.selectOptions(select, "");
+  await user.click(screen.getByRole("button", { name: "Save translation settings" }));
+  await waitFor(() => expect(update).toHaveBeenLastCalledWith({
+    findingTranslationEnabled: true,
+    findingTranslationLlmConfigId: "",
+  }));
 });
 
 it("saves, validates, and resets sandbox resource limits in the sandbox tab", async () => {
@@ -425,7 +488,7 @@ it("saves, validates, and resets sandbox resource limits in the sandbox tab", as
   });
   const user = await openSettings();
 
-  await user.click(screen.getByRole("tab", { name: "Sandbox resources" }));
+  await user.click(screen.getByRole("tab", { name: "Runtime & resources" }));
   const memory = await screen.findByLabelText("Memory limit (MB)");
   const cpu = screen.getByLabelText("CPU limit (cores)");
   const pids = screen.getByLabelText("Process limit");
@@ -438,11 +501,11 @@ it("saves, validates, and resets sandbox resource limits in the sandbox tab", as
   fireEvent.change(memory, { target: { value: "4096" } });
   expect(screen.getByText("Unsaved changes")).toBeVisible();
   expect(screen.getByText("About 4 GB")).toBeVisible();
-  await user.click(screen.getByRole("button", { name: "Reset" }));
+  await user.click(screen.getByRole("button", { name: "Reset sandbox resource limits" }));
   expect(memory).toHaveValue("1024");
 
   fireEvent.change(cpu, { target: { value: "32" } });
-  await user.click(screen.getByRole("button", { name: "Save" }));
+  await user.click(screen.getByRole("button", { name: "Save sandbox resource limits" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "CPU limit must be a number from 0.5 to 16.",
   );
@@ -452,7 +515,7 @@ it("saves, validates, and resets sandbox resource limits in the sandbox tab", as
   fireEvent.change(cpu, { target: { value: "3.5" } });
   fireEvent.change(memory, { target: { value: "4096" } });
   fireEvent.change(pids, { target: { value: "512" } });
-  await user.click(screen.getByRole("button", { name: "Save" }));
+  await user.click(screen.getByRole("button", { name: "Save sandbox resource limits" }));
   await waitFor(() =>
     expect(update).toHaveBeenLastCalledWith({
       sandboxMemoryLimitMb: 4096,
@@ -478,10 +541,10 @@ it("shows the backend validation error when a sandbox limit is rejected", async 
   });
   const user = await openSettings();
 
-  await user.click(screen.getByRole("tab", { name: "Sandbox resources" }));
+  await user.click(screen.getByRole("tab", { name: "Runtime & resources" }));
   const memory = await screen.findByLabelText("Memory limit (MB)");
   fireEvent.change(memory, { target: { value: "2048" } });
-  await user.click(screen.getByRole("button", { name: "Save" }));
+  await user.click(screen.getByRole("button", { name: "Save sandbox resource limits" }));
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "沙箱内存限额必须在 256 到 65536 之间（MB）",
   );
@@ -498,7 +561,7 @@ it("opens page-specific help popovers from the title row", async () => {
   });
   const user = await openSettings();
 
-  await user.click(screen.getByRole("tab", { name: "Model endpoint allowlist" }));
+  await user.click(screen.getByRole("tab", { name: "Access control" }));
   expect(screen.queryByText(/authorizes every path on that scheme/)).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "View model endpoint allowlist help" }));
   expect(await screen.findByText(/authorizes every path on that scheme/)).toBeVisible();
@@ -508,12 +571,11 @@ it("opens page-specific help popovers from the title row", async () => {
     expect(screen.queryByText(/authorizes every path on that scheme/)).not.toBeInTheDocument(),
   );
 
-  await user.click(screen.getByRole("tab", { name: "Registration settings" }));
   await user.click(screen.getByRole("button", { name: "View registration settings help" }));
   expect(await screen.findByText(/the sign-in page shows a registration link/)).toBeVisible();
   expect(screen.getByText(/registration links are hidden/)).toBeVisible();
 
-  await user.click(screen.getByRole("tab", { name: "Queue & concurrency" }));
+  await user.click(screen.getByRole("tab", { name: "Runtime & resources" }));
   await user.click(screen.getByRole("button", { name: "View queue and concurrency help" }));
   expect(await screen.findByText(/Extra tasks wait in the queue/)).toBeVisible();
   expect(screen.getByText(/applies to both the durable task queue/)).toBeVisible();
@@ -530,7 +592,7 @@ it("shows the exact model endpoint allowlist rule in the Chinese help popover", 
   const user = await openSettings();
   await i18n.changeLanguage("zh-CN");
 
-  await user.click(screen.getByRole("tab", { name: "模型地址白名单" }));
+  await user.click(screen.getByRole("tab", { name: "访问控制" }));
   await user.click(screen.getByRole("button", { name: "查看模型地址白名单说明" }));
   expect(await screen.findByText(
     "仅填写服务器根地址（如 http://192.168.1.20:8080）时，会放行该协议、主机和端口下的全部路径；填写带路径的地址时，只精确放行该地址。地址末尾的斜杠会自动去除。",
@@ -538,4 +600,88 @@ it("shows the exact model endpoint allowlist rule in the Chinese help popover", 
   expect(screen.getByText(
     "根地址不会放行其他协议、主机或端口；带路径地址仍按完整路径精确匹配。环境变量中的部署级白名单仍会保留。",
   )).toBeVisible();
+});
+
+it("toggles enabled analysis engines in the engines tab", async () => {
+  let settings: SystemSettings = {
+    publicRegistrationEnabled: true,
+    registrationApprovalRequired: false,
+    modelAllowedEndpoints: [],
+    instantAnalysisMaxConcurrentPerProfile: 1,
+    ...defaultLimits,
+  };
+  vi.spyOn(api, "getSystemSettings").mockImplementation(async () => ({
+    ...settings,
+    enabledEngines: [...settings.enabledEngines],
+    modelAllowedEndpoints: [...settings.modelAllowedEndpoints],
+  }));
+  const update = vi.spyOn(api, "updateSystemSettings").mockImplementation(async changes => {
+    settings = {
+      ...settings,
+      ...changes,
+      enabledEngines: [...(changes.enabledEngines ?? settings.enabledEngines)],
+    };
+    return {
+      ...settings,
+      enabledEngines: [...settings.enabledEngines],
+      modelAllowedEndpoints: [...settings.modelAllowedEndpoints],
+    };
+  });
+  const user = await openSettings();
+
+  await user.click(screen.getByRole("tab", { name: "Analysis & engines" }));
+  const standard = await screen.findByRole("switch", {
+    name: "Standard engine (recommended)",
+  });
+  const joern = screen.getByRole("switch", { name: "Deep analysis / Joern" });
+  const codeql = screen.getByRole("switch", { name: "Deep analysis / CodeQL" });
+  expect(standard).toBeChecked();
+  expect(standard).toBeDisabled();
+  expect(joern).not.toBeChecked();
+  expect(codeql).not.toBeChecked();
+  expect(screen.getByText("1 of 3 enabled")).toBeVisible();
+
+  await user.click(joern);
+  await waitFor(() =>
+    expect(update).toHaveBeenLastCalledWith({ enabledEngines: ["standard", "deep_joern"] }),
+  );
+  await waitFor(() => expect(joern).toBeChecked());
+  expect(screen.getByText("2 of 3 enabled")).toBeVisible();
+
+  await user.click(standard);
+  await waitFor(() =>
+    expect(update).toHaveBeenLastCalledWith({ enabledEngines: ["deep_joern"] }),
+  );
+  await waitFor(() => expect(standard).not.toBeChecked());
+  expect(joern).toBeChecked();
+  expect(joern).toBeDisabled();
+});
+
+it("saves model call logging and log retention from the log center settings card", async () => {
+  let settings: SystemSettings = {
+    publicRegistrationEnabled: true,
+    registrationApprovalRequired: false,
+    modelAllowedEndpoints: [],
+    instantAnalysisMaxConcurrentPerProfile: 1,
+    ...defaultLimits,
+  };
+  vi.spyOn(api, "getSystemSettings").mockImplementation(async () => ({ ...settings }));
+  const update = vi.spyOn(api, "updateSystemSettings").mockImplementation(async changes => {
+    settings = { ...settings, ...changes };
+    return { ...settings };
+  });
+  const user = await openSettings();
+
+  await user.click(screen.getByRole("tab", { name: "Runtime & resources" }));
+  const modelSwitch = await screen.findByRole("switch", { name: "Record model call logs" });
+  expect(modelSwitch).not.toBeChecked();
+  await user.click(modelSwitch);
+  const retention = screen.getByLabelText("Log retention days (0 disables cleanup)");
+  fireEvent.change(retention, { target: { value: "14" } });
+  await user.click(screen.getByRole("button", { name: "Save log center settings" }));
+
+  await waitFor(() => expect(update).toHaveBeenLastCalledWith({
+    logModelCallsEnabled: true,
+    logRetentionDays: 14,
+  }));
 });

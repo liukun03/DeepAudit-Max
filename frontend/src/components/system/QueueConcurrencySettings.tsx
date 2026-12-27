@@ -8,9 +8,6 @@ import {
   AlertCircle,
   CheckCircle2,
   Gauge,
-  Loader2,
-  RotateCcw,
-  Save,
   Users,
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
@@ -19,6 +16,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/shared/api/database";
+import { SettingsActionBar } from "./SettingsActionBar";
 import { SettingsHelpPopover } from "./SettingsHelpPopover";
 
 const MIN_CONCURRENCY = 1;
@@ -174,19 +172,12 @@ export function QueueConcurrencySettings() {
         <div className="space-y-5 p-6">
           <div className="grid gap-4 rounded-lg border border-border bg-muted/20 p-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
             <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <label
-                  htmlFor="instant-analysis-concurrency"
-                  className="text-sm font-semibold text-foreground"
-                >
-                  {translate("system:instantAnalysisConcurrencyLabel")}
-                </label>
-                {dirty && !loading && (
-                  <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
-                    {translate("system:unsavedChanges")}
-                  </span>
-                )}
-              </div>
+              <label
+                htmlFor="instant-analysis-concurrency"
+                className="text-sm font-semibold text-foreground"
+              >
+                {translate("system:instantAnalysisConcurrencyLabel")}
+              </label>
               <p
                 id="instant-analysis-concurrency-hint"
                 className="text-xs leading-5 text-muted-foreground"
@@ -225,29 +216,15 @@ export function QueueConcurrencySettings() {
             </p>
           )}
 
-          <div className="flex flex-wrap items-center justify-end gap-3 border-t border-dashed border-border pt-4">
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={resetDraft}
-                disabled={loading || saving || !dirty}
-              >
-                <RotateCcw />
-                {translate("common:reset")}
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => void saveSettings()}
-                disabled={loading || saving || !dirty}
-              >
-                {saving ? <Loader2 className="animate-spin" /> : <Save />}
-                {translate("common:save")}
-              </Button>
-            </div>
-          </div>
+          <SettingsActionBar
+            dirty={dirty}
+            loading={loading}
+            saving={saving}
+            onReset={resetDraft}
+            onSave={() => void saveSettings()}
+            resetAriaLabel={translate("system:instantAnalysisConcurrencyResetAction")}
+            saveAriaLabel={translate("system:instantAnalysisConcurrencySaveAction")}
+          />
         </div>
       )}
     </div>

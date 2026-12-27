@@ -19,7 +19,6 @@ export function DatabaseHealthCheck({ refreshToken = 0 }: DatabaseHealthCheckPro
     status: "healthy" | "warning" | "error";
     database_connected: boolean;
     total_records: number;
-    last_backup_date: string | null;
     issues: string[];
     warnings: string[];
   } | null>(null);
@@ -64,13 +63,13 @@ export function DatabaseHealthCheck({ refreshToken = 0 }: DatabaseHealthCheckPro
           {translate("system:databaseHealth")}
         </h3>
       </div>
-      <div className="p-6">
+      <div className="p-4">
         {healthLoading ? (
-          <div className="flex items-center justify-center py-8">
+          <div className="flex items-center justify-center py-6">
             <div className="loading-spinner" />
           </div>
         ) : health ? (
-          <div className="space-y-4">
+          <div className="space-y-3">
             <div className="flex items-center gap-4 flex-wrap">
               {health.status === "healthy" ? (
                 <CheckCircle2 className="h-5 w-5 text-emerald-700 dark:text-emerald-400" />
@@ -85,12 +84,15 @@ export function DatabaseHealthCheck({ refreshToken = 0 }: DatabaseHealthCheckPro
                 </span>
                 {getHealthStatusBadge(health.status)}
               </div>
-              <span className="text-sm text-muted-foreground">
-                {translate("system:databaseConnection")}
-                <span className={health.database_connected ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400"}>
-                  {health.database_connected ? translate("system:connectionHealthy") : translate("system:unhealthy")}
+              {(health.status !== "healthy" || !health.database_connected) && (
+                <span className="text-sm text-muted-foreground">
+                  {translate("system:databaseConnection")}
+                  <span className={health.database_connected ? "text-emerald-700 dark:text-emerald-400" : "text-rose-700 dark:text-rose-400"}>
+                    {health.database_connected ? translate("system:connectionHealthy") : translate("system:unhealthy")}
+                  </span>
                 </span>
-                <span className="mx-2">|</span>
+              )}
+              <span className="text-sm text-muted-foreground">
                 {translate("system:totalRecords")}
                 <span className="text-foreground">{health.total_records.toLocaleString()}</span>
               </span>

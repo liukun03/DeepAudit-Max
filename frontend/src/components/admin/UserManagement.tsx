@@ -168,19 +168,24 @@ export function UserManagement() {
           <tbody className="divide-y divide-border border-t border-border">
             {result.users.map(target => {
               const self = target.id === user?.id;
-              const name = target.full_name || target.username || target.email || target.id;
+              const primaryName = target.username || target.full_name || target.email || target.id;
+              const fullName = target.full_name && target.full_name !== primaryName ? target.full_name : "";
               const pending = target.approval_status === "pending";
               return <tr key={target.id} className="hover:bg-muted/40 motion-safe:transition-colors">
                 <td className="px-4 py-3"><div className="flex items-center gap-3">
                   <Avatar className="size-9">
                     <AvatarImage src={target.avatar_url} alt="" />
-                    <AvatarFallback className="bg-primary/10 text-primary">{name?.charAt(0).toUpperCase()}</AvatarFallback>
+                    <AvatarFallback className="bg-primary/10 text-primary">{primaryName?.charAt(0).toUpperCase()}</AvatarFallback>
                   </Avatar>
                   <div className="min-w-40 max-w-80 break-words">
-                    <div className="font-semibold">{name}</div>
-                    {target.username && <div className="text-xs text-muted-foreground">{target.username}</div>}
-                    {target.email && <div className="text-xs text-muted-foreground">{target.email}</div>}
-                    {target.phone && <div className="text-xs text-muted-foreground">{target.phone}</div>}
+                    <div className="font-semibold">{primaryName}</div>
+                    {(fullName || target.email) && (
+                      <div className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                        {fullName && <span>{fullName}</span>}
+                        {fullName && target.email && <span aria-hidden="true">·</span>}
+                        {target.email && <span>{target.email}</span>}
+                      </div>
+                    )}
                   </div>
                 </div></td>
                 <td className="px-4"><Badge className={target.role === "admin" ? "cyber-badge-primary" : "cyber-badge-muted"}>{t(roles[target.role])}</Badge></td>
@@ -304,15 +309,14 @@ function UserEditor({ action, self, busy, close, save }: DialogProps & { action:
       return;
     }
     const email = String(form.get("email") ?? "").trim();
-    const phone = String(form.get("phone")).trim();
     if (kind === "create") {
       void save(() => createUser({
-        username, full_name, email: email || undefined, phone: phone || undefined, role, is_active: active,
+        username, full_name, email: email || undefined, role, is_active: active,
       }), "auth:userCreated");
     } else {
       const changeRole = !self && role !== target.role;
       void save(() => updateUser(target.id, {
-        full_name, email: email || null, phone, ...(changeRole && { role }),
+        full_name, email: email || null, ...(changeRole && { role }),
       }), "auth:accountUpdated");
     }
   }
@@ -347,7 +351,6 @@ function UserEditor({ action, self, busy, close, save }: DialogProps & { action:
               <Label className="grid gap-2">{t("auth:emailOptional")}<Input className="cyber-input" name="email" type="email" defaultValue={target?.email ?? ""} /></Label>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Label className="grid gap-2">{t("auth:phoneOptional")}<Input className="cyber-input" name="phone" type="tel" defaultValue={target?.phone} /></Label>
               <div className="grid gap-2"><Label>{t("auth:userRole")}</Label>
                 <RoleSelect value={role} onChange={value => setRole(value as UserRecord["role"])} disabled={self} />
               </div>

@@ -15,7 +15,6 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import {
   User,
   Mail,
-  Phone,
   Shield,
   Calendar,
   Save,
@@ -40,7 +39,6 @@ export default function Account() {
   const [form, setForm] = useState({
     email: "",
     full_name: "",
-    phone: "",
     github_username: "",
     gitlab_username: "",
   });
@@ -61,7 +59,6 @@ export default function Account() {
     if (profile) setForm({
       email: profile.email || "",
       full_name: profile.full_name || "",
-      phone: profile.phone || "",
       github_username: profile.github_username || "",
       gitlab_username: profile.gitlab_username || "",
     });
@@ -73,7 +70,6 @@ export default function Account() {
       await apiClient.put('/users/me', {
         full_name: form.full_name,
         email: form.email.trim() || null,
-        phone: form.phone,
         github_username: form.github_username,
         gitlab_username: form.gitlab_username,
       });
@@ -281,18 +277,6 @@ export default function Account() {
                   value={form.full_name}
                   onChange={(e) => setForm({ ...form, full_name: e.target.value })}
                   placeholder={translate("auth:enterName")}
-                  className="cyber-input"
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="phone" className="text-xs font-bold text-muted-foreground uppercase flex items-center gap-2">
-                  <Phone className="w-3 h-3" /> {translate("auth:phoneNumber")}
-                </Label>
-                <Input
-                  id="phone"
-                  value={form.phone}
-                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                  placeholder={translate("auth:enterPhoneNumber")}
                   className="cyber-input"
                 />
               </div>
