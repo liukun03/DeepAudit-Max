@@ -7,7 +7,7 @@
 | 配置 | 用途 |
 | :--- | :--- |
 | `SECRET_KEY` | 必填。用 `openssl rand -hex 32` 生成并持久保存。所有后端副本和迁移进程使用同一密钥签发 JWT、加密凭据。 |
-| `BOOTSTRAP_ADMIN_EMAIL`、`BOOTSTRAP_ADMIN_PASSWORD` | 首次启动或升级后没有可用管理员时，用未注册的邮箱创建管理员。密码至少 12 个字符、最多 72 个 UTF-8 字节。 |
+| `BOOTSTRAP_ADMIN_EMAIL`、`BOOTSTRAP_ADMIN_PASSWORD` | 可选，用于覆盖内置默认管理员。两者均未配置且系统没有可用管理员时，自动创建用户名 `admin`、初始密码 `Admin@12345678` 的系统管理员（不填写邮箱）。配置时须同时填写未注册邮箱和专用强密码，密码至少 12 个字符、最多 72 个 UTF-8 字节。 |
 | `PUBLIC_REGISTRATION_ENABLED` | 设为 `false` 关闭公开注册，管理员仍可管理账户。 |
 | `DATABASE_URL` | 完整的异步 PostgreSQL 连接串，优先于 `POSTGRES_SERVER`、`POSTGRES_USER`、`POSTGRES_PASSWORD` 和 `POSTGRES_DB`。本地从源码运行时数据库主机通常为 `localhost`，Compose 内为 `db`。 |
 | `REDIS_URL`、`REDIS_PASSWORD` | 本地通常为 `redis://localhost:6379/0`，Compose 内为 `redis://redis:6379/0`。启用认证时后端、Worker 和 Redis 使用相同密码。`queue` 模式下用于实时事件与取消广播；任务队列和租约在 PostgreSQL。 |
@@ -28,7 +28,7 @@
 
 升级时应核对正在运行的密钥和管理员状态。[签名密钥与管理员初始化](DEPLOYMENT.md#配置签名密钥)
 
-沙箱容器的内存、CPU 和进程数限额不通过环境变量配置。管理员在 Web 后台「系统配置 → 沙箱资源」中保存，任务创建沙箱时读取，因此保存后对新启动的审计任务生效，运行中的任务保持原限额。未保存时为 1GB、2 CPU、256 个进程；取值范围为内存 256–65536 MB、CPU 0.5–16、进程数 32–4096。基线扫描建议不低于默认值，启用 Joern 或 CodeQL 深度分析时建议 4GB 以上。
+沙箱容器的内存、CPU 和进程数限额不通过环境变量配置。管理员在 Web 后台「系统配置 → 运行与资源 → 沙箱资源限额」中保存，任务创建沙箱时读取，因此保存后对新启动的审计任务生效，运行中的任务保持原限额。未保存时为 1GB、2 CPU、256 个进程；取值范围为内存 256–65536 MB、CPU 0.5–16、进程数 32–4096。基线扫描建议不低于默认值，启用 Joern 或 CodeQL 深度分析时建议 4GB 以上。
 
 沙箱的安全设置固定在代码中，没有对应的开关：容器断网、以非 root 用户运行、丢弃全部 Linux 能力、禁止提权。沙箱内命令的超时由调用方决定：Verifier 的 `sandbox_exec` 默认 30 秒、最长 120 秒，`sandbox_http` 默认 10 秒、最长 60 秒；基线扫描器从 120 秒起、最长 300 秒。`env.example` 与 compose 文件中曾出现的 `SANDBOX_ENABLED`、`SANDBOX_NETWORK_DISABLED`、`SANDBOX_TIMEOUT`、`SANDBOX_NETWORK_MODE`、`SANDBOX_CAP_DROP`、`SANDBOX_NO_NEW_PRIVILEGES`、`SANDBOX_MEMORY_LIMIT`、`SANDBOX_CPU_LIMIT` 从未被读取，已删除；已有 `.env` 中残留这些变量不会产生影响。
 
@@ -39,7 +39,7 @@
 | `LLM_PROVIDER`、`LLM_MODEL` | 选择提供商和模型 ID。模型留空时使用适配器的默认值，固定模型 ID 可重复同一路由的评测。 |
 | `LLM_API_KEY`、`OPENROUTER_API_KEY` | 通用密钥优先于平台专用密钥。使用 OpenRouter 专用密钥时清空模板中的通用示例值，并选择 `openrouter`。 |
 | `LLM_BASE_URL` | 部署者指定的模型服务完整基础地址，含所需路径。OpenRouter 默认使用 `https://openrouter.ai/api/v1`。 |
-| `MODEL_ALLOWED_ENDPOINTS` | 部署级模型服务白名单，额外允许用户在运行时选择模型服务地址，以逗号分隔。仅填写根地址（协议、主机和端口）时会放行该来源下全部路径；包含路径时按完整地址精确匹配。末尾斜杠会被忽略。管理员也可在 Web 后台“系统配置 → 模型地址白名单”中维护额外地址，保存后立即对当前后端生效，无需重启；Web 名单与这里的部署级名单同时生效。 |
+| `MODEL_ALLOWED_ENDPOINTS` | 部署级模型服务白名单，额外允许用户在运行时选择模型服务地址，以逗号分隔。仅填写根地址（协议、主机和端口）时会放行该来源下全部路径；包含路径时按完整地址精确匹配。末尾斜杠会被忽略。管理员也可在 Web 后台“系统配置 → 访问控制 → 模型地址白名单”中维护额外地址，保存后立即对当前后端生效，无需重启；Web 名单与这里的部署级名单同时生效。 |
 | `LLM_MAX_TOKENS` | 单次请求的配置输出长度，后端默认值为 4096。未显式指定本次请求的长度时，适配器还会按推理模式和提供商设置下限。 |
 | `LLM_REASONING_EFFORT` | 支持该参数的模型可使用推理强度，例如 `high`。OpenRouter 的适配器将其写入原生 `reasoning.effort`。 |
 | `LLM_TIMEOUT` | 环境变量以秒计，默认 150。该值作用于模型请求，任务总时限单独配置。 |
@@ -64,7 +64,7 @@ LLM_MAX_TOKENS=4096
 | 参数 | 默认值 / 范围 | 作用 |
 | :--- | :--- | :--- |
 | `engine_mode` | `standard`、`deep_joern`、`deep_codeql` | 标准引擎使用 Layer A，两个深度模式可增加 Layer B。 |
-| `audit_profile` | `deep` | 默认全仓深扫，聚合切片时按风险安排优先级。 |
+| `audit_profile` | `standard`、`deep`，默认 `deep` | 默认全仓深扫，聚合切片时按风险安排优先级。 |
 | `target_files`、`exclude_patterns` | 可选列表 | 以相对仓库根目录的文件路径选定范围，以 glob 模式排除文件。目标为空表示全仓。 |
 | `max_concurrency` | 默认 6，范围 1–16 | 同时工作的最大 Agent 数。降低并发可缓解模型服务限流。 |
 | `token_budget` | 0 或省略表示不限 | 整个任务累计 Token 预算。正整数设置上限。 |

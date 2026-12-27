@@ -30,6 +30,12 @@ RUN python -m venv "$VIRTUAL_ENV" \
     && python -m pip install --no-cache-dir --no-compile \
         ast-grep-cli==0.51.3 semgrep==1.187.0 bandit basedpyright==1.40.2 \
         pytest httpx requests pyjwt pycryptodome \
+        pytest-asyncio \
+        flask werkzeug jinja2 itsdangerous \
+        fastapi uvicorn \
+        django \
+        aiohttp beautifulsoup4 lxml pyyaml sqlalchemy sqlparse \
+        cryptography passlib bcrypt "python-jose[cryptography]" paramiko \
     && node_wheel="$(python -c 'from nodejs_wheel.executable import ROOT_DIR; print(ROOT_DIR)')" \
     && rm -rf "$node_wheel/bin" "$node_wheel/include" "$node_wheel/lib" "$node_wheel/share" \
     && mkdir "$node_wheel/bin" \
@@ -158,5 +164,6 @@ test -s /opt/rules/semgrep/cpp/command-injection.yaml
 echo 'print(42)' > check.py
 semgrep --quiet --config /opt/rules/semgrep/python --no-git-ignore --metrics=off --json check.py > report.json
 jq -e '.errors == [] and .paths.scanned == ["check.py"]' report.json
+python -c 'import flask, werkzeug, jinja2, itsdangerous, fastapi, starlette, uvicorn, django, aiohttp, bs4, lxml, yaml, sqlalchemy, sqlparse, cryptography, passlib, bcrypt, jose, paramiko, pytest_asyncio'
 SH
 CMD ["sleep", "infinity"]

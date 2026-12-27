@@ -12,9 +12,22 @@
 
 ### 初始化管理员
 
-首次启动需设置 `BOOTSTRAP_ADMIN_EMAIL` 和 `BOOTSTRAP_ADMIN_PASSWORD`。选择未注册的邮箱和专用密码，密码至少 12 个字符且最多 72 个 UTF-8 字节。已有可用管理员时会保留该账户。升级会停用仍在使用旧默认密码的演示账户，并保留其项目与审计记录。如果这是唯一管理员，升级前配置新管理员。
+首次启动或升级后没有可用管理员时，未配置 `BOOTSTRAP_ADMIN_EMAIL` 和 `BOOTSTRAP_ADMIN_PASSWORD` 会自动创建内置系统管理员：用户名 `admin`，初始密码 `Admin@12345678`。首次登录后请尽快在个人设置中修改密码。生产环境建议同时配置这两个变量，使用未注册的邮箱和专用强密码（至少 12 个字符且最多 72 个 UTF-8 字节）；只配置其中一项会拒绝启动。已有可用管理员时会保留该账户。升级会停用仍在使用旧默认密码的演示账户，并保留其项目与审计记录。
 
-首次登录成功后可移除初始化变量并重新创建后端容器。设置 `PUBLIC_REGISTRATION_ENABLED=false` 可关闭公开注册。
+使用初始化变量创建管理员后，首次登录成功即可移除这两个变量并重新创建后端容器。设置 `PUBLIC_REGISTRATION_ENABLED=false` 可关闭公开注册。
+
+### 忘记管理员密码时重置
+
+后端容器内置 `reset-admin-password` 命令，可在容器内或宿主机 shell 中执行：
+
+```bash
+docker compose -f docker-compose.prod.yml exec backend reset-admin-password
+# 指定新密码或指定其他管理员用户名
+docker compose -f docker-compose.prod.yml exec backend reset-admin-password --password 'NewAdminPass1'
+docker compose -f docker-compose.prod.yml exec backend reset-admin-password --username admin --password 'NewAdminPass1'
+```
+
+不传 `--password` 时会把目标管理员重置为默认初始密码 `Admin@12345678`；重置后该账户的旧登录会话立即失效。源码运行时可执行 `backend/reset-admin-password.sh` 或 `.venv/bin/python -m app.reset_admin_password`。命令只允许重置系统管理员账号。
 
 ## 使用预构建镜像
 

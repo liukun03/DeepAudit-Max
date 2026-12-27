@@ -24,6 +24,8 @@ docker run --rm --network none qzaudit/sandbox-base:latest sh -ec 'semgrep --ver
 
 Java / Kotlin / Go 项目按需执行 `bash docker/sandbox/build.sh jvm-go`。C / C++ / Rust 项目使用 `bash docker/sandbox/build.sh native`。构建时下载依赖与规则，实际任务使用本地镜像。[镜像路由表](DEPLOYMENT.md#模块化沙箱镜像)、[扫描器实现](../backend/app/services/audit_engine/sast/runner.py)
 
+`jvm-go` 扩展镜像预装 JDK 8、17、21（分别位于 `/opt/jdk/8`、`/opt/jdk/17`、`/opt/jdk/21`）、Maven 3.9.9 和 Gradle 8.10.2，并在 `/opt/java-deps/m2` 预置常用离线 Maven 仓库（Spring Boot 3.4.1 Web/Security/Thymeleaf/JPA/Validation/Actuator/Test starters、MyBatis Spring Boot Starter、JUnit 4/5、TestNG、Mockito、AssertJ、Hamcrest、Lombok、MapStruct、Jackson、Gson、Fastjson、Guava、Commons、Logback/Log4j2、H2、PostgreSQL/MySQL 驱动、MyBatis、Druid、BouncyCastle、OkHttp、HttpClient5 等），并缓存 SpotBugs Maven 插件与 find-sec-bugs 插件。`JAVA_HOME` 默认指向 JDK 17，`mvn`/`gradle`/`java` 等命令会根据项目 `pom.xml`、`build.gradle` 的 Java 版本自动切换到 JDK 8/17/21；Maven 全局配置默认指向该本地仓库并开启离线模式，Gradle 通过 `/opt/java-deps/gradle/init.d/local-repo.gradle` 注入本地仓库并默认离线，同时关闭 Gradle daemon。沙箱内可直接运行 `mvn -o test` 或 `gradle --offline test`，无需网络；`sandbox_exec` 会把命令首个 `./mvnw` / `./gradlew` 自动回退到系统的 `mvn` / `gradle`，避免 wrapper 下载发行版。Java 专用扫描可使用已缓存的 SpotBugs Maven 插件与 find-sec-bugs 插件，例如在项目目录运行 `mvn -o test-compile com.github.spotbugs:spotbugs-maven-plugin:4.8.6.6:spotbugs -Dspotbugs.plugins=/opt/java-deps/m2/com/h3xstream/findsecbugs/findsecbugs-plugin/1.13.0/findsecbugs-plugin-1.13.0.jar`。
+
 ## 可选的 Layer B 分析
 
 | 任务引擎 | 准备命令 | 能力与许可 |

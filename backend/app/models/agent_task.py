@@ -16,6 +16,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -68,7 +69,6 @@ class EngineMode:
 
 
 class AuditProfile:
-    QUICK = "quick"
     STANDARD = "standard"
     DEEP = "deep"
 
@@ -632,6 +632,9 @@ class AgentFinding(Base):
     # 去重标识
     fingerprint = Column(String(64), nullable=True, index=True)  # 用于去重的指纹
 
+    # 按语言的机器翻译缓存: {"zh-CN": {"source_hash": ..., "content": {...}, "model": ...}}
+    translations = Column(JSON, nullable=True)
+
     # 时间戳
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
@@ -921,3 +924,33 @@ class AuditBlackboardNote(Base):
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     task = relationship("AgentTask", back_populates="blackboard_notes")
+
+
+class AgentReportJob(Base):
+    """Background report export that can translate missing findings before rendering."""
+
+    __tablename__ = "agent_report_jobs"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    task_id = Column(
+        String(36), ForeignKey("agent_tasks.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    project_id = Column(
+        String(36), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    created_by = Column(String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    format = Column(String(16), nullable=False)
+    locale = Column(String(16), nullable=False, default="en-US", server_default="en-US")
+    options = Column(JSON, nullable=False, default=dict)
+    status = Column(String(20), nullable=False, default="queued", server_default="queued", index=True)
+    progress_current = Column(Integer, nullable=False, default=0, server_default="0")
+    progress_total = Column(Integer, nullable=False, default=0, server_default="0")
+    content = Column(LargeBinary, nullable=True)
+    filename = Column(String(255), nullable=True)
+    media_type = Column(String(100), nullable=True)
+    error_message = Column(Text, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+
+    task = relationship("AgentTask")

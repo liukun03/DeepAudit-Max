@@ -8,13 +8,22 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import BinaryIO
 
-_SKIP = {".git", ".venv", "node_modules", "__pycache__", ".audit_artifacts"}
+_SKIP = {
+    ".git",
+    ".venv",
+    "node_modules",
+    "__pycache__",
+    ".audit_artifacts",
+    "target",
+    "build",
+    ".gradle",
+}
 _BINARY_SUFFIXES = {".bin", ".zip", ".jar", ".gz", ".so", ".dll", ".exe", ".pdf"}
 
 
 @contextmanager
 def project_archive(root: Path, exclude_patterns: Sequence[str]) -> Iterator[BinaryIO]:
-    """Build a disk-backed tar of regular files, with daemon-owned source permissions."""
+    """Build a disk-backed tar owned by the sandbox user (uid/gid 1000) with writable modes."""
 
     def include(path: Path) -> bool:
         return path.name not in _SKIP and not any(
@@ -31,7 +40,9 @@ def project_archive(root: Path, exclude_patterns: Sequence[str]) -> Iterator[Bin
                 relative = Path(folder).relative_to(root)
                 info = tarfile.TarInfo(relative.as_posix())
                 info.type = tarfile.DIRTYPE
-                info.mode = 0o555
+                info.mode = 0o755
+                info.uid = 1000
+                info.gid = 1000
                 archive.addfile(info)
                 dirs[:] = [name for name in dirs if include(relative / name)]
                 for name in files:
@@ -52,7 +63,9 @@ def project_archive(root: Path, exclude_patterns: Sequence[str]) -> Iterator[Bin
                             source.seek(0)
                         info = tarfile.TarInfo(path.as_posix())
                         info.size = meta.st_size
-                        info.mode = 0o555 if meta.st_mode & 0o111 else 0o444
+                        info.mode = 0o755 if meta.st_mode & 0o111 else 0o644
+                        info.uid = 1000
+                        info.gid = 1000
                         archive.addfile(info, source)
         file.seek(0)
         yield file

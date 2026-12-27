@@ -190,18 +190,21 @@ class PersistentSandbox:
         client = self._client = self._client or docker.from_env()
         if bool(spec.workspace_volume) != bool(spec.workspace_volume_root):
             raise ValueError("Configure both workspace_volume and workspace_volume_root")
-        mount = Mount(
-            "/workspace",
-            spec.workspace_volume or "",
-            no_copy=True,
-            read_only=bool(spec.workspace_volume),
-        )
+        mounts = [Mount("/workspace", "", no_copy=True)]
+        subpath: str | None = None
         if spec.workspace_volume:
             subpath = root.relative_to(spec.workspace_volume_root.resolve(strict=True)).as_posix()
             if subpath == ".":
                 raise ValueError("A shared workspace volume requires a project subdirectory")
             client.volumes.get(spec.workspace_volume)
-            mount["VolumeOptions"]["Subpath"] = subpath
+            source_mount = Mount(
+                "/opt/project-source",
+                spec.workspace_volume,
+                no_copy=True,
+                read_only=True,
+            )
+            source_mount["VolumeOptions"]["Subpath"] = subpath
+            mounts.append(source_mount)
 
         # A cancelled run can still be tearing down its container when a peer resumes.
         key = spec.labels.get("qzaudit.run_id") or spec.task_id
@@ -225,7 +228,7 @@ class PersistentSandbox:
                 "qzaudit.managed": "true",
                 "qzaudit.task_id": spec.task_id,
             },
-            mounts=[mount],
+            mounts=mounts,
             working_dir="/workspace",
             tmpfs={
                 "/work": "rw,nosuid,nodev,mode=0700,uid=1000,gid=1000",
@@ -235,18 +238,44 @@ class PersistentSandbox:
         )
         if spec.workspace_volume:
             # Older daemons can silently discard unknown mount options.
-            actual = container.attrs["HostConfig"]["Mounts"][0]
-            if actual.get("VolumeOptions", {}).get("Subpath") != subpath or not actual["ReadOnly"]:
+            actual = next(
+                (
+                    item
+                    for item in container.attrs["HostConfig"]["Mounts"]
+                    if "/opt/project-source" in (item.get("Destination"), item.get("Target"))
+                ),
+                None,
+            )
+            if (
+                actual is None
+                or actual.get("VolumeOptions", {}).get("Subpath") != subpath
+                or not actual.get("ReadOnly")
+            ):
                 raise RuntimeError("Docker did not accept the read-only project subdirectory mount")
         container.start()
-        if not spec.workspace_volume:
+        if spec.workspace_volume:
+            status, error = container.exec_run(["chmod", "0777", "/workspace"], user="0:0")
+            if status != 0:
+                raise RuntimeError(f"Could not make /workspace writable: {error!r}")
+            status, error = container.exec_run(
+                [
+                    "/bin/sh",
+                    "-c",
+                    "cp -R /opt/project-source/. /workspace/ && "
+                    "find /workspace -mindepth 1 -exec chmod u+rwX {} +",
+                ],
+                user="1000:1000",
+            )
+            if status != 0:
+                raise RuntimeError(f"Could not prepare writable /workspace: {error!r}")
+        else:
             with project_archive(root, spec.exclude_patterns) as archive:
                 if not container.put_archive("/workspace", archive):
                     raise RuntimeError("Docker failed to upload the project archive")
-            # The mount point itself can retain its original mode after tar extraction.
-            status, error = container.exec_run(["chmod", "0555", "/workspace"], user="0:0")
+            # The mounted volume root is daemon-owned; let the sandbox user write into it.
+            status, error = container.exec_run(["chmod", "0777", "/workspace"], user="0:0")
             if status != 0:
-                raise RuntimeError(f"Could not seal /workspace: {error!r}")
+                raise RuntimeError(f"Could not make /workspace writable: {error!r}")
 
     async def start(self, project_root: Path) -> None:
         root = Path(project_root).resolve(strict=True)

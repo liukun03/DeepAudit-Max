@@ -80,6 +80,18 @@ def _safe_workdir(workdir: str) -> str:
     return norm
 
 
+def _fallback_build_wrapper(cmd: list[str]) -> list[str]:
+    """Use the system build tool when a Java wrapper would try to download its distribution."""
+    if not cmd:
+        return cmd
+    tool = posixpath.basename(cmd[0].rstrip("/"))
+    if tool == "mvnw":
+        return ["mvn", *cmd[1:]]
+    if tool == "gradlew":
+        return ["gradle", *cmd[1:]]
+    return cmd
+
+
 def compile_expect_output(expect_output: str | None) -> re.Pattern[str] | None:
     """Compile the caller-declared proof pattern; blank means no expectation was declared."""
     if expect_output is None or not expect_output.strip():
@@ -127,7 +139,20 @@ class SandboxExecArgs(ToolArgs):
     workdir: str = Field(
         "/work", description="Working directory inside sandbox (/work or /workspace)."
     )
-    timeout: float = Field(30.0, ge=1.0, le=120.0)
+    timeout: float = Field(30.0, ge=1.0, le=300.0)
+    background: bool = Field(
+        False,
+        description=(
+            "Start a long-running service in the background and return immediately. Output is "
+            "written to /work/<service_name>.log and the PID to /work/<service_name>.pid; probe "
+            "the service with sandbox_http and stop it with a normal sandbox_exec command such "
+            "as ['sh', '-c', 'kill $(cat /work/<service_name>.pid)']."
+        ),
+    )
+    service_name: str = Field(
+        "service",
+        description="Relative name used for the background log and PID files under /work.",
+    )
     expect_output: str | None = Field(None, description=_EXPECT_OUTPUT_DESCRIPTION)
 
     @field_validator("expect_output")
@@ -153,6 +178,13 @@ class SandboxExecArgs(ToolArgs):
             not self.script_language or not self.script_content or not self.script_content.strip()
         ):
             raise ValueError("Both script_language and script_content are required for script mode")
+        if self.background and self.expect_output is not None:
+            raise ValueError(
+                "expect_output cannot be used with background commands; "
+                "start the service and probe it with sandbox_http"
+            )
+        if self.background and self.test_path is not None:
+            raise ValueError("background is not supported for test_path commands")
         return self
 
 
@@ -161,13 +193,17 @@ class SandboxExecTool(AuditTool[SandboxExecArgs]):
     description = (
         "Run a Tier A/B verification command, faithful module-importing script, or existing "
         "Python/Node repository regression test inside the network-isolated task sandbox "
-        "(/workspace is read-only source, /work is writable scratch). Pass expect_output to "
-        "declare what the real output must show to prove the finding."
+        "(/workspace is a task-local writable copy of the project, /work is writable scratch). "
+        "Pass expect_output to declare what the real output must show to prove the finding. "
+        "Use background=true to start a persistent service (log in /work/<service_name>.log, "
+        "PID in /work/<service_name>.pid) and probe it with sandbox_http. "
+        "Java ./mvnw and ./gradlew invocations automatically fall back to the offline "
+        "system mvn and gradle."
     )
     args_model = SandboxExecArgs
     read_only = False
-    # Each call is bounded by its own timeout argument (up to 120s).
-    timeout_seconds = 130.0
+    # Each call is bounded by its own timeout argument (up to 300s).
+    timeout_seconds = 310.0
     self_timed = True
 
     async def _run_exec(
@@ -235,6 +271,47 @@ class SandboxExecTool(AuditTool[SandboxExecArgs]):
             cmd = [*_SCRIPT_RUNNERS[args.script_language], f"/work/{rel}"]
         else:
             cmd = list(args.command or [])
+        cmd = _fallback_build_wrapper(cmd)
+
+        if args.background:
+            try:
+                rel = _safe_work_relpath(args.service_name)
+            except ValueError as exc:
+                return None, None, ToolExecutionResult.failure("invalid_service_name", str(exc))
+            log_path = f"/work/{rel}.log"
+            pid_path = f"/work/{rel}.pid"
+            script = (
+                "set -eu\n"
+                'log="$1"; pidfile="$2"; shift 2\n'
+                'mkdir -p "$(dirname "$log")" "$(dirname "$pidfile")"\n'
+                'rm -f "$pidfile"\n'
+                '"$@" >>"$log" 2>&1 &\n'
+                "pid=$!\n"
+                'printf "%s\\n" "$pid" >"$pidfile"\n'
+                'printf "%s\\n" "$pid"\n'
+            )
+            launch = ["/bin/sh", "-c", script, "sh", log_path, pid_path, *cmd]
+            res = await sandbox.exec(
+                launch,
+                workdir=workdir,
+                timeout=min(args.timeout, 15.0),
+                env={**env, "QZAUDIT_KEEP_CHILDREN": "1"},
+            )
+            lines = [line.strip() for line in res.stdout.splitlines() if line.strip()]
+            pid = int(lines[-1]) if lines and lines[-1].isdigit() else None
+            record = {
+                "exit_code": res.exit_code,
+                "stdout": res.stdout,
+                "stderr": res.stderr,
+                "duration_ms": res.duration_ms,
+                "timed_out": res.timed_out,
+                "truncated": res.truncated,
+                "background": True,
+                "pid": pid,
+                "log_path": log_path,
+                "pid_path": pid_path,
+            }
+            return record, None, await self.output(record)
 
         res = await sandbox.exec(cmd, workdir=workdir, timeout=args.timeout, env=env)
         record = {

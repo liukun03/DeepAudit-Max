@@ -5,7 +5,7 @@
 - [ ] PostgreSQL 15 和 Redis 7 的健康检查通过。生产部署用 `docker compose -f docker-compose.prod.yml ps -a` 查看服务，南京大学镜像版替换为相应清单。
 - [ ] `db-migrate` 以状态 0 退出，`backend`（API）和 `worker` 健康检查通过。API `/health/ready` 返回 200，`worker` 心跳文件持续更新；`backend` 设置 `RUN_MIGRATIONS=false`，迁移只执行一次。
 - [ ] 后端与迁移服务读取同一个持久化 `SECRET_KEY`。升级前已备份数据库与上传卷，并核对旧密钥。
-- [ ] 首次登录使用 `BOOTSTRAP_ADMIN_EMAIL` 和 `BOOTSTRAP_ADMIN_PASSWORD` 配置的账户。已有部署验证原管理员可以登录。
+- [ ] 首次登录可使用内置默认管理员 `admin` / `Admin@12345678`（未配置 `BOOTSTRAP_ADMIN_EMAIL`、`BOOTSTRAP_ADMIN_PASSWORD` 且无可用管理员时自动创建），或使用这两个变量配置的账户；首次登录后已修改默认密码。已有部署验证原管理员可以登录。
 - [ ] 后端与 Worker 可以访问 Docker 守护进程。该主机有 `qzaudit/sandbox-base:latest` 和任务所需的语言扩展。对于深度模式，已检查 Joern 或有授权的 CodeQL bundle。[镜像与工具检查](SECURITY_TOOLS_SETUP.md)
 - [ ] 当前基线为 1 个 API + 1 个 Worker 容器，按 `WORKER_CONCURRENCY`（默认 2）调整单机任务并发，并通过 `WORKER_INTERACTIVE_CONCURRENCY`（默认 1）保留即时分析交互槽位；管理员可通过 `GET /api/v1/admin/runtime/queue` 核对队列深度与租约状态；在共享限流/白名单改造前不启用 API 多副本。生产清单以 `TASK_EXECUTION_MODE=queue` 启动 API 和 Worker；`backend_uploads` 卷同时挂载到两个容器。浏览器与 API 同源访问（经前端 nginx `/api/`），`CORS_ALLOWED_ORIGINS` 保持默认空或仅包含明确的外部来源。
 

@@ -59,7 +59,8 @@ def run(timeout: float, argv: list[str]) -> int:
     finally:
         if pidfd is not None:
             os.close(pidfd)
-        stop_children(child.pid)
+        if os.environ.get("QZAUDIT_KEEP_CHILDREN") != "1":
+            stop_children(child.pid)
 
 
 if __name__ == "__main__":

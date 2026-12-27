@@ -4,6 +4,7 @@ from .agent_task import (
     AgentEvent,
     AgentEventType,
     AgentFinding,
+    AgentReportJob,
     AgentTask,
     AgentTaskPhase,
     AgentTaskRun,
@@ -25,6 +26,7 @@ from .agent_task import (
 from .analysis import InstantAnalysis
 from .audit_rule import AuditRule, AuditRuleSet
 from .llm_config import LLMConfigProfile
+from .log_entry import LogEntry
 from .project import Project, ProjectMember
 from .prompt_template import PromptTemplate
 from .system_setting import SystemSetting
@@ -38,6 +40,7 @@ __all__ = [
     "AgentEvent",
     "AgentEventType",
     "AgentFinding",
+    "AgentReportJob",
     "AgentTask",
     "AgentTaskPhase",
     "AgentTaskRun",
@@ -55,6 +58,7 @@ __all__ = [
     "FindingStatus",
     "InstantAnalysis",
     "LLMConfigProfile",
+    "LogEntry",
     "Project",
     "ProjectMember",
     "PromptTemplate",

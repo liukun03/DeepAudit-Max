@@ -1,6 +1,10 @@
 # syntax=docker/dockerfile:1
 ARG BASE_IMAGE=qzaudit/sandbox-base:latest
 ARG GO_VERSION=1.27.4
+ARG MAVEN_VERSION=3.9.9
+ARG MAVEN_SHA512=a555254d6b53d267965a3404ecb14e53c3827c09c3b94b5678835887ab404556bfaf78dcfe03ba76fa2508649dca8531c74bca4d5846513522404d48e8c4ac8b
+ARG GRADLE_VERSION=8.10.2
+ARG GRADLE_SHA256=31c55713e40233a8303827ceb42ca48a47267a0ad4bab9177123121e71524c26
 
 # 1.43 is the last JDT LS release that runs on Java 17.
 FROM scratch AS jdtls-release
@@ -21,16 +25,48 @@ mkdir /out
 install -m 0755 "$bin/gopls" "$bin/gosec" /out/
 SH
 
+FROM eclipse-temurin:8-jdk AS jdk8
+FROM eclipse-temurin:17-jdk AS jdk17
+FROM eclipse-temurin:21-jdk AS jdk21
+
 FROM ${BASE_IMAGE}
 ARG TARGETARCH
 ARG GO_VERSION
+ARG MAVEN_VERSION
+ARG MAVEN_SHA512
+ARG GRADLE_VERSION
+ARG GRADLE_SHA256
 USER root
-ENV PATH="/usr/local/go/bin:${PATH}"
+ENV JAVA_HOME=/opt/jdk/17 \
+    PATH="/opt/java-tools/bin:/usr/local/go/bin:/opt/maven/bin:/opt/gradle/bin:${PATH}" \
+    GRADLE_USER_HOME=/opt/java-deps/gradle \
+    MAVEN_OPTS="-Xmx512m -Dfile.encoding=UTF-8"
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends openjdk-17-jdk-headless \
+    && apt-get install -y --no-install-recommends unzip \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
+
+COPY --from=jdk8 /opt/java/openjdk /opt/jdk/8
+COPY --from=jdk17 /opt/java/openjdk /opt/jdk/17
+COPY --from=jdk21 /opt/java/openjdk /opt/jdk/21
+
+# Maven and Gradle are the common Java build tools for project tests and PoCs.
+RUN <<'SH'
+set -eu
+curl -fsSL --retry 3 "https://archive.apache.org/dist/maven/maven-3/${MAVEN_VERSION}/binaries/apache-maven-${MAVEN_VERSION}-bin.tar.gz" -o /tmp/maven.tar.gz
+echo "${MAVEN_SHA512}  /tmp/maven.tar.gz" | sha512sum -c -
+mkdir -p /opt/maven
+tar -xzf /tmp/maven.tar.gz --strip-components=1 -C /opt/maven
+rm /tmp/maven.tar.gz
+
+curl -fsSL --retry 3 -L "https://services.gradle.org/distributions/gradle-${GRADLE_VERSION}-bin.zip" -o /tmp/gradle.zip
+echo "${GRADLE_SHA256}  /tmp/gradle.zip" | sha256sum -c -
+mkdir -p /opt/gradle-download
+unzip -q /tmp/gradle.zip -d /opt/gradle-download
+mv "/opt/gradle-download/gradle-${GRADLE_VERSION}" /opt/gradle
+rm -rf /tmp/gradle.zip /opt/gradle-download
+SH
 
 RUN <<'SH'
 set -eu
@@ -47,9 +83,156 @@ SH
 
 RUN --mount=from=jdtls-release,source=/jdtls.tar.gz,target=/tmp/jdtls.tar.gz \
     mkdir /opt/jdtls \
-    && tar -xzf /tmp/jdtls.tar.gz --no-same-owner --exclude='config_mac*' --exclude='config_win*' -C /opt/jdtls \
-    && ln -s /opt/jdtls/bin/jdtls /usr/local/bin/jdtls
+    && tar -xzf /tmp/jdtls.tar.gz --no-same-owner --exclude='config_mac*' --exclude='config_win*' -C /opt/jdtls
 COPY --from=go-tools /out/ /usr/local/bin/
+COPY java-seed /tmp/java-seed
+
+# Pre-seed a common offline Maven repository (also consumed by Gradle via init script).
+RUN <<'SH'
+set -eu
+export PATH="/opt/maven/bin:/opt/gradle/bin:${PATH}"
+mkdir -p /opt/java-deps/m2 /opt/java-deps/gradle/init.d
+
+mvn --batch-mode --no-transfer-progress -q \
+    -Dmaven.repo.local=/opt/java-deps/m2 \
+    -f /tmp/java-seed/pom.xml \
+    clean test package dependency:go-offline
+mvn --batch-mode --no-transfer-progress -q \
+    -Dmaven.repo.local=/opt/java-deps/m2 \
+    -f /tmp/java-seed/plain/pom.xml \
+    clean test package dependency:go-offline
+for artifact in \
+    org.springframework.boot:spring-boot-dependencies:3.4.1:pom \
+    com.github.spotbugs:spotbugs-maven-plugin:4.8.6.6 \
+    com.h3xstream.findsecbugs:findsecbugs-plugin:1.13.0; do
+    mvn --batch-mode --no-transfer-progress -q \
+        -Dmaven.repo.local=/opt/java-deps/m2 \
+        dependency:get -Dartifact="$artifact"
+done
+
+cat > /opt/java-deps/gradle/gradle.properties <<'PROPS'
+org.gradle.daemon=false
+org.gradle.welcome=never
+org.gradle.jvmargs=-Xmx512m -XX:MaxMetaspaceSize=256m
+PROPS
+
+cat > /opt/maven/conf/settings.xml <<'XML'
+<?xml version="1.0" encoding="UTF-8"?>
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
+  <localRepository>/opt/java-deps/m2</localRepository>
+  <offline>true</offline>
+</settings>
+XML
+
+cat > /opt/java-deps/gradle/init.d/local-repo.gradle <<'GRADLE'
+def localRepo = uri("file:///opt/java-deps/m2")
+
+beforeSettings { settings ->
+    settings.pluginManagement.repositories {
+        maven { url = localRepo }
+    }
+}
+
+allprojects {
+    buildscript {
+        repositories {
+            maven { url = localRepo }
+        }
+    }
+    repositories {
+        maven { url = localRepo }
+    }
+}
+
+gradle.startParameter.offline = true
+GRADLE
+
+mkdir -p /opt/java-tools/bin
+cat > /opt/java-tools/select-jdk.sh <<'SELECT'
+# Select a local JDK from the project manifest unless the caller set an explicit JAVA_HOME.
+DEFAULT_JAVA_HOME=/opt/jdk/17
+if [ -z "${JAVA_HOME:-}" ] || [ "${JAVA_HOME}" = "${DEFAULT_JAVA_HOME}" ]; then
+    dir="${PWD:-/workspace}"
+    while [ -n "${dir}" ] && [ "${dir}" != "/" ]; do
+        manifest=""
+        if [ -f "${dir}/pom.xml" ]; then
+            manifest=$(sed -nE 's:.*<(java\.version|maven\.compiler\.(release|source|target))>([^<]+)</[^>]+>.*:\3:p' "${dir}/pom.xml" | head -n 1 | tr -d '[:space:]')
+            case "${manifest}" in ''|'${'*|'@'*) manifest="";; esac
+        fi
+        if [ -z "${manifest}" ]; then
+            for build in "${dir}/build.gradle" "${dir}/build.gradle.kts"; do
+                [ -f "${build}" ] || continue
+                token=$(grep -Eom1 'JavaLanguageVersion\.of\([0-9]+\)|(source|target)Compatibility[[:space:]]*=[[:space:]]*[^0-9]*[0-9][0-9._]*' "${build}" || true)
+                [ -n "${token}" ] || continue
+                manifest=$(printf '%s' "${token}" | tr '_' '.' | tr -cd '0-9.' | sed -E 's/^\.+//; s/\.+$//')
+                [ -n "${manifest}" ] && break
+            done
+        fi
+        if [ -n "${manifest}" ]; then
+            case "${manifest}" in
+                1.8|1.8.*|8|8.*) JAVA_HOME=/opt/jdk/8 ;;
+                21|21.*|22|22.*) JAVA_HOME=/opt/jdk/21 ;;
+                *) JAVA_HOME=/opt/jdk/17 ;;
+            esac
+            break
+        fi
+        dir=$(dirname "${dir}")
+    done
+fi
+JAVA_HOME="${JAVA_HOME:-/opt/jdk/17}"
+export JAVA_HOME
+export PATH="${JAVA_HOME}/bin:${PATH}"
+SELECT
+cat > /opt/java-tools/bin/java <<'WRAP'
+#!/bin/sh
+. /opt/java-tools/select-jdk.sh
+exec "$JAVA_HOME/bin/java" "$@"
+WRAP
+cat > /opt/java-tools/bin/javac <<'WRAP'
+#!/bin/sh
+. /opt/java-tools/select-jdk.sh
+exec "$JAVA_HOME/bin/javac" "$@"
+WRAP
+cat > /opt/java-tools/bin/jar <<'WRAP'
+#!/bin/sh
+. /opt/java-tools/select-jdk.sh
+exec "$JAVA_HOME/bin/jar" "$@"
+WRAP
+cat > /opt/java-tools/bin/mvn <<'WRAP'
+#!/bin/sh
+. /opt/java-tools/select-jdk.sh
+exec /opt/maven/bin/mvn "$@"
+WRAP
+cat > /opt/java-tools/bin/gradle <<'WRAP'
+#!/bin/sh
+. /opt/java-tools/select-jdk.sh
+exec /opt/gradle/bin/gradle "$@"
+WRAP
+cat > /opt/java-tools/bin/jdtls <<'WRAP'
+#!/bin/sh
+JAVA_HOME=/opt/jdk/17
+export JAVA_HOME
+PATH="${JAVA_HOME}/bin:${PATH}"
+export PATH
+exec /opt/jdtls/bin/jdtls "$@"
+WRAP
+chmod 0755 /opt/java-tools/select-jdk.sh /opt/java-tools/bin/*
+
+mkdir -p /tmp/jdk-check-8 /tmp/jdk-check-21
+printf '<project><properties><java.version>1.8</java.version></properties></project>' > /tmp/jdk-check-8/pom.xml
+printf '<project><properties><java.version>21</java.version></properties></project>' > /tmp/jdk-check-21/pom.xml
+(cd /tmp/jdk-check-8 && . /opt/java-tools/select-jdk.sh && test "$JAVA_HOME" = /opt/jdk/8)
+(cd /tmp/jdk-check-21 && . /opt/java-tools/select-jdk.sh && test "$JAVA_HOME" = /opt/jdk/21)
+rm -rf /tmp/jdk-check-8 /tmp/jdk-check-21
+
+# Validate that both build tools can resolve and build fully offline.
+mvn --batch-mode --no-transfer-progress -q -o -f /tmp/java-seed/pom.xml clean test package
+GRADLE_USER_HOME=/opt/java-deps/gradle gradle --no-daemon --offline -p /tmp/java-seed test
+rm -rf /tmp/java-seed /opt/java-deps/gradle/daemon /opt/java-deps/gradle/caches/journal-1
+chown -R 1000:1000 /opt/java-deps
+SH
 
 USER sandbox
 WORKDIR /workspace
