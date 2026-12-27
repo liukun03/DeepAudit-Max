@@ -3,20 +3,24 @@
 import json
 
 import pytest
+
 from app.core import security
 from app.core.security import create_access_token
 from app.models import AgentTask, InstantAnalysis, Project, SystemSetting, User
 from app.services.llm import types
 from app.services.llm.types import trusted_model_endpoint
 from app.services.system_settings import (
+    ENABLED_ENGINES_KEY,
     INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE_KEY,
     MODEL_ALLOWED_ENDPOINTS_KEY,
     SANDBOX_CPU_LIMIT_KEY,
     SANDBOX_MEMORY_LIMIT_MB_KEY,
     SANDBOX_PIDS_LIMIT_KEY,
+    get_enabled_engines,
     get_instant_analysis_max_concurrent_per_profile,
     get_sandbox_resource_limits,
     load_runtime_model_allowed_endpoints,
+    normalize_enabled_engines,
     normalize_instant_analysis_max_concurrent_per_profile,
     normalize_model_allowed_endpoints,
     normalize_sandbox_cpu_limit,
@@ -136,10 +140,15 @@ async def test_registration_approval_setting_permissions_defaults_and_partial_up
         "publicRegistrationEnabled": True,
         "registrationApprovalRequired": False,
         "modelAllowedEndpoints": [],
+        "enabledEngines": ["standard"],
         "instantAnalysisMaxConcurrentPerProfile": 1,
         "sandboxMemoryLimitMb": 1024,
         "sandboxCpuLimit": 2.0,
         "sandboxPidsLimit": 256,
+        "findingTranslationEnabled": False,
+        "findingTranslationLlmConfigId": "",
+        "logModelCallsEnabled": False,
+        "logRetentionDays": 30,
     }
 
     approval_enabled = await rbac_client.put(
@@ -150,10 +159,15 @@ async def test_registration_approval_setting_permissions_defaults_and_partial_up
         "publicRegistrationEnabled": True,
         "registrationApprovalRequired": True,
         "modelAllowedEndpoints": [],
+        "enabledEngines": ["standard"],
         "instantAnalysisMaxConcurrentPerProfile": 1,
         "sandboxMemoryLimitMb": 1024,
         "sandboxCpuLimit": 2.0,
         "sandboxPidsLimit": 256,
+        "findingTranslationEnabled": False,
+        "findingTranslationLlmConfigId": "",
+        "logModelCallsEnabled": False,
+        "logRetentionDays": 30,
     }
     defaults = (await rbac_client.get("/config/defaults")).json()
     assert defaults["publicRegistrationEnabled"] is True
@@ -167,10 +181,15 @@ async def test_registration_approval_setting_permissions_defaults_and_partial_up
         "publicRegistrationEnabled": False,
         "registrationApprovalRequired": True,
         "modelAllowedEndpoints": [],
+        "enabledEngines": ["standard"],
         "instantAnalysisMaxConcurrentPerProfile": 1,
         "sandboxMemoryLimitMb": 1024,
         "sandboxCpuLimit": 2.0,
         "sandboxPidsLimit": 256,
+        "findingTranslationEnabled": False,
+        "findingTranslationLlmConfigId": "",
+        "logModelCallsEnabled": False,
+        "logRetentionDays": 30,
     }
 
 
@@ -296,10 +315,15 @@ async def test_admin_manages_model_allowlist_and_it_applies_without_restart(
             private_endpoint,
             "https://relay.example.com/v1",
         ],
+        "enabledEngines": ["standard"],
         "instantAnalysisMaxConcurrentPerProfile": 1,
         "sandboxMemoryLimitMb": 1024,
         "sandboxCpuLimit": 2.0,
         "sandboxPidsLimit": 256,
+        "findingTranslationEnabled": False,
+        "findingTranslationLlmConfigId": "",
+        "logModelCallsEnabled": False,
+        "logRetentionDays": 30,
     }
     assert trusted_model_endpoint(private_endpoint + "/") == private_endpoint
     with pytest.raises(ValueError):
@@ -669,3 +693,140 @@ async def test_corrupt_sandbox_pids_setting_falls_back_to_the_default(
         await db.commit()
         limits = await get_sandbox_resource_limits(db)
     assert limits.pids_limit == expected
+
+
+async def test_admin_controls_enabled_analysis_engines(rbac_client, rbac_sessions):
+    member_headers = _headers("member")
+    assert (
+        await rbac_client.get("/config/system-settings", headers=member_headers)
+    ).status_code == 403
+    assert (
+        await rbac_client.put(
+            "/config/system-settings",
+            json={"enabledEngines": ["deep_joern"]},
+            headers=member_headers,
+        )
+    ).status_code == 403
+
+    initial = await rbac_client.get("/config/system-settings")
+    assert initial.status_code == 200
+    assert initial.json()["enabledEngines"] == ["standard"]
+    features = await rbac_client.get("/config/features")
+    assert features.status_code == 200
+    assert features.json()["enabledEngines"] == ["standard"]
+
+    saved = await rbac_client.put(
+        "/config/system-settings",
+        json={"enabledEngines": ["deep_codeql", "deep_joern", "deep_joern"]},
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["enabledEngines"] == ["deep_joern", "deep_codeql"]
+    current = await rbac_client.get("/config/system-settings")
+    assert current.json()["enabledEngines"] == ["deep_joern", "deep_codeql"]
+    assert (await rbac_client.get("/config/features")).json()["enabledEngines"] == [
+        "deep_joern",
+        "deep_codeql",
+    ]
+    async with rbac_sessions() as db:
+        assert await get_enabled_engines(db) == ["deep_joern", "deep_codeql"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [[], ["unknown"], "standard", [True], [{"engine": "standard"}]],
+)
+async def test_invalid_enabled_engine_update_is_rejected_without_partial_updates(
+    rbac_client, value
+):
+    before = await rbac_client.put(
+        "/config/system-settings",
+        json={"enabledEngines": ["standard", "deep_joern"]},
+    )
+    assert before.status_code == 200, before.text
+    rejected = await rbac_client.put(
+        "/config/system-settings",
+        json={"publicRegistrationEnabled": False, "enabledEngines": value},
+    )
+    assert rejected.status_code == 400
+    assert "分析引擎" in rejected.json()["detail"]
+    current = await rbac_client.get("/config/system-settings")
+    assert current.json() == before.json()
+
+
+@pytest.mark.parametrize(
+    "stored",
+    ["", "[]", "not-json", '{"standard": true}', '["unknown"]'],
+)
+async def test_corrupt_enabled_engine_setting_falls_back_to_standard(rbac_sessions, stored):
+    async with rbac_sessions() as db:
+        db.add(SystemSetting(key=ENABLED_ENGINES_KEY, value=stored))
+        await db.commit()
+    async with rbac_sessions() as db:
+        assert await get_enabled_engines(db) == ["standard"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, "standard", {"standard": True}, [], ["unknown"], ["standard", None]],
+)
+def test_enabled_engine_normalizer_is_strict(value):
+    with pytest.raises(ValueError):
+        normalize_enabled_engines(value)
+
+
+def test_enabled_engine_normalizer_orders_and_deduplicates():
+    assert normalize_enabled_engines(["deep_codeql", "standard", "deep_codeql"]) == [
+        "standard",
+        "deep_codeql",
+    ]
+
+
+async def test_tasks_can_only_use_enabled_analysis_engines(
+    rbac_client, rbac_sessions, monkeypatch
+):
+    from app.api.v1.endpoints import agent_tasks
+
+    async with rbac_sessions() as db:
+        db.add(Project(id="engine-repo", name="Engine Repo", owner_id="system_admin"))
+        await db.commit()
+
+    async def fake_execute(task_id: str) -> None:
+        return None
+
+    monkeypatch.setattr(agent_tasks, "_execute_agent_task", fake_execute)
+
+    async def create_task(**extra):
+        return await rbac_client.post(
+            "/agent-tasks/", json={"project_id": "engine-repo", **extra}
+        )
+
+    standard = await create_task(engine_mode="standard")
+    assert standard.status_code == 200, standard.text
+    assert standard.json()["engine_mode"] == "standard"
+
+    disabled = await create_task(engine_mode="deep_joern")
+    assert disabled.status_code == 400
+    assert "已停用" in disabled.json()["detail"]
+
+    saved = await rbac_client.put(
+        "/config/system-settings", json={"enabledEngines": ["deep_joern"]}
+    )
+    assert saved.status_code == 200, saved.text
+
+    rejected_standard = await create_task(engine_mode="standard")
+    assert rejected_standard.status_code == 400
+    assert "已停用" in rejected_standard.json()["detail"]
+
+    deep = await create_task(engine_mode="deep_joern")
+    assert deep.status_code == 200, deep.text
+    assert deep.json()["engine_mode"] == "deep_joern"
+
+    # Omitted engine_mode falls back to the first enabled engine.
+    omitted = await create_task()
+    assert omitted.status_code == 200, omitted.text
+    assert omitted.json()["engine_mode"] == "deep_joern"
+
+    # File-level quick scans keep using the standard executor regardless of engine toggles.
+    file_scan = await create_task(analysis_mode="file_scan", engine_mode="standard")
+    assert file_scan.status_code == 200, file_scan.text
+    assert file_scan.json()["engine_mode"] == "standard"

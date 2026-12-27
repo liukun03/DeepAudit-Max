@@ -6,7 +6,7 @@ import json
 import time
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import func as sql_func
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
@@ -24,8 +24,23 @@ from app.schemas.prompt_template import (
     PromptTestRequest,
     PromptTestResponse,
 )
+from app.services.log_center import config_diff, set_request_log_detail
 
 router = APIRouter()
+
+
+def _prompt_snapshot(template: PromptTemplate) -> dict[str, Any]:
+    return {
+        "name": template.name,
+        "description": template.description,
+        "template_type": template.template_type,
+        "content_zh": template.content_zh,
+        "content_en": template.content_en,
+        "variables": template.variables,
+        "is_active": template.is_active,
+        "is_default": template.is_default,
+        "sort_order": template.sort_order,
+    }
 
 
 @router.get("", response_model=PromptTemplateListResponse)
@@ -189,6 +204,7 @@ async def update_prompt_template(
     template_in: PromptTemplateUpdate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
+    request: Request = None,
 ) -> Any:
     """更新提示词模板"""
     result = await db.execute(select(PromptTemplate).where(PromptTemplate.id == template_id))
@@ -197,6 +213,7 @@ async def update_prompt_template(
     if not template:
         raise HTTPException(status_code=404, detail="模板不存在")
 
+    before = _prompt_snapshot(template)
     # 系统模板不允许修改核心内容，只能修改启用状态
     if template.is_system:
         require_system_admin(current_user, detail="仅管理员可修改系统模板")
@@ -219,6 +236,16 @@ async def update_prompt_template(
 
     await db.commit()
     await db.refresh(template)
+    changes = config_diff(before, _prompt_snapshot(template))
+    if changes:
+        set_request_log_detail(
+            request,
+            {
+                "template_id": template.id,
+                "template_name": template.name,
+                "changes": changes,
+            },
+        )
 
     variables = {}
     if template.variables:
@@ -288,6 +315,10 @@ async def test_prompt_template(
         user_config = await load_user_config_dict(db, current_user.id, request.llm_config_id)
         # 创建使用用户配置的LLM服务实例
         llm_service = LLMService(user_config=user_config)
+        llm_service.log_context = {
+            "user_id": current_user.id,
+            "purpose": "prompt_test",
+        }
 
         # 使用自定义提示词进行分析
         result = await llm_service.analyze_code_with_custom_prompt(
@@ -330,6 +361,7 @@ async def set_default_template(
     template_id: str,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
+    request: Request = None,
 ) -> Any:
     """设置默认模板（仅管理员）"""
     require_system_admin(current_user, detail="仅管理员可设置默认模板")
@@ -365,5 +397,15 @@ async def set_default_template(
     template.is_default = True
 
     await db.commit()
+    set_request_log_detail(
+        request,
+        {
+            "template_id": template.id,
+            "template_name": template.name,
+            "template_type": template.template_type,
+            "changed": {"is_default": {"before": False, "after": True}},
+            "replaced_defaults": [t.name for t in same_type_defaults if t.id != template.id],
+        },
+    )
 
     return {"message": "已设置为默认模板"}

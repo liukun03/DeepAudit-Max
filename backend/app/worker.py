@@ -16,9 +16,13 @@ import app.core.config as core_config
 from app.db.session import AsyncSessionLocal
 from app.models.task_job import TaskJobKind, TaskJobStatus
 from app.services.audit_engine.persistence import request_task_cancel, worker_presence
+from app.services.log_retention import log_retention_loop
 from app.services.realtime import get_broker
 from app.services.sandbox_cleanup import cleanup_loop
-from app.services.system_settings import load_runtime_model_allowed_endpoints
+from app.services.system_settings import (
+    load_runtime_log_settings,
+    load_runtime_model_allowed_endpoints,
+)
 from app.services.task_execution import execute_claimed_job
 from app.services.task_queue import (
     claim_next_job,
@@ -199,6 +203,7 @@ async def _runtime_settings_loop(stop_event: asyncio.Event) -> None:
         try:
             async with AsyncSessionLocal() as db:
                 await load_runtime_model_allowed_endpoints(db)
+                await load_runtime_log_settings(db)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -260,6 +265,7 @@ async def main() -> int:
         try:
             async with AsyncSessionLocal() as db:
                 await load_runtime_model_allowed_endpoints(db)
+                await load_runtime_log_settings(db)
         except Exception as exc:
             logger.warning("Startup runtime settings load failed: %s", exc)
 
@@ -276,6 +282,9 @@ async def main() -> int:
             ),
             asyncio.create_task(
                 retention_loop(AsyncSessionLocal, stop_event), name="task-retention"
+            ),
+            asyncio.create_task(
+                log_retention_loop(AsyncSessionLocal, stop_event), name="log-retention"
             ),
         ]
         general_slots, interactive_slots = slot_plan(

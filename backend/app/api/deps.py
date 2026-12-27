@@ -57,6 +57,8 @@ async def get_current_user(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="请先修改初始密码",
             )
+    if request is not None:
+        request.state.user = user
     return user
 
 

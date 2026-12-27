@@ -10,13 +10,15 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.db.session import AsyncSessionLocal
 from app.models.analysis import InstantAnalysis
 from app.services.llm.config_profiles import resolve_llm_config
 from app.services.llm.service import LLMService
+from app.services.log_center import record_log
 from app.services.system_settings import get_instant_analysis_max_concurrent_per_profile
-from sqlalchemy import update
-from sqlalchemy.ext.asyncio import AsyncSession
 
 logger = logging.getLogger(__name__)
 
@@ -49,6 +51,33 @@ class InstantAnalysisPayload:
         return instant_resource_key(self.user_id, self.llm_config_id)
 
 
+async def _record_instant_event(
+    record: InstantAnalysis,
+    action: str,
+    *,
+    level: str = "info",
+    success: bool = True,
+    extra: dict[str, Any] | None = None,
+    session_factory: Any | None = None,
+    db: Any | None = None,
+    commit: bool = True,
+) -> None:
+    await record_log(
+        category="task",
+        action=action,
+        level=level,
+        success=success,
+        user_id=record.user_id,
+        module="scan",
+        resource_type="analysis",
+        resource_id=record.id,
+        detail={"language": record.language, **(extra or {})},
+        session_factory=session_factory,
+        db=db,
+        commit=commit,
+    )
+
+
 async def mark_analyzing(session_factory, payload: InstantAnalysisPayload) -> bool:
     async with session_factory() as db:
         record = await db.get(InstantAnalysis, payload.task_id)
@@ -58,12 +87,24 @@ async def mark_analyzing(session_factory, payload: InstantAnalysisPayload) -> bo
         if payload.cancel_event.is_set():
             record.status = "cancelled"
             record.completed_at = datetime.now(UTC)
+            await _record_instant_event(
+                record,
+                "instant_analysis.cancelled",
+                level="warning",
+                success=False,
+                extra={"reason": "cancelled_before_start"},
+                db=db,
+                commit=False,
+            )
             await db.commit()
             return False
 
         record.status = "analyzing"
         record.started_at = datetime.now(UTC)
         record.error_message = None
+        await _record_instant_event(
+            record, "instant_analysis.started", db=db, commit=False
+        )
         await db.commit()
         return True
 
@@ -87,6 +128,17 @@ async def mark_completed(session_factory, task_id: str, result: dict[str, Any]) 
         record.analysis_time = duration
         record.completed_at = now
         record.error_message = None
+        await _record_instant_event(
+            record,
+            "instant_analysis.completed",
+            extra={
+                "issues_count": record.issues_count,
+                "quality_score": record.quality_score,
+                "duration_seconds": round(duration, 2),
+            },
+            db=db,
+            commit=False,
+        )
         await db.commit()
 
 
@@ -99,6 +151,15 @@ async def mark_failed(session_factory, task_id: str, error_message: str) -> None
         record.status = "failed"
         record.error_message = error_message[:1000]
         record.completed_at = datetime.now(UTC)
+        await _record_instant_event(
+            record,
+            "instant_analysis.failed",
+            level="error",
+            success=False,
+            extra={"error": record.error_message},
+            db=db,
+            commit=False,
+        )
         await db.commit()
 
 
@@ -110,6 +171,14 @@ async def mark_cancelled(session_factory, task_id: str) -> None:
 
         record.status = "cancelled"
         record.completed_at = datetime.now(UTC)
+        await _record_instant_event(
+            record,
+            "instant_analysis.cancelled",
+            level="warning",
+            success=False,
+            db=db,
+            commit=False,
+        )
         await db.commit()
 
 
@@ -126,6 +195,11 @@ async def execute_instant_payload(session_factory, payload: InstantAnalysisPaylo
             return
 
         llm_service = LLMService(user_config=payload.user_config)
+        llm_service.log_context = {
+            "analysis_id": payload.task_id,
+            "user_id": payload.user_id,
+            "purpose": "instant_analysis",
+        }
         async with session_factory() as db:
             analyzer = await llm_service.prepare_code_analysis(
                 db,

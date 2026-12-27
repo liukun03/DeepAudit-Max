@@ -15,11 +15,13 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import Literal
 
+from docker.errors import DockerException
+
 from app.core.config import settings
 from app.services.llm import LLMService
 from app.services.llm.types import FatalLLMError
+from app.services.log_center import record_sandbox_log
 from app.utils.async_utils import prepare_in_thread
-from docker.errors import DockerException
 
 from ..blackboard import AuditBlackboard, AuditSlice, CustomTaintSpec, HardGateValidator, SastSignal
 from ..blackboard.artifacts import MAX_INLINE_CHARS, MAX_INLINE_LINES
@@ -159,9 +161,7 @@ class AuditOrchestrator:
             self._owned_role_services.append(clone)
         self.gateway = AuditGateway(llm_service, self.budget, role_overrides=role_overrides or None)
         self.slots = asyncio.Semaphore(config.max_concurrency)
-        self.slicer = RiskWeightedSlicer(
-            max_slices=6 if config.audit_profile == "quick" else None,
-        )
+        self.slicer = RiskWeightedSlicer()
         self.hard_gate = HardGateValidator(self.root)
         self.root_node = AgentTreeNodeRecord(
             agent_id="orchestrator", role="orchestrator", name="Audit orchestrator"
@@ -184,20 +184,12 @@ class AuditOrchestrator:
         self._run_started: float | None = None
         self._prior_duration_ms = 0
 
-    @property
-    def _quick_profile(self) -> bool:
-        return self.config.audit_profile == "quick"
-
     def _compute_review_budget_reserve(self) -> int:
         """Reserve a capped-budget share so critic/verification can confirm candidates."""
         cap = self.budget.hard_token_cap
         if not cap:
             return 0
-        ratio, floor = {
-            "quick": (0.10, 25_000),
-            "standard": (0.20, 80_000),
-            "deep": (0.20, 80_000),
-        }[self.config.audit_profile]
+        ratio, floor = 0.20, 80_000
         return min(cap // 2, max(floor, int(cap * ratio)))
 
     def _begin_hunting_budget(self) -> None:
@@ -219,14 +211,7 @@ class AuditOrchestrator:
         else:
             self.budget_limited = True
 
-    def _iterations(self, default: int) -> int:
-        if not self._quick_profile:
-            return default
-        return max(4, min(default, {30: 12, 40: 15, 50: 20}.get(default, default // 2)))
-
     def _hunter_iterations(self, slice_: AuditSlice) -> int:
-        if self._quick_profile:
-            return self._iterations(50)
         small_p2 = (
             slice_.priority == "P2"
             and len(slice_.target_files) <= 3
@@ -237,7 +222,7 @@ class AuditOrchestrator:
         return 30 if self.config.audit_profile == "standard" else 50
 
     def _verifier_iterations(self, *, sandbox_dynamic: bool) -> int:
-        return self._iterations(40 if sandbox_dynamic else 12)
+        return 40 if sandbox_dynamic else 12
 
     async def _event(self, kind, message, **payload):
         await self.bus.publish(
@@ -493,9 +478,37 @@ class AuditOrchestrator:
                     )
                 )
                 stack.push_async_callback(sandbox.close)
+                sandbox_started = monotonic()
                 await sandbox.start(self.root)
                 self.sandbox = sandbox
+                await record_sandbox_log(
+                    task_id=self.config.task_id,
+                    action="sandbox.started",
+                    user_id=self.config.created_by,
+                    profile=selection.profile.value,
+                    image=selection.image,
+                    duration_ms=round((monotonic() - sandbox_started) * 1000),
+                    extra={
+                        "fallback": bool(selection.fallback_notice),
+                        "languages": languages[:12],
+                        "memory_limit_mb": self.config.sandbox_memory_limit_mb,
+                        "cpu_limit": self.config.sandbox_cpu_limit,
+                        "pids_limit": self.config.sandbox_pids_limit,
+                        "engine_mode": self.config.engine_mode,
+                    },
+                )
             except (DockerException, OSError, RuntimeError) as exc:
+                await record_sandbox_log(
+                    task_id=self.config.task_id,
+                    action="sandbox.start_failed",
+                    level="warning",
+                    success=False,
+                    user_id=self.config.created_by,
+                    profile=self.config.engine_mode,
+                    image=None,
+                    error=str(exc) or type(exc).__name__,
+                    extra={"languages": languages[:12], "engine_mode": self.config.engine_mode},
+                )
                 await self._warn(f"Sandbox unavailable. Continuing with the source index. {exc}")
         lsp = LSPBridge(self.sandbox, primary_languages=languages if self.sandbox else [])
         stack.push_async_callback(lsp.close)
@@ -533,6 +546,23 @@ class AuditOrchestrator:
             "languages": baseline.languages,
             "tool_stats": baseline.tool_stats,
         }
+        await record_sandbox_log(
+            task_id=self.config.task_id,
+            action="sandbox.baseline_sast",
+            level="warning" if baseline.errors else "info",
+            success=not baseline.errors,
+            user_id=self.config.created_by,
+            duration_ms=baseline.duration_ms,
+            error="; ".join(baseline.errors[:3]) if baseline.errors else None,
+            extra={
+                "tools_executed": baseline.tools_executed,
+                "tools_skipped": baseline.tools_skipped,
+                "tool_stats": baseline.tool_stats,
+                "languages": baseline.languages,
+                "workspace_files": baseline.workspace_files,
+                "signal_count": len(baseline.signals),
+            },
+        )
         for signal in baseline.signals:
             if self.in_scope_files is None or signal.file_path in self.in_scope_files:
                 await self.board.add_signal(signal)
@@ -981,7 +1011,7 @@ class AuditOrchestrator:
                 "Architect",
                 ARCHITECT_SYSTEM_PROMPT,
                 task,
-                iterations=self._iterations(30),
+                iterations=30,
                 resume_checkpoint=architect,
             )
         snapshot = await self.board.to_snapshot()
@@ -1208,7 +1238,7 @@ class AuditOrchestrator:
                     CRITIC_SYSTEM_PROMPT,
                     task,
                     finding_ids=ids,
-                    iterations=self._iterations(max(30, 15 * len(ids))),
+                    iterations=max(30, 15 * len(ids)),
                     resume_checkpoint=checkpoint,
                 )
 
@@ -1243,11 +1273,7 @@ class AuditOrchestrator:
             )
 
     async def _phases(self, stack, scratch):
-        phases = (
-            ("baseline", "architect", "hunting", "critic")
-            if self._quick_profile
-            else ("baseline", "architect", "hunting", "critic", "verification")
-        )
+        phases = ("baseline", "architect", "hunting", "critic", "verification")
         for phase in phases:
             if self.cancel.is_set():
                 self.status = "cancelled"

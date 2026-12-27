@@ -12,6 +12,9 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from app.core.config import is_queue_execution_mode
 from app.core.encryption import decrypt_sensitive_data
 from app.models.agent_task import (
@@ -31,12 +34,11 @@ from app.models.project import Project
 from app.services.git_ssh_service import GitSSHOperations
 from app.services.llm import LLMService
 from app.services.llm.service import OutputLimitError
+from app.services.log_center import record_task_log
 from app.services.realtime import TaskEventPublisher, get_broker
 from app.utils.file_extensions import get_language_from_path, is_text_file
 from app.utils.file_path_filters import should_exclude
 from app.utils.repo_utils import repository_token
-from sqlalchemy import delete, func, select
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from .agents.orchestrator import TaskCompleteEvent
 from .persistence import (
@@ -288,6 +290,12 @@ async def run_file_scan_task(
             llm_config_id = task.llm_config_id
             branch_name = task.branch_name
             await db.commit()
+            await record_task_log(
+                task=task,
+                action="task.started",
+                extra={"engine_mode": task.engine_mode, "resume": False},
+                session_factory=session_factory,
+            )
 
         user_bundle = await _load_user_config_bundle(session_factory, created_by, llm_config_id)
         other_cfg = user_bundle.get("otherConfig", {}) or {}
@@ -381,12 +389,17 @@ async def run_file_scan_task(
         if task.rule_set_id or task.prompt_template_id:
             async with session_factory() as db:
                 analyze = await llm_service_prepare(
-                    db, user_bundle, task.rule_set_id, task.prompt_template_id
+                    db, user_bundle, task.rule_set_id, task.prompt_template_id, task=task
                 )
             llm_service = analyze.pop("_service")
             analyzer = analyze["analyzer"]
         else:
             llm_service = LLMService(user_config=user_bundle)
+            llm_service.log_context = {
+                "task_id": task_id,
+                "user_id": created_by,
+                "purpose": "file_scan",
+            }
             analyzer = llm_service.analyze_code
 
         concurrency = max(1, min(int(task.max_concurrency or 6), 16))
@@ -576,6 +589,42 @@ async def run_file_scan_task(
                     run_row.finished_at = task_row.completed_at
                     run_row.active_duration_ms = plan["active_duration_ms"]
                 await db.commit()
+                if status == AgentTaskStatus.COMPLETED:
+                    await record_task_log(
+                        task=task_row,
+                        action="task.completed",
+                        extra={
+                            "outcome": outcome,
+                            "findings_count": len(findings_written),
+                            "scanned_files": len(files),
+                            "failed_files": failed_files,
+                            "duration_ms": plan["active_duration_ms"],
+                            "error": task_row.error_message,
+                        },
+                        session_factory=session_factory,
+                    )
+                elif status == AgentTaskStatus.FAILED:
+                    await record_task_log(
+                        task=task_row,
+                        action="task.failed",
+                        level="error",
+                        success=False,
+                        extra={
+                            "outcome": outcome,
+                            "error": task_row.error_message,
+                            "duration_ms": plan["active_duration_ms"],
+                        },
+                        session_factory=session_factory,
+                    )
+                elif status == AgentTaskStatus.CANCELLED:
+                    await record_task_log(
+                        task=task_row,
+                        action="task.cancelled",
+                        level="warning",
+                        success=False,
+                        extra={"outcome": outcome, "duration_ms": plan["active_duration_ms"]},
+                        session_factory=session_factory,
+                    )
         if status == AgentTaskStatus.COMPLETED:
             await emit("agent_complete", f"File scan completed: {len(findings_written)} finding(s)")
         elif status == AgentTaskStatus.FAILED:
@@ -605,6 +654,14 @@ async def run_file_scan_task(
                     run_row.outcome = "cancelled"
                     run_row.finished_at = task_row.completed_at
                 await db.commit()
+                await record_task_log(
+                    task=task_row,
+                    action="task.cancelled",
+                    level="warning",
+                    success=False,
+                    extra={"outcome": "cancelled"},
+                    session_factory=session_factory,
+                )
         if bus is not None:
             await bus.publish(
                 TaskCompleteEvent(
@@ -635,6 +692,14 @@ async def run_file_scan_task(
                         run_row.outcome = "failed"
                         run_row.finished_at = task_row.completed_at
                     await db.commit()
+                    await record_task_log(
+                        task=task_row,
+                        action="task.failed",
+                        level="error",
+                        success=False,
+                        extra={"outcome": "failed", "error": task_row.error_message},
+                        session_factory=session_factory,
+                    )
             if bus is not None:
                 await bus.publish(
                     RuntimeEvent(
@@ -666,9 +731,20 @@ async def run_file_scan_task(
 
 
 async def llm_service_prepare(
-    db: AsyncSession, user_bundle: dict, rule_set_id: str | None, prompt_template_id: str | None
+    db: AsyncSession,
+    user_bundle: dict,
+    rule_set_id: str | None,
+    prompt_template_id: str | None,
+    *,
+    task: AgentTask | None = None,
 ) -> dict[str, Any]:
     service = LLMService(user_config=user_bundle)
+    if task is not None:
+        service.log_context = {
+            "task_id": getattr(task, "id", None),
+            "user_id": getattr(task, "created_by", None),
+            "purpose": "file_scan",
+        }
     try:
         analyzer = await service.prepare_code_analysis(db, rule_set_id, prompt_template_id)
     except Exception:

@@ -5,6 +5,7 @@ from app.api.v1.endpoints import (
     auth,
     config,
     database,
+    logs,
     members,
     projects,
     prompts,
@@ -28,3 +29,4 @@ api_router.include_router(rules.router, prefix="/rules", tags=["rules"])
 api_router.include_router(agent_tasks.router, prefix="/agent-tasks", tags=["agent-tasks"])
 api_router.include_router(ssh_keys.router, prefix="/ssh-keys", tags=["ssh-keys"])
 api_router.include_router(runtime.router, prefix="/admin/runtime", tags=["admin-runtime"])
+api_router.include_router(logs.router, prefix="/logs", tags=["logs"])

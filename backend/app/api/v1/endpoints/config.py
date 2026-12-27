@@ -5,7 +5,7 @@
 import json
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -46,12 +46,22 @@ from app.services.llm.types import (
     sanitized_llm_detail,
     trusted_model_endpoint,
 )
+from app.services.log_center import (
+    config_diff,
+    set_request_log_detail,
+)
 from app.services.system_settings import (
+    get_enabled_engines,
+    get_finding_translation_enabled,
+    get_finding_translation_settings,
     get_instant_analysis_max_concurrent_per_profile,
+    get_log_model_calls_enabled,
+    get_log_retention_days,
     get_model_allowed_endpoints,
     get_public_registration_enabled,
     get_registration_approval_required,
     get_sandbox_resource_limits,
+    load_runtime_log_settings,
     set_system_settings,
 )
 
@@ -234,13 +244,25 @@ async def get_default_config_endpoint(db: AsyncSession = Depends(get_db)) -> Any
     """获取系统默认配置（无需认证）"""
     public_registration = settings.PUBLIC_REGISTRATION_ENABLED
     registration_approval = False
+    finding_translation_enabled = False
     if db is not None and hasattr(db, "get"):
         public_registration = await get_public_registration_enabled(db)
         registration_approval = await get_registration_approval_required(db)
+        finding_translation_enabled = await get_finding_translation_enabled(db)
     return {
         **get_default_config(),
         "publicRegistrationEnabled": public_registration,
         "registrationApprovalRequired": registration_approval,
+        "findingTranslationEnabled": finding_translation_enabled,
+    }
+
+
+@router.get("/features")
+async def get_public_features(db: AsyncSession = Depends(get_db)) -> Any:
+    """Public feature flags needed by regular users (no authentication)."""
+    return {
+        "findingTranslationEnabled": await get_finding_translation_enabled(db),
+        "enabledEngines": await get_enabled_engines(db),
     }
 
 
@@ -248,10 +270,15 @@ class SystemSettingsResponse(BaseModel):
     publicRegistrationEnabled: bool
     registrationApprovalRequired: bool
     modelAllowedEndpoints: list[str]
+    enabledEngines: list[str]
     instantAnalysisMaxConcurrentPerProfile: int
     sandboxMemoryLimitMb: int
     sandboxCpuLimit: float
     sandboxPidsLimit: int
+    findingTranslationEnabled: bool
+    findingTranslationLlmConfigId: str
+    logModelCallsEnabled: bool = True
+    logRetentionDays: int = 30
 
 
 class SystemSettingsUpdate(BaseModel):
@@ -268,6 +295,10 @@ class SystemSettingsUpdate(BaseModel):
     modelAllowedEndpoints: list[str] | None = Field(
         None,
         validation_alias=AliasChoices("modelAllowedEndpoints", "model_allowed_endpoints"),
+    )
+    enabledEngines: Any = Field(
+        None,
+        validation_alias=AliasChoices("enabledEngines", "enabled_engines"),
     )
     instantAnalysisMaxConcurrentPerProfile: Any = Field(
         None,
@@ -288,6 +319,28 @@ class SystemSettingsUpdate(BaseModel):
         None,
         validation_alias=AliasChoices("sandboxPidsLimit", "sandbox_pids_limit"),
     )
+    findingTranslationEnabled: bool | None = Field(
+        None,
+        validation_alias=AliasChoices(
+            "findingTranslationEnabled", "finding_translation_enabled"
+        ),
+    )
+    findingTranslationLlmConfigId: Any = Field(
+        None,
+        validation_alias=AliasChoices(
+            "findingTranslationLlmConfigId", "finding_translation_llm_config_id"
+        ),
+    )
+    logModelCallsEnabled: bool | None = Field(
+        None,
+        validation_alias=AliasChoices(
+            "logModelCallsEnabled", "log_model_calls_enabled"
+        ),
+    )
+    logRetentionDays: Any = Field(
+        None,
+        validation_alias=AliasChoices("logRetentionDays", "log_retention_days"),
+    )
 
 
 @router.get("/system-settings", response_model=SystemSettingsResponse)
@@ -297,16 +350,22 @@ async def get_system_settings(
 ) -> Any:
     """获取系统级运行配置（仅管理员）。"""
     sandbox_limits = await get_sandbox_resource_limits(db)
+    translation_enabled, translation_config_id = await get_finding_translation_settings(db)
     return SystemSettingsResponse(
         publicRegistrationEnabled=await get_public_registration_enabled(db),
         registrationApprovalRequired=await get_registration_approval_required(db),
         modelAllowedEndpoints=await get_model_allowed_endpoints(db),
+        enabledEngines=await get_enabled_engines(db),
         instantAnalysisMaxConcurrentPerProfile=(
             await get_instant_analysis_max_concurrent_per_profile(db)
         ),
         sandboxMemoryLimitMb=sandbox_limits.memory_limit_mb,
         sandboxCpuLimit=sandbox_limits.cpu_limit,
         sandboxPidsLimit=sandbox_limits.pids_limit,
+        findingTranslationEnabled=translation_enabled,
+        findingTranslationLlmConfigId=translation_config_id,
+        logModelCallsEnabled=await get_log_model_calls_enabled(db),
+        logRetentionDays=await get_log_retention_days(db),
     )
 
 
@@ -315,8 +374,25 @@ async def update_system_settings(
     config_in: SystemSettingsUpdate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_admin),
+    request: Request = None,
 ) -> Any:
     """更新系统级运行配置（仅管理员）。"""
+    before_settings = SystemSettingsResponse(
+        publicRegistrationEnabled=await get_public_registration_enabled(db),
+        registrationApprovalRequired=await get_registration_approval_required(db),
+        modelAllowedEndpoints=await get_model_allowed_endpoints(db),
+        enabledEngines=await get_enabled_engines(db),
+        instantAnalysisMaxConcurrentPerProfile=(
+            await get_instant_analysis_max_concurrent_per_profile(db)
+        ),
+        sandboxMemoryLimitMb=(await get_sandbox_resource_limits(db)).memory_limit_mb,
+        sandboxCpuLimit=(await get_sandbox_resource_limits(db)).cpu_limit,
+        sandboxPidsLimit=(await get_sandbox_resource_limits(db)).pids_limit,
+        findingTranslationEnabled=(await get_finding_translation_settings(db))[0],
+        findingTranslationLlmConfigId=(await get_finding_translation_settings(db))[1],
+        logModelCallsEnabled=await get_log_model_calls_enabled(db),
+        logRetentionDays=await get_log_retention_days(db),
+    )
     public_registration = config_in.publicRegistrationEnabled
     if public_registration is None:
         public_registration = await get_public_registration_enabled(db)
@@ -329,6 +405,10 @@ async def update_system_settings(
     instant_concurrency = config_in.instantAnalysisMaxConcurrentPerProfile
     if instant_concurrency is None:
         instant_concurrency = await get_instant_analysis_max_concurrent_per_profile(db)
+    translation_config_id = None
+    if "findingTranslationLlmConfigId" in config_in.model_fields_set:
+        raw_translation_config = config_in.findingTranslationLlmConfigId
+        translation_config_id = "" if raw_translation_config is None else raw_translation_config
     try:
         model_allowed_endpoints = await set_system_settings(
             db,
@@ -339,24 +419,40 @@ async def update_system_settings(
             sandbox_memory_limit_mb=config_in.sandboxMemoryLimitMb,
             sandbox_cpu_limit=config_in.sandboxCpuLimit,
             sandbox_pids_limit=config_in.sandboxPidsLimit,
+            finding_translation_enabled=config_in.findingTranslationEnabled,
+            finding_translation_llm_config_id=translation_config_id,
+            enabled_engines=config_in.enabledEngines,
+            log_model_calls_enabled=config_in.logModelCallsEnabled,
+            log_retention_days=config_in.logRetentionDays,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    await load_runtime_log_settings(db)
     instant_concurrency = await get_instant_analysis_max_concurrent_per_profile(db)
     # Sandboxes already running keep their limits; the next task reads the saved values.
     sandbox_limits = await get_sandbox_resource_limits(db)
+    translation_enabled, translation_config_id = await get_finding_translation_settings(db)
     from app.services.instant_analysis import instant_analysis_queue
 
     instant_analysis_queue.notify_settings_changed()
-    return SystemSettingsResponse(
+    after_settings = SystemSettingsResponse(
         publicRegistrationEnabled=public_registration,
         registrationApprovalRequired=registration_approval,
         modelAllowedEndpoints=model_allowed_endpoints or [],
+        enabledEngines=await get_enabled_engines(db),
         instantAnalysisMaxConcurrentPerProfile=instant_concurrency,
         sandboxMemoryLimitMb=sandbox_limits.memory_limit_mb,
         sandboxCpuLimit=sandbox_limits.cpu_limit,
         sandboxPidsLimit=sandbox_limits.pids_limit,
+        findingTranslationEnabled=translation_enabled,
+        findingTranslationLlmConfigId=translation_config_id,
+        logModelCallsEnabled=await get_log_model_calls_enabled(db),
+        logRetentionDays=await get_log_retention_days(db),
     )
+    changes = config_diff(before_settings.model_dump(), after_settings.model_dump())
+    if changes:
+        set_request_log_detail(request, {"changes": changes})
+    return after_settings
 
 
 @router.get("/me", response_model=UserConfigResponse)

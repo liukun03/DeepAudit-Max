@@ -1,8 +1,10 @@
 """Access helpers for database-backed system settings."""
 
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.models.system_setting import SystemSetting
@@ -10,7 +12,6 @@ from app.services.llm.types import (
     set_runtime_allowed_endpoints,
     validate_model_allowlist_endpoint,
 )
-from sqlalchemy.ext.asyncio import AsyncSession
 
 PUBLIC_REGISTRATION_ENABLED_KEY = "public_registration_enabled"
 REGISTRATION_APPROVAL_REQUIRED_KEY = "registration_approval_required"
@@ -19,6 +20,16 @@ INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE_KEY = "instant_analysis_max_concurre
 SANDBOX_MEMORY_LIMIT_MB_KEY = "sandbox_memory_limit_mb"
 SANDBOX_CPU_LIMIT_KEY = "sandbox_cpu_limit"
 SANDBOX_PIDS_LIMIT_KEY = "sandbox_pids_limit"
+FINDING_TRANSLATION_ENABLED_KEY = "finding_translation_enabled"
+FINDING_TRANSLATION_LLM_CONFIG_ID_KEY = "finding_translation_llm_config_id"
+ENABLED_ENGINES_KEY = "enabled_engines"
+LOG_MODEL_CALLS_ENABLED_KEY = "log_model_calls_enabled"
+LOG_RETENTION_DAYS_KEY = "log_retention_days"
+DEFAULT_LOG_RETENTION_DAYS = 30
+MIN_LOG_RETENTION_DAYS = 0
+MAX_LOG_RETENTION_DAYS = 3650
+ENGINE_MODES = ("standard", "deep_joern", "deep_codeql")
+DEFAULT_ENABLED_ENGINES = ("standard",)
 _MAX_MODEL_ALLOWED_ENDPOINTS = 100
 _MAX_ENDPOINT_LENGTH = 2048
 DEFAULT_INSTANT_ANALYSIS_MAX_CONCURRENT_PER_PROFILE = 1
@@ -149,6 +160,112 @@ def _parse_float_setting(value: object, default: float, minimum: float, maximum:
     return round(parsed, 2) if minimum <= parsed <= maximum else default
 
 
+def normalize_finding_translation_llm_config_id(value: object) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("翻译模型配置 ID 必须是字符串")
+    normalized = value.strip()
+    if len(normalized) > 100:
+        raise ValueError("翻译模型配置 ID 过长")
+    return normalized
+
+
+def normalize_enabled_engines(entries: Iterable[object]) -> list[str]:
+    if (
+        isinstance(entries, (str, bytes, Mapping))
+        or not isinstance(entries, Iterable)
+    ):
+        raise ValueError("分析引擎配置必须是列表")
+    selected: set[str] = set()
+    for raw in entries:
+        if not isinstance(raw, str) or raw not in ENGINE_MODES:
+            raise ValueError(f"不支持的分析引擎：{raw}")
+        selected.add(raw)
+    if not selected:
+        raise ValueError("至少需要启用一个分析引擎")
+    return [mode for mode in ENGINE_MODES if mode in selected]
+
+
+def _parse_enabled_engines(value: object) -> list[str]:
+    if not isinstance(value, str) or not value.strip():
+        return list(DEFAULT_ENABLED_ENGINES)
+    try:
+        data = json.loads(value)
+    except (TypeError, ValueError):
+        return list(DEFAULT_ENABLED_ENGINES)
+    if not isinstance(data, list):
+        return list(DEFAULT_ENABLED_ENGINES)
+    selected = {item for item in data if isinstance(item, str) and item in ENGINE_MODES}
+    if not selected:
+        return list(DEFAULT_ENABLED_ENGINES)
+    return [mode for mode in ENGINE_MODES if mode in selected]
+
+
+async def get_enabled_engines(db: AsyncSession) -> list[str]:
+    row = await db.get(SystemSetting, ENABLED_ENGINES_KEY)
+    value = getattr(row, "value", None) if row is not None else None
+    return _parse_enabled_engines(value)
+
+
+async def get_finding_translation_enabled(db: AsyncSession) -> bool:
+    row = await db.get(SystemSetting, FINDING_TRANSLATION_ENABLED_KEY)
+    value = getattr(row, "value", None) if row is not None else None
+    return _parse_bool(value, False)
+
+
+async def get_finding_translation_llm_config_id(db: AsyncSession) -> str:
+    row = await db.get(SystemSetting, FINDING_TRANSLATION_LLM_CONFIG_ID_KEY)
+    value = getattr(row, "value", None) if row is not None else None
+    return value.strip() if isinstance(value, str) else ""
+
+
+async def get_finding_translation_settings(db: AsyncSession) -> tuple[bool, str]:
+    return (
+        await get_finding_translation_enabled(db),
+        await get_finding_translation_llm_config_id(db),
+    )
+
+
+def normalize_log_retention_days(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("日志保留天数必须是 0 到 3650 之间的整数")
+    if not (MIN_LOG_RETENTION_DAYS <= value <= MAX_LOG_RETENTION_DAYS):
+        raise ValueError("日志保留天数必须在 0 到 3650 之间")
+    return value
+
+
+def _parse_log_retention_days(value: object) -> int:
+    parsed = _parse_int_setting(
+        value,
+        DEFAULT_LOG_RETENTION_DAYS,
+        MIN_LOG_RETENTION_DAYS,
+        MAX_LOG_RETENTION_DAYS,
+    )
+    return parsed
+
+
+async def get_log_model_calls_enabled(db: AsyncSession) -> bool:
+    row = await db.get(SystemSetting, LOG_MODEL_CALLS_ENABLED_KEY)
+    value = getattr(row, "value", None) if row is not None else None
+    return _parse_bool(value, False)
+
+
+async def get_log_retention_days(db: AsyncSession) -> int:
+    row = await db.get(SystemSetting, LOG_RETENTION_DAYS_KEY)
+    value = getattr(row, "value", None) if row is not None else None
+    return _parse_log_retention_days(value)
+
+
+async def load_runtime_log_settings(db: AsyncSession) -> tuple[bool, int]:
+    from app.services.log_center import set_runtime_model_calls_enabled
+
+    model_calls_enabled = await get_log_model_calls_enabled(db)
+    retention_days = await get_log_retention_days(db)
+    set_runtime_model_calls_enabled(model_calls_enabled)
+    return model_calls_enabled, retention_days
+
+
 async def get_sandbox_resource_limits(db: AsyncSession) -> SandboxResourceLimits:
     """Limits for the next sandbox a task starts; saved values fall back to the defaults."""
 
@@ -260,6 +377,14 @@ async def _set_json_setting(db: AsyncSession, key: str, value: object) -> None:
         row.value = serialized
 
 
+async def _set_str_setting(db: AsyncSession, key: str, value: str) -> None:
+    row = await db.get(SystemSetting, key)
+    if row is None:
+        db.add(SystemSetting(key=key, value=value))
+    else:
+        row.value = value
+
+
 async def _set_int_setting(db: AsyncSession, key: str, value: int) -> None:
     serialized = str(value)
     row = await db.get(SystemSetting, key)
@@ -279,6 +404,11 @@ async def set_system_settings(
     sandbox_memory_limit_mb: object | None = None,
     sandbox_cpu_limit: object | None = None,
     sandbox_pids_limit: object | None = None,
+    finding_translation_enabled: bool | None = None,
+    finding_translation_llm_config_id: object | None = None,
+    enabled_engines: Iterable[object] | None = None,
+    log_model_calls_enabled: bool | None = None,
+    log_retention_days: object | None = None,
 ) -> list[str] | None:
     normalized_endpoints = (
         normalize_model_allowed_endpoints(model_allowed_endpoints)
@@ -304,6 +434,27 @@ async def set_system_settings(
     normalized_sandbox_pids = (
         normalize_sandbox_pids_limit(sandbox_pids_limit) if sandbox_pids_limit is not None else None
     )
+    normalized_enabled_engines = (
+        normalize_enabled_engines(enabled_engines) if enabled_engines is not None else None
+    )
+    normalized_log_retention_days = (
+        normalize_log_retention_days(log_retention_days)
+        if log_retention_days is not None
+        else None
+    )
+    normalized_translation_config_id = (
+        normalize_finding_translation_llm_config_id(finding_translation_llm_config_id)
+        if finding_translation_llm_config_id is not None
+        else None
+    )
+    if normalized_translation_config_id:
+        from app.models.llm_config import LLMConfigProfile
+
+        profile = await db.get(LLMConfigProfile, normalized_translation_config_id)
+        if profile is None:
+            raise ValueError("翻译模型配置不存在")
+        if not profile.is_enabled:
+            raise ValueError("翻译模型配置未启用")
     if public_registration_enabled is not None:
         await _set_bool_setting(db, PUBLIC_REGISTRATION_ENABLED_KEY, public_registration_enabled)
     if registration_approval_required is not None:
@@ -324,6 +475,18 @@ async def set_system_settings(
         await _set_json_setting(db, SANDBOX_CPU_LIMIT_KEY, normalized_sandbox_cpu)
     if normalized_sandbox_pids is not None:
         await _set_int_setting(db, SANDBOX_PIDS_LIMIT_KEY, normalized_sandbox_pids)
+    if finding_translation_enabled is not None:
+        await _set_bool_setting(db, FINDING_TRANSLATION_ENABLED_KEY, finding_translation_enabled)
+    if normalized_translation_config_id is not None:
+        await _set_str_setting(
+            db, FINDING_TRANSLATION_LLM_CONFIG_ID_KEY, normalized_translation_config_id
+        )
+    if normalized_enabled_engines is not None:
+        await _set_json_setting(db, ENABLED_ENGINES_KEY, normalized_enabled_engines)
+    if log_model_calls_enabled is not None:
+        await _set_bool_setting(db, LOG_MODEL_CALLS_ENABLED_KEY, log_model_calls_enabled)
+    if normalized_log_retention_days is not None:
+        await _set_int_setting(db, LOG_RETENTION_DAYS_KEY, normalized_log_retention_days)
     await db.commit()
     if normalized_endpoints is not None:
         set_runtime_allowed_endpoints(normalized_endpoints)

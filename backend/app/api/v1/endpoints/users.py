@@ -4,7 +4,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,6 +28,12 @@ from app.models.user import APPROVAL_STATUS_APPROVED, APPROVAL_STATUS_PENDING
 from app.schemas.user import DEFAULT_INITIAL_PASSWORD, UserCreate, UserListResponse, UserUpdate
 from app.schemas.user import User as UserSchema
 from app.services import zip_storage
+from app.services.log_center import (
+    config_diff,
+    display_username,
+    record_log,
+    set_request_log_detail,
+)
 
 router = APIRouter()
 
@@ -61,6 +67,20 @@ async def _derive_username(db: AsyncSession, email: str) -> str:
         candidate = f"{base}_{suffix}"[:100]
         suffix += 1
     return candidate
+
+
+def _user_change_snapshot(user: User) -> dict[str, Any]:
+    return {
+        "full_name": user.full_name,
+        "email": user.email,
+        "phone": user.phone,
+        "role": user.role,
+        "is_superuser": user.is_superuser,
+        "is_active": user.is_active,
+        "approval_status": user.approval_status,
+        "github_username": user.github_username,
+        "gitlab_username": user.gitlab_username,
+    }
 
 
 async def _load_user_for_change(
@@ -186,6 +206,7 @@ async def create_user(
     db: AsyncSession = Depends(get_db),
     user_in: UserCreate,
     current_user: User = Depends(deps.get_current_admin),
+    request: Request = None,
 ) -> Any:
     """创建新用户（仅管理员）"""
     email = user_in.email.strip() if user_in.email else None
@@ -221,6 +242,18 @@ async def create_user(
     db.add(db_user)
     await db.commit()
     await db.refresh(db_user)
+    set_request_log_detail(
+        request,
+        {
+            "target_username": display_username(db_user),
+            "target_user_id": db_user.id,
+            "created": {
+                "role": db_user.role,
+                "is_superuser": db_user.is_superuser,
+                "is_active": db_user.is_active,
+            },
+        },
+    )
     return db_user
 
 
@@ -236,14 +269,51 @@ async def update_user_me(
     db: AsyncSession = Depends(get_db),
     user_in: UserUpdate,
     current_user: User = Depends(deps.get_current_user),
+    request: Request = None,
 ) -> Any:
     """更新当前用户信息"""
     update_data = user_in.model_dump(
         exclude_unset=True, exclude={"role", "is_superuser", "is_active"}
     )
+    password_changed = bool(update_data.get("password"))
+    previous = {
+        "full_name": current_user.full_name,
+        "email": current_user.email,
+        "phone": current_user.phone,
+        "github_username": current_user.github_username,
+        "gitlab_username": current_user.gitlab_username,
+    }
     await _apply_user_update(db, current_user, update_data)
     await db.commit()
     await db.refresh(current_user)
+    changes = config_diff(
+        previous,
+        {
+            "full_name": current_user.full_name,
+            "email": current_user.email,
+            "phone": current_user.phone,
+            "github_username": current_user.github_username,
+            "gitlab_username": current_user.gitlab_username,
+        },
+    )
+    if password_changed:
+        changes["password"] = {"before": "***", "after": "***"}
+    if changes:
+        set_request_log_detail(request, {"changes": changes})
+    if password_changed:
+        await record_log(
+            category="auth",
+            action="auth.password.changed",
+            user=current_user,
+            module="users",
+            resource_type="user",
+            resource_id=current_user.id,
+            method="PUT",
+            path="/api/v1/users/me",
+            status_code=200,
+            detail={"self_service": True},
+            request=request,
+        )
     return current_user
 
 
@@ -270,14 +340,17 @@ async def update_user(
     db: AsyncSession = Depends(get_db),
     user_in: UserUpdate,
     current_user: User = Depends(deps.get_current_admin),
+    request: Request = None,
 ) -> Any:
     """更新用户信息（仅管理员）"""
     update_data = user_in.model_dump(exclude_unset=True)
+    password_reset = bool(update_data.get("password"))
     user = await _load_user_for_change(
         db,
         user_id,
         protect_admins=not {"role", "is_superuser", "is_active"}.isdisjoint(update_data),
     )
+    previous = _user_change_snapshot(user)
     if update_data.get("is_active") is None:
         update_data.pop("is_active", None)
     if "role" in update_data or "is_superuser" in update_data:
@@ -293,6 +366,28 @@ async def update_user(
     await _apply_user_update(db, user, update_data)
     await db.commit()
     await db.refresh(user)
+    changes = config_diff(previous, _user_change_snapshot(user))
+    if password_reset:
+        changes["password"] = {"before": "***", "after": "***"}
+    if changes:
+        set_request_log_detail(
+            request,
+            {"target_username": display_username(user), "target_user_id": user.id, "changes": changes},
+        )
+    if password_reset:
+        await record_log(
+            category="auth",
+            action="auth.password.reset",
+            user=current_user,
+            module="users",
+            resource_type="user",
+            resource_id=user.id,
+            method="PUT",
+            path=f"/api/v1/users/{user_id}",
+            status_code=200,
+            detail={"target_username": display_username(user)},
+            request=request,
+        )
     return user
 
 
@@ -406,6 +501,7 @@ async def toggle_user_status(
     user_id: str,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_admin),
+    request: Request = None,
 ) -> Any:
     """切换用户状态（启用/禁用）"""
     if user_id == current_user.id:
@@ -414,6 +510,14 @@ async def toggle_user_status(
     await _apply_user_update(db, user, {"is_active": not user.is_active})
     await db.commit()
     await db.refresh(user)
+    set_request_log_detail(
+        request,
+        {
+            "target_username": display_username(user),
+            "target_user_id": user.id,
+            "changed": {"is_active": {"before": not user.is_active, "after": user.is_active}},
+        },
+    )
     return user
 
 
@@ -422,11 +526,21 @@ async def approve_user(
     user_id: str,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_admin),
+    request: Request = None,
 ) -> Any:
     """审批通过待审批用户（仅管理员）"""
     user = await _load_user_for_change(db, user_id, protect_admins=False)
     if user.approval_status != APPROVAL_STATUS_APPROVED:
+        previous = user.approval_status
         user.approval_status = APPROVAL_STATUS_APPROVED
         await db.commit()
         await db.refresh(user)
+        set_request_log_detail(
+            request,
+            {
+                "target_username": display_username(user),
+                "target_user_id": user.id,
+                "changed": {"approval_status": {"before": previous, "after": user.approval_status}},
+            },
+        )
     return user

@@ -21,7 +21,11 @@ from app.services.instant_analysis import (
     instant_analysis_queue,
     recover_interrupted_instant_analyses,
 )
-from app.services.system_settings import load_runtime_model_allowed_endpoints
+from app.services.log_center import LogCenterMiddleware
+from app.services.system_settings import (
+    load_runtime_log_settings,
+    load_runtime_model_allowed_endpoints,
+)
 
 # 配置日志
 logging.basicConfig(level=logging.INFO)
@@ -132,6 +136,7 @@ async def lifespan(app: FastAPI):
     async with AsyncSessionLocal() as db, worker_presence(db) as first_worker:
         await init_db(db)
         await load_runtime_model_allowed_endpoints(db)
+        await load_runtime_log_settings(db)
         if is_queue_execution_mode():
             logger.info("任务执行模式: queue（由 Worker 进程负责恢复与执行）")
         else:
@@ -189,6 +194,7 @@ app.add_middleware(
         "Content-Disposition",
     ],
 )
+app.add_middleware(LogCenterMiddleware)
 
 app.include_router(api_router, prefix=settings.API_V1_STR)
 

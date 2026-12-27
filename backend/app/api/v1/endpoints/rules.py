@@ -5,7 +5,7 @@
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import func as sql_func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,8 +27,36 @@ from app.schemas.audit_rule import (
     AuditRuleSetUpdate,
     AuditRuleUpdate,
 )
+from app.services.log_center import config_diff, set_request_log_detail
 
 router = APIRouter()
+
+
+def _rule_set_snapshot(rule_set: AuditRuleSet) -> dict[str, Any]:
+    return {
+        "name": rule_set.name,
+        "description": rule_set.description,
+        "language": rule_set.language,
+        "rule_type": rule_set.rule_type,
+        "severity_weights": rule_set.severity_weights,
+        "is_active": rule_set.is_active,
+        "sort_order": rule_set.sort_order,
+    }
+
+
+def _rule_snapshot(rule: AuditRule) -> dict[str, Any]:
+    return {
+        "rule_code": rule.rule_code,
+        "name": rule.name,
+        "description": rule.description,
+        "category": rule.category,
+        "severity": rule.severity,
+        "custom_prompt": rule.custom_prompt,
+        "fix_suggestion": rule.fix_suggestion,
+        "reference_url": rule.reference_url,
+        "enabled": rule.enabled,
+        "sort_order": rule.sort_order,
+    }
 
 
 # ==================== 规则集 API ====================
@@ -289,6 +317,7 @@ async def update_rule_set(
     rule_set_in: AuditRuleSetUpdate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
+    request: Request = None,
 ) -> Any:
     """更新审计规则集"""
     result = await db.execute(
@@ -300,6 +329,8 @@ async def update_rule_set(
 
     if not rule_set:
         raise HTTPException(status_code=404, detail="规则集不存在")
+
+    before = _rule_set_snapshot(rule_set)
 
     if rule_set.is_system:
         require_system_admin(current_user, detail="仅管理员可修改系统规则集")
@@ -321,6 +352,12 @@ async def update_rule_set(
 
     await db.commit()
     await db.refresh(rule_set)
+    changes = config_diff(before, _rule_set_snapshot(rule_set))
+    if changes:
+        set_request_log_detail(
+            request,
+            {"rule_set_id": rule_set.id, "rule_set_name": rule_set.name, "changes": changes},
+        )
 
     severity_weights = {"critical": 10, "high": 5, "medium": 2, "low": 1}
     if rule_set.severity_weights:
@@ -603,6 +640,7 @@ async def update_rule(
     rule_in: AuditRuleUpdate,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
+    request: Request = None,
 ) -> Any:
     """更新规则"""
     result = await db.execute(select(AuditRuleSet).where(AuditRuleSet.id == rule_set_id))
@@ -625,12 +663,25 @@ async def update_rule(
     if not rule:
         raise HTTPException(status_code=404, detail="规则不存在")
 
+    before_rule = _rule_snapshot(rule)
     update_data = rule_in.dict(exclude_unset=True)
     for field, value in update_data.items():
         setattr(rule, field, value)
 
     await db.commit()
     await db.refresh(rule)
+    changes = config_diff(before_rule, _rule_snapshot(rule))
+    if changes:
+        set_request_log_detail(
+            request,
+            {
+                "rule_set_id": rule_set_id,
+                "rule_id": rule.id,
+                "rule_code": rule.rule_code,
+                "rule_name": rule.name,
+                "changes": changes,
+            },
+        )
 
     return AuditRuleResponse(
         id=rule.id,
@@ -690,6 +741,7 @@ async def toggle_rule(
     rule_id: str,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(deps.get_current_user),
+    request: Request = None,
 ) -> Any:
     """切换规则启用状态"""
     result = await db.execute(select(AuditRuleSet).where(AuditRuleSet.id == rule_set_id))
@@ -713,5 +765,15 @@ async def toggle_rule(
 
     rule.enabled = not rule.enabled
     await db.commit()
+    set_request_log_detail(
+        request,
+        {
+            "rule_set_id": rule_set_id,
+            "rule_id": rule.id,
+            "rule_code": rule.rule_code,
+            "rule_name": rule.name,
+            "changed": {"enabled": {"before": not rule.enabled, "after": rule.enabled}},
+        },
+    )
 
     return {"enabled": rule.enabled, "message": f"规则已{'启用' if rule.enabled else '禁用'}"}

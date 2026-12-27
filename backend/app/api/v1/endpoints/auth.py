@@ -20,6 +20,7 @@ from app.models.user import APPROVAL_STATUS_APPROVED, APPROVAL_STATUS_PENDING, U
 from app.schemas.token import Token
 from app.schemas.user import DEFAULT_INITIAL_PASSWORD
 from app.schemas.user import User as UserSchema
+from app.services.log_center import record_log
 from app.services.system_settings import (
     get_public_registration_enabled,
     get_registration_approval_required,
@@ -81,8 +82,26 @@ async def login(
     Username field accepts either the employee-ID username or the email address.
     """
     client_ip = request.client.host if request is not None and request.client else "unknown"
-    _limit_login(client_ip, form_data.username)
     identifier = form_data.username.strip()
+    path = request.url.path if request is not None else f"{settings.API_V1_STR}/auth/login"
+    try:
+        _limit_login(client_ip, form_data.username)
+    except HTTPException as exc:
+        if exc.status_code == status.HTTP_429_TOO_MANY_REQUESTS:
+            await record_log(
+                category="auth",
+                action="auth.login.rate_limited",
+                level="warning",
+                success=False,
+                username=identifier,
+                module="auth",
+                method="POST",
+                path=path,
+                status_code=429,
+                detail={"reason": exc.detail},
+                request=request,
+            )
+        raise
     result = await db.execute(
         select(User).where(
             or_(
@@ -96,13 +115,62 @@ async def login(
     if not user or not await asyncio.to_thread(
         security.verify_password, form_data.password, user.hashed_password
     ):
+        await record_log(
+            category="auth",
+            action="auth.login.failed",
+            level="warning",
+            success=False,
+            username=identifier,
+            module="auth",
+            method="POST",
+            path=path,
+            status_code=400,
+            detail={"reason": "invalid_credentials"},
+            request=request,
+        )
         raise HTTPException(status_code=400, detail="用户名（工号）或邮箱和密码错误")
     elif not user.is_active:
+        await record_log(
+            category="auth",
+            action="auth.login.blocked",
+            level="warning",
+            success=False,
+            user=user,
+            module="auth",
+            method="POST",
+            path=path,
+            status_code=400,
+            detail={"reason": "disabled"},
+            request=request,
+        )
         raise HTTPException(status_code=400, detail="用户已被禁用")
     elif getattr(user, "approval_status", APPROVAL_STATUS_APPROVED) == APPROVAL_STATUS_PENDING:
+        await record_log(
+            category="auth",
+            action="auth.login.blocked",
+            level="warning",
+            success=False,
+            user=user,
+            module="auth",
+            method="POST",
+            path=path,
+            status_code=400,
+            detail={"reason": "pending_approval"},
+            request=request,
+        )
         raise HTTPException(status_code=400, detail="账号正在等待管理员审批，审批通过后方可登录")
 
     access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    await record_log(
+        category="auth",
+        action="auth.login.success",
+        user=user,
+        module="auth",
+        method="POST",
+        path=path,
+        status_code=200,
+        request=request,
+    )
     return {
         "access_token": security.create_access_token(
             user.id, expires_delta=access_token_expires, token_version=user.token_version
@@ -117,11 +185,25 @@ async def register(
     *,
     db: AsyncSession = Depends(get_db),
     user_in: RegisterRequest,
+    request: Request = None,
 ) -> Any:
     """
     Register a new user.
     """
+    path = request.url.path if request is not None else f"{settings.API_V1_STR}/auth/register"
     if not await get_public_registration_enabled(db):
+        await record_log(
+            category="auth",
+            action="auth.register.disabled",
+            level="warning",
+            success=False,
+            username=user_in.username or user_in.email,
+            module="auth",
+            method="POST",
+            path=path,
+            status_code=403,
+            request=request,
+        )
         raise HTTPException(status_code=403, detail="公开注册已关闭，请联系管理员创建账户")
     approval_required = await get_registration_approval_required(db)
     email = user_in.email.strip() if user_in.email else None
@@ -143,6 +225,19 @@ async def register(
             if email and existing_email == email.lower()
             else "该用户名（工号）已被占用"
         )
+        await record_log(
+            category="auth",
+            action="auth.register.duplicate",
+            level="warning",
+            success=False,
+            username=username,
+            module="auth",
+            method="POST",
+            path=path,
+            status_code=400,
+            detail={"reason": detail},
+            request=request,
+        )
         raise HTTPException(status_code=400, detail=detail)
 
     password = user_in.password or DEFAULT_INITIAL_PASSWORD
@@ -163,4 +258,15 @@ async def register(
     db.add(db_user)
     await db.commit()
     await db.refresh(db_user)
+    await record_log(
+        category="auth",
+        action="auth.register.success",
+        user=db_user,
+        module="auth",
+        method="POST",
+        path=path,
+        status_code=200,
+        detail={"approval_status": db_user.approval_status},
+        request=request,
+    )
     return db_user

@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import time
 from collections.abc import Awaitable, Callable
 from contextlib import aclosing
 from dataclasses import asdict, replace
@@ -74,6 +75,59 @@ class LLMService:
         self._user_config = user_config or {}
         self._owned_adapter: BaseLLMAdapter | None = None
         self.adapter_factory: Callable[[LLMConfig], BaseLLMAdapter] = self._default_adapter
+        self.log_context: dict[str, Any] | None = None
+
+    async def _record_model_call(
+        self,
+        action: str,
+        *,
+        success: bool,
+        started: float,
+        usage: dict[str, Any] | None = None,
+        finish_reason: str | None = None,
+        stream: bool = False,
+        error: str | None = None,
+    ) -> None:
+        try:
+            from app.services.log_center import record_model_call_log
+
+            config = self.config
+            context = dict(self.log_context or {})
+            await record_model_call_log(
+                action=action,
+                level="info" if success else "error",
+                success=success,
+                provider=getattr(config.provider, "value", str(config.provider)),
+                model=config.model,
+                purpose=context.get("purpose"),
+                stream=stream,
+                duration_ms=int((time.monotonic() - started) * 1000),
+                usage=usage,
+                finish_reason=finish_reason,
+                error=error,
+                log_context=context,
+            )
+        except Exception:
+            logger.debug("Could not record model call log for %s", action, exc_info=True)
+
+    async def _complete_with_log(self, adapter: BaseLLMAdapter, request: LLMRequest, action: str):
+        started = time.monotonic()
+        try:
+            response = await adapter.complete(request)
+        except Exception as exc:
+            await self._record_model_call(
+                action, success=False, started=started, error=str(exc) or type(exc).__name__
+            )
+            raise
+        usage = asdict(response.usage) if response.usage else None
+        await self._record_model_call(
+            action,
+            success=True,
+            started=started,
+            usage=usage,
+            finish_reason=response.finish_reason,
+        )
+        return response
 
     def _default_adapter(self, config: LLMConfig) -> BaseLLMAdapter:
         """One adapter per service instance; callers close it when the task finishes."""
@@ -91,6 +145,7 @@ class LLMService:
         """Clone this service with another model while keeping endpoint and auth settings."""
         clone = LLMService(user_config=self._user_config)
         clone._config = replace(self.config, model=model.strip())
+        clone.log_context = dict(self.log_context or {})
         # A default factory is bound to this instance; a custom factory is shared intentionally.
         if getattr(self.adapter_factory, "__self__", None) is not self:
             clone.adapter_factory = self.adapter_factory
@@ -461,7 +516,7 @@ Please analyze the following code:
                 max_tokens=self.config.output_token_limit(),
             )
 
-            response = await adapter.complete(request)
+            response = await self._complete_with_log(adapter, request, "model.analyze")
             if response.finish_reason == "length":
                 raise OutputLimitError(
                     f"模型达到输出上限 ({request.max_tokens} tokens)，未完成分析"
@@ -548,7 +603,9 @@ Please analyze the following code:
             reasoning_effort,
             extra_body,
         )
-        response = await self.adapter_factory(self.config).complete(request)
+        response = await self._complete_with_log(
+            self.adapter_factory(self.config), request, "model.chat"
+        )
         result = {
             "content": response.content,
             "finish_reason": response.finish_reason,
@@ -591,7 +648,7 @@ Please analyze the following code:
         )
 
         adapter = self.adapter_factory(self.config)
-        response = await adapter.complete(request)
+        response = await self._complete_with_log(adapter, request, "model.chat_raw")
 
         return {
             "content": response.content,
@@ -624,8 +681,28 @@ Please analyze the following code:
             extra_body,
         )
         adapter = self.adapter_factory(self.config)
+        started = time.monotonic()
         if self.config.provider in NATIVE_ONLY_PROVIDERS:
-            response = await adapter.complete(request)
+            try:
+                response = await adapter.complete(request)
+            except Exception as exc:
+                await self._record_model_call(
+                    "model.stream",
+                    success=False,
+                    started=started,
+                    stream=True,
+                    error=str(exc) or type(exc).__name__,
+                )
+                raise
+            usage = asdict(response.usage) if response.usage else None
+            await self._record_model_call(
+                "model.stream",
+                success=True,
+                started=started,
+                stream=True,
+                usage=usage,
+                finish_reason=response.finish_reason,
+            )
             content = response.content or ""
             for i in range(0, len(content), 20):
                 yield {
@@ -642,9 +719,41 @@ Please analyze the following code:
                 "tool_calls": response.tool_calls or [],
             }
         else:
-            async with aclosing(adapter.stream_complete(request)) as stream:
-                async for chunk in stream:
-                    yield chunk
+            recorded = False
+            try:
+                async with aclosing(adapter.stream_complete(request)) as stream:
+                    async for chunk in stream:
+                        if chunk.get("type") == "done" and not recorded:
+                            recorded = True
+                            await self._record_model_call(
+                                "model.stream",
+                                success=True,
+                                started=started,
+                                stream=True,
+                                usage=chunk.get("usage"),
+                                finish_reason=chunk.get("finish_reason"),
+                            )
+                        elif chunk.get("type") == "error" and not recorded:
+                            recorded = True
+                            await self._record_model_call(
+                                "model.stream",
+                                success=False,
+                                started=started,
+                                stream=True,
+                                error=str(chunk.get("error") or "stream_error"),
+                            )
+                        yield chunk
+            except Exception as exc:
+                if not recorded:
+                    recorded = True
+                    await self._record_model_call(
+                        "model.stream",
+                        success=False,
+                        started=started,
+                        stream=True,
+                        error=str(exc) or type(exc).__name__,
+                    )
+                raise
 
     def _parse_json(self, text: str) -> dict[str, Any]:
         """从LLM响应中解析JSON（增强版）"""
@@ -1051,7 +1160,7 @@ Please analyze the following code:
                 max_tokens=self.config.output_token_limit(),
             )
 
-            response = await adapter.complete(request)
+            response = await self._complete_with_log(adapter, request, "model.analyze_custom_prompt")
             if response.finish_reason == "length":
                 raise OutputLimitError(
                     f"模型达到输出上限 ({request.max_tokens} tokens)，未完成分析"
@@ -1105,9 +1214,10 @@ Please analyze the following code:
         rules = None
 
         if db_session:
-            from app.models.prompt_template import PromptTemplate
             from sqlalchemy.future import select
             from sqlalchemy.orm import selectinload
+
+            from app.models.prompt_template import PromptTemplate
 
             # 获取提示词模板
             if prompt_template_id:

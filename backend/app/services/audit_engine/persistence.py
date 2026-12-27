@@ -47,6 +47,7 @@ from app.services.llm.config_profiles import (
 )
 from app.services.llm.factory import LLMFactory
 from app.services.llm.types import FatalLLMError
+from app.services.log_center import record_task_log
 from app.services.realtime import TaskEventPublisher, get_broker
 from app.services.system_settings import get_sandbox_resource_limits
 from app.utils.repo_utils import repository_token
@@ -889,6 +890,7 @@ async def sync_pipeline_state(
         }
         files_with_findings = {f.file_path for f in active_findings if f.file_path}
 
+        previous_status = task.status
         task.status = _STATUS_MAP.get(snapshot.status, AgentTaskStatus.RUNNING)
         task.current_phase = snapshot.phase
         task.current_step = f"阶段: {snapshot.phase}"
@@ -970,6 +972,35 @@ async def sync_pipeline_state(
         if checkpoint is not None:
             await _add_checkpoint(db, task, checkpoint)
         await db.commit()
+        terminal_statuses = (
+            AgentTaskStatus.COMPLETED,
+            AgentTaskStatus.FAILED,
+            AgentTaskStatus.CANCELLED,
+        )
+        if previous_status not in terminal_statuses and task.status in terminal_statuses:
+            terminal_action = {
+                AgentTaskStatus.COMPLETED: "task.completed",
+                AgentTaskStatus.FAILED: "task.failed",
+                AgentTaskStatus.CANCELLED: "task.cancelled",
+            }[task.status]
+            await record_task_log(
+                task=task,
+                action=terminal_action,
+                level="error"
+                if task.status == AgentTaskStatus.FAILED
+                else "warning"
+                if task.status == AgentTaskStatus.CANCELLED
+                else "info",
+                success=task.status == AgentTaskStatus.COMPLETED,
+                extra={
+                    "outcome": snapshot.status,
+                    "findings_count": task.findings_count,
+                    "duration_ms": (task.audit_plan or {}).get("active_duration_ms"),
+                    "error": task.error_message,
+                    "engine_mode": task.engine_mode,
+                },
+                session_factory=session_factory,
+            )
 
 
 async def _last_write_budget(db, agent_id: str, scope) -> dict | None:
@@ -1553,6 +1584,12 @@ async def run_v2_task_worker(
     task, queued, requested_checkpoint, last_sequence = claim
     if queued:
         checkpoint_id = requested_checkpoint
+    await record_task_log(
+        task=task,
+        action="task.started",
+        extra={"resume": resume, "run_id": run_id, "engine_mode": task.engine_mode},
+        session_factory=session_factory,
+    )
     loader = workspace_loader or partial(
         load_project_workspace, workspace_id=run_id, with_fingerprint=True
     )
@@ -1637,6 +1674,11 @@ async def run_v2_task_worker(
         ):
             ssh_private_key = decrypt_sensitive_data(other_cfg.get("sshPrivateKey", ""))
         llm_service = LLMService(user_config=user_bundle)
+        llm_service.log_context = {
+            "task_id": task_id,
+            "user_id": task_meta["created_by"],
+            "purpose": "agent_audit",
+        }
         llm_service.adapter_factory = task_adapter
 
         # The orchestrator serializes each state sync with its journal callback. Commit
@@ -1720,6 +1762,7 @@ async def run_v2_task_worker(
                     tool_timeout_seconds=timeouts["tool_timeout"],
                     project_root=Path(project_root),
                     task_id=task_id,
+                    created_by=task_meta["created_by"],
                     run_id=run_id,
                     audit_profile=task_meta["audit_profile"],
                     engine_mode=task_meta["engine_mode"],
@@ -1796,6 +1839,14 @@ async def run_v2_task_worker(
                     run_row.outcome = "cancelled"
                     run_row.finished_at = task.completed_at
                 await db.commit()
+                await record_task_log(
+                    task=task,
+                    action="task.cancelled",
+                    level="warning",
+                    success=False,
+                    extra={"outcome": "cancelled"},
+                    session_factory=session_factory,
+                )
         await bus.publish(
             RuntimeEvent(
                 task_id=task_id,
@@ -1847,6 +1898,14 @@ async def run_v2_task_worker(
                     },
                 )
             await db.commit()
+            await record_task_log(
+                task=task,
+                action="task.failed",
+                level="error",
+                success=False,
+                extra={"error": task.error_message, "engine_mode": task.engine_mode},
+                session_factory=session_factory,
+            )
         await bus.publish(
             RuntimeEvent(
                 task_id=task_id,

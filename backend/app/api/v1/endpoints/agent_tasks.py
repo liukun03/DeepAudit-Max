@@ -35,6 +35,7 @@ from app.models.agent_task import (
     AgentCheckpoint,
     AgentEvent,
     AgentFinding,
+    AgentReportJob,
     AgentTask,
     AgentTaskPhase,
     AgentTaskStatus,
@@ -49,6 +50,7 @@ from app.models.agent_task import (
     FindingStatus,
     VerificationTier,
 )
+from app.models.llm_config import LLMConfigProfile
 from app.models.project import Project
 from app.models.user import User
 from app.schemas.user import UserSummary
@@ -73,17 +75,39 @@ from app.services.audit_engine.workspace_loader import (
     validate_branch_name,
     validate_git_url,
 )
+from app.services.finding_translation import (
+    TRANSLATION_LOCALE,
+    FindingTranslationError,
+    build_translation_source,
+    get_cached_translation,
+    localize_finding,
+    store_translation,
+    translate_finding_fields,
+)
 from app.services.git_ssh_service import run_git_clone
 from app.services.llm.config_profiles import (
     LLMConfigAccessError,
+    decrypt_profile_config,
     find_default_profile,
     resolve_llm_config,
 )
+from app.services.llm.service import LLMService
+from app.services.log_center import record_task_log
 from app.services.realtime import get_broker
+from app.services.report_jobs import (
+    REPORT_JOB_COMPLETED,
+    create_report_job,
+    report_translation_status,
+)
 from app.services.report_options import (
     ReportOptions,
     apply_json_report_options,
     filter_report_payload,
+)
+from app.services.system_settings import (
+    get_enabled_engines,
+    get_finding_translation_enabled,
+    get_finding_translation_llm_config_id,
 )
 from app.services.task_lifecycle import TaskLifecycleError, TaskLifecycleService
 
@@ -141,7 +165,7 @@ class AgentTaskCreate(BaseModel):
     description: str | None = Field(None, description="任务描述")
     analysis_mode: Literal["agent_audit", "file_scan"] = AnalysisMode.AGENT_AUDIT
     engine_mode: Literal["standard", "deep_joern", "deep_codeql"] = EngineMode.STANDARD
-    audit_profile: Literal["quick", "standard", "deep"] | None = AuditProfile.DEEP
+    audit_profile: Literal["standard", "deep"] | None = AuditProfile.DEEP
     role_model_overrides: RoleModelOverrides | None = None
     max_concurrency: int = Field(6, ge=1, le=16)
     audit_scope: dict[str, Any] | None = None
@@ -282,11 +306,72 @@ class AgentFindingResponse(BaseModel):
     slice_id: str | None = None
     signal_id: str | None = None
     fix_description: str | None = None
+    translation: dict[str, Any] | None = None
     created_at: datetime
 
 
 class FindingUpdateRequest(BaseModel):
     status: str
+
+
+class FindingTranslationResponse(BaseModel):
+    finding_id: str
+    locale: str = TRANSLATION_LOCALE
+    translation: dict[str, Any]
+    model: str | None = None
+    cached: bool = False
+
+
+class ReportJobCreateRequest(BaseModel):
+    format: Literal["markdown", "json", "html", "pdf"] = "markdown"
+    locale: str = "en-US"
+    include_code_snippets: bool = True
+    include_remediation: bool = True
+    include_metadata: bool = True
+    compact: bool = False
+
+
+class ReportJobResponse(BaseModel):
+    id: str
+    task_id: str
+    task_name: str
+    project_id: str
+    format: str
+    locale: str
+    status: str
+    progress_current: int = 0
+    progress_total: int = 0
+    error_message: str | None = None
+    filename: str | None = None
+    media_type: str | None = None
+    created_at: datetime
+    completed_at: datetime | None = None
+
+
+class ReportTranslationStatusResponse(BaseModel):
+    task_id: str
+    total_findings: int
+    translated_findings: int
+    missing_findings: int
+
+
+def _serialize_report_job(job: AgentReportJob, task_name: str) -> ReportJobResponse:
+    return ReportJobResponse(
+        id=job.id,
+        task_id=job.task_id,
+        task_name=task_name,
+        project_id=job.project_id,
+        format=job.format,
+        locale=job.locale,
+        status=job.status,
+        progress_current=job.progress_current or 0,
+        progress_total=job.progress_total or 0,
+        error_message=job.error_message,
+        filename=job.filename,
+        media_type=job.media_type,
+        created_at=job.created_at or datetime.now(UTC),
+        completed_at=job.completed_at,
+    )
 
 
 class AuditSliceResponse(BaseModel):
@@ -534,6 +619,18 @@ async def _execute_agent_task(
                 task.error_message = f"任务执行超过 {int(timeout_seconds)} 秒上限"
                 task.completed_at = datetime.now(UTC)
                 await db.commit()
+                await record_task_log(
+                    task=task,
+                    action="task.failed",
+                    level="error",
+                    success=False,
+                    extra={
+                        "reason": "timeout",
+                        "timeout_seconds": int(timeout_seconds),
+                        "error": task.error_message,
+                    },
+                    session_factory=async_session_factory,
+                )
     except asyncio.CancelledError:
         pass
     finally:
@@ -639,6 +736,7 @@ def _serialize_finding(finding: AgentFinding) -> AgentFindingResponse:
         slice_id=finding.slice_id,
         signal_id=finding.signal_id,
         fix_description=finding.fix_description or finding.suggestion,
+        translation=get_cached_translation(finding),
         created_at=finding.created_at or datetime.now(UTC),
     )
 
@@ -742,6 +840,16 @@ async def create_agent_task(
         resolved_llm_config_id = default_profile.id if default_profile else None
 
     is_file_scan = request.analysis_mode == AnalysisMode.FILE_SCAN
+    engine_mode = EngineMode.STANDARD if is_file_scan else request.engine_mode
+    if not is_file_scan:
+        enabled_engines = await get_enabled_engines(db)
+        if "engine_mode" not in request.model_fields_set and engine_mode not in enabled_engines:
+            engine_mode = enabled_engines[0]
+        elif engine_mode not in enabled_engines:
+            raise HTTPException(
+                status_code=400,
+                detail=f"分析引擎 {engine_mode} 已停用，请在系统配置中启用后再试",
+            )
     role_model_overrides = (
         {
             role: model
@@ -767,8 +875,8 @@ async def create_agent_task(
         status=AgentTaskStatus.PENDING,
         current_phase=AgentTaskPhase.ANALYSIS if is_file_scan else AgentTaskPhase.BASELINE,
         engine_version="v2",
-        engine_mode="standard" if is_file_scan else request.engine_mode,
-        audit_profile=AuditProfile.QUICK if is_file_scan else request.audit_profile,
+        engine_mode=engine_mode,
+        audit_profile=AuditProfile.STANDARD if is_file_scan else request.audit_profile,
         agent_config=(
             {"role_model_overrides": role_model_overrides} if role_model_overrides else None
         ),
@@ -873,6 +981,92 @@ async def list_agent_tasks(
         stmt = stmt.where(AgentTask.status == status)
     stmt = stmt.order_by(AgentTask.created_at.desc()).offset(skip).limit(limit)
     return await _task_responses(db, (await db.scalars(stmt)).all())
+
+
+@router.get("/report-jobs", response_model=list[ReportJobResponse])
+async def list_agent_report_jobs(
+    project_id: str = Query(..., min_length=1),
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> list[ReportJobResponse]:
+    await require_project_permission(
+        db, project_id, current_user, ProjectPermission.VIEW, detail="无权访问此项目的报告"
+    )
+    rows = (
+        await db.execute(
+            select(AgentReportJob, AgentTask.name)
+            .join(AgentTask, AgentTask.id == AgentReportJob.task_id)
+            .where(AgentReportJob.project_id == project_id)
+            .order_by(AgentReportJob.created_at.desc())
+            .limit(100)
+        )
+    ).all()
+    return [
+        _serialize_report_job(job, name or job.task_id[:8])
+        for job, name in rows
+    ]
+
+
+@router.get("/report-jobs/{job_id}/download")
+async def download_agent_report_job(
+    job_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> Response:
+    job = await db.get(AgentReportJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="报告任务不存在")
+    await _get_readable_task(db, job.task_id, current_user)
+    if job.status != REPORT_JOB_COMPLETED or not job.content:
+        raise HTTPException(status_code=409, detail="报告尚未生成完成")
+    filename = job.filename or f"audit-report-{job.id[:8]}.{job.format}"
+    return Response(
+        content=job.content,
+        media_type=job.media_type or "application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{quote(filename)}"'},
+    )
+
+
+@router.get("/{task_id}/report-translation-status", response_model=ReportTranslationStatusResponse)
+async def get_report_translation_status(
+    task_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> ReportTranslationStatusResponse:
+    task, _ = await _get_readable_task(db, task_id, current_user)
+    findings, translated, missing = await report_translation_status(db, task)
+    return ReportTranslationStatusResponse(
+        task_id=task_id,
+        total_findings=len(findings),
+        translated_findings=translated,
+        missing_findings=missing,
+    )
+
+
+@router.post("/{task_id}/report-jobs", response_model=ReportJobResponse)
+async def create_agent_report_job(
+    task_id: str,
+    body: ReportJobCreateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> ReportJobResponse:
+    task, _ = await _get_readable_task(db, task_id, current_user)
+    if body.locale.lower().startswith("zh") and not await get_finding_translation_enabled(db):
+        raise HTTPException(status_code=400, detail="漏洞翻译功能未开启，无法生成中文报告")
+    job = await create_report_job(
+        db,
+        task=task,
+        user_id=current_user.id,
+        report_format=body.format,
+        locale=body.locale,
+        options={
+            "include_code_snippets": body.include_code_snippets,
+            "include_remediation": body.include_remediation,
+            "include_metadata": body.include_metadata,
+            "compact": body.compact,
+        },
+    )
+    return _serialize_report_job(job, task.name or task.id[:8])
 
 
 @router.get("/{task_id}", response_model=AgentTaskResponse)
@@ -1054,6 +1248,80 @@ async def get_agent_finding(
     if finding is None or finding.task_id != task_id:
         raise HTTPException(status_code=404, detail="发现不存在")
     return _serialize_finding(finding)
+
+
+@router.post("/{task_id}/findings/{finding_id}/translate", response_model=FindingTranslationResponse)
+async def translate_agent_finding(
+    task_id: str,
+    finding_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(deps.get_current_user),
+) -> FindingTranslationResponse:
+    await _get_readable_task(db, task_id, current_user)
+    if not await get_finding_translation_enabled(db):
+        raise HTTPException(status_code=403, detail="漏洞翻译功能未开启")
+    finding = await db.get(AgentFinding, finding_id)
+    if finding is None or finding.task_id != task_id:
+        raise HTTPException(status_code=404, detail="发现不存在")
+    cached = get_cached_translation(finding)
+    if cached is not None:
+        return FindingTranslationResponse(
+            finding_id=finding.id,
+            locale=TRANSLATION_LOCALE,
+            translation=cached,
+            cached=True,
+        )
+    source = build_translation_source(finding)
+    if not source:
+        return FindingTranslationResponse(
+            finding_id=finding.id,
+            locale=TRANSLATION_LOCALE,
+            translation={},
+            cached=True,
+        )
+    configured_config_id = await get_finding_translation_llm_config_id(db)
+    if configured_config_id:
+        profile = await db.get(LLMConfigProfile, configured_config_id)
+        if profile is None or not profile.is_enabled:
+            raise HTTPException(status_code=400, detail="翻译模型配置不存在或未启用")
+        llm_config = decrypt_profile_config(profile)
+        model_label = profile.name or llm_config.get("llmModel") or configured_config_id
+        user_config = {"llmConfig": llm_config}
+    else:
+        try:
+            llm_config, resolved_profile_id = await resolve_llm_config(db, current_user.id)
+        except LLMConfigAccessError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        if not llm_config:
+            raise HTTPException(status_code=400, detail="当前用户尚未配置可用的模型")
+        model_label = llm_config.get("llmModel") or resolved_profile_id
+        user_config = {"llmConfig": llm_config}
+    llm_service = LLMService(user_config=user_config)
+    llm_service.log_context = {
+        "task_id": task_id,
+        "user_id": current_user.id,
+        "purpose": "finding_translation",
+    }
+    try:
+        translated = await translate_finding_fields(source, llm_service)
+    except FindingTranslationError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Finding translation failed for %s", finding_id)
+        raise HTTPException(
+            status_code=502, detail="翻译服务调用失败，请检查模型配置后重试"
+        ) from exc
+    finally:
+        await llm_service.close()
+    store_translation(finding, translated, model_label)
+    await db.commit()
+    return FindingTranslationResponse(
+        finding_id=finding.id,
+        locale=TRANSLATION_LOCALE,
+        translation=translated,
+        model=model_label,
+        cached=False,
+    )
 
 
 @router.patch("/{task_id}/findings/{finding_id}", response_model=AgentFindingResponse)
@@ -1675,7 +1943,7 @@ async def generate_audit_report(
 
     if format == "json":
         document = apply_json_report_options(
-            build_json_report(task, project.name, findings), options
+            build_json_report(task, project.name, findings, locale=locale), options
         )
         if compact:
             return Response(
@@ -1690,7 +1958,9 @@ async def generate_audit_report(
         from app.services.report_generator import ReportGenerator
 
         active_dicts = [
-            filter_report_payload(_serialize_finding(f).model_dump(), options)
+            filter_report_payload(
+                _serialize_finding(localize_finding(f, locale)).model_dump(), options
+            )
             for f in findings
             if f.critic_verdict != CriticVerdict.REJECTED_FP
         ]
