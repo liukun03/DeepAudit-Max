@@ -20,7 +20,7 @@ from typing import Any
 
 from app.core.config import settings
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2  # Bump when bundled deterministic scanner rule packs change.
 
 
 def cache_root() -> Path:
