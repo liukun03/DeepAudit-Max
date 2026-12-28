@@ -17,6 +17,8 @@
 | Opengrep C/C++ 规则 | `base` | 从 MIT 许可的 `0xdea/semgrep-rules` 固定 commit（`aa9026a…`）构建 `/opt/rules/semgrep/cpp`，补上游 `semgrep-rules` 缺少 C++ 规则目录的缺口；另排除两条噪声规则（`interesting-api-calls`、`high-entropy-assignment`），许可证随镜像 `/usr/local/share/doc/semgrep-rules/LICENSE-0xdea`。 |
 | PHPStan | 通过 `PATH` 检测 | 模块化基础镜像提供 PHP CLI。要启用 PHPStan 检查，需在所选沙箱镜像的 `PATH` 中提供 `phpstan` 可执行文件。 |
 
+DeepAudit 自带 19 条 Java 高风险规则，源码位于 `docker/sandbox/rules/semgrep/java/deepaudit/`。`Dockerfile.base` 会把它们覆盖安装到 `/opt/rules/semgrep/java/deepaudit/`；`jvm-go` 继承 base，因此 Java 任务无需新增引擎或修改扫描路由。更新规则后按顺序重建 `base` 与 `jvm-go`；基线缓存版本变更会自动使旧缓存失效。
+
 ```bash
 bash docker/sandbox/build.sh base
 docker run --rm --network none qzaudit/sandbox-base:latest sh -ec 'semgrep --version && opengrep --version && bandit --version && gitleaks version && osv-scanner --version && ast-grep --version && rg --version && cppcheck --version && flawfinder --version'

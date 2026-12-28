@@ -1,0 +1,46 @@
+# Adapted from the SSA.to catalog rule 08bc308273739f61a7c22f28d16f58e852972c3a358e6b9c88cbda7ac3f76e20 (snapshot dev/2026-12-16-bb8a4290).
+rules:
+  - id: deepaudit-java-freemarker-untrusted-template
+    languages: [java]
+    severity: ERROR
+    message: >-
+      User-controlled input is compiled directly as a FreeMarker template; load
+      templates from a fixed server-side name instead.
+    metadata:
+      category: security
+      cwe:
+        - "CWE-94: Improper Control of Generation of Code ('Code Injection')"
+        - "CWE-1336: Improper Neutralization of Special Elements Used in a Template Engine"
+      technology: [java, freemarker]
+      confidence: HIGH
+      references:
+        - https://cwe.mitre.org/data/definitions/1336.html
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  $METHODNAME(..., @$REQ(...) $TYPE $SOURCE, ...) {
+                    ...
+                  }
+              - pattern-inside: |
+                  $METHODNAME(..., @$REQ $TYPE $SOURCE, ...) {
+                    ...
+                  }
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: (RequestBody|PathVariable|RequestParam|RequestHeader|CookieValue)
+          - metavariable-regex:
+              metavariable: $TYPE
+              regex: ^(?!(Integer|Long|Float|Double|Char|Boolean|int|long|float|double|char|boolean))
+          - focus-metavariable: $SOURCE
+      - pattern: $REQ.getParameter(...)
+      - pattern: $REQ.getInputStream(...)
+      - pattern: $REQ.getReader(...)
+      - pattern: $REQ.getHeader(...)
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: new freemarker.template.Template($NAME, $SOURCE, ...)
+              - pattern: new Template($NAME, $SOURCE, ...)
+          - focus-metavariable: $SOURCE

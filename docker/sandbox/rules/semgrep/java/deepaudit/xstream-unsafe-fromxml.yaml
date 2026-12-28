@@ -1,0 +1,42 @@
+# Adapted from the SSA.to catalog rule 2c9113da07b1fa56737ae336ddcc095facd548026933995940b50852b3c5c2d8 (snapshot dev/2026-12-16-bb8a4290).
+rules:
+  - id: deepaudit-java-xstream-unsafe-fromxml
+    languages: [java]
+    severity: WARNING
+    message: >-
+      XStream.fromXML deserializes XML without a visible type allowlist; configure
+      XStream's security framework or migrate to a safe parser.
+    metadata:
+      category: security
+      cwe:
+        - "CWE-502: Deserialization of Untrusted Data"
+      technology: [java, xstream]
+      confidence: MEDIUM
+      references:
+        - https://x-stream.github.io/security.html
+    patterns:
+      - pattern-either:
+          - patterns:
+              - pattern: |
+                  XStream $XS = new XStream(...);
+                  ...
+                  $XS.fromXML(...);
+              - pattern-not: |
+                  XStream $XS = new XStream(...);
+                  ...
+                  $XS.allowTypes(...);
+                  ...
+                  $XS.fromXML(...);
+              - pattern-not: |
+                  XStream $XS = new XStream(...);
+                  ...
+                  $XS.allowTypesByWildcard(...);
+                  ...
+                  $XS.fromXML(...);
+              - pattern-not: |
+                  XStream $XS = new XStream(...);
+                  ...
+                  $XS.allowTypesByRegExp(...);
+                  ...
+                  $XS.fromXML(...);
+          - pattern: (new XStream(...)).fromXML(...);

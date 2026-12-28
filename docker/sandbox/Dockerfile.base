@@ -140,6 +140,8 @@ COPY --from=compact-venv /opt/audit-venv/ /opt/audit-venv/
 COPY --from=scanners /out/bin/ /usr/local/bin/
 COPY --from=osv-db /out/osv-scalibr/ /opt/osv-db/osv-scalibr/
 COPY --from=rules /opt/rules/semgrep/ /opt/rules/semgrep/
+# Local DeepAudit Java rules overlay the pinned upstream semgrep-rules snapshot.
+COPY rules/semgrep/ /opt/rules/semgrep/
 COPY --from=rules /usr/local/share/doc/semgrep-rules/ /usr/local/share/doc/semgrep-rules/
 
 RUN groupadd --gid 1000 sandbox \
@@ -164,6 +166,17 @@ test -s /opt/rules/semgrep/cpp/command-injection.yaml
 echo 'print(42)' > check.py
 semgrep --quiet --config /opt/rules/semgrep/python --no-git-ignore --metrics=off --json check.py > report.json
 jq -e '.errors == [] and .paths.scanned == ["check.py"]' report.json
+test "$(find /opt/rules/semgrep/java/deepaudit -type f -name '*.yaml' | wc -l)" -eq 19
+cat > check.java <<'JAVA'
+interface Unsafe {
+  @Select("SELECT * FROM users WHERE name = '${name}'")
+  Object find(String name);
+}
+JAVA
+opengrep scan --quiet --config /opt/rules/semgrep/java/deepaudit --no-git-ignore --jobs=1 --json check.java > report.json
+jq -e '.errors == [] and any(.results[]; (.check_id | endswith("deepaudit-java-mybatis-annotation-dollar")))' report.json
+semgrep --quiet --metrics=off --config /opt/rules/semgrep/java/deepaudit --no-git-ignore --jobs=1 --no-rewrite-rule-ids --json check.java > report.json
+jq -e '.errors == [] and any(.results[]; (.check_id | endswith("deepaudit-java-mybatis-annotation-dollar")))' report.json
 python -c 'import flask, werkzeug, jinja2, itsdangerous, fastapi, starlette, uvicorn, django, aiohttp, bs4, lxml, yaml, sqlalchemy, sqlparse, cryptography, passlib, bcrypt, jose, paramiko, pytest_asyncio'
 SH
 CMD ["sleep", "infinity"]

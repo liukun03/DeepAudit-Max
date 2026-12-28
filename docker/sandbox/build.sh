@@ -68,7 +68,7 @@ build_profile() {
     local args=(--load --platform "$platforms")
     case "$name" in
         base)
-            check='python3 --version; node --version; opengrep --version; cppcheck --version; flawfinder --version; python3 -c "import flask, fastapi, django, aiohttp, bs4, lxml, yaml, sqlalchemy, sqlparse, cryptography, passlib, bcrypt, jose, paramiko, pytest_asyncio"'
+            check='python3 --version; node --version; opengrep --version; cppcheck --version; flawfinder --version; test "$(find /opt/rules/semgrep/java/deepaudit -type f -name "*.yaml" | wc -l)" -eq 19; python3 -c "import flask, fastapi, django, aiohttp, bs4, lxml, yaml, sqlalchemy, sqlparse, cryptography, passlib, bcrypt, jose, paramiko, pytest_asyncio"'
             if [[ $tag_legacy == true ]]; then
                 args+=(-t qzaudit/sandbox:latest)
             fi
@@ -77,7 +77,7 @@ build_profile() {
             image=qzaudit/sandbox:latest
             dockerfile=Dockerfile ;;
         jvm-go)
-            check='java -version; /opt/jdk/8/bin/java -version; /opt/jdk/21/bin/java -version; mvn --version; gradle --version; go version; gopls version; gosec -version; jdtls --help >/dev/null' ;;
+            check='java -version; /opt/jdk/8/bin/java -version; /opt/jdk/21/bin/java -version; mvn --version; gradle --version; go version; gopls version; gosec -version; jdtls --help >/dev/null; test "$(find /opt/rules/semgrep/java/deepaudit -type f -name "*.yaml" | wc -l)" -eq 19' ;;
         native)
             check='clangd --version; cppcheck --version; flawfinder --version; rust-analyzer --version' ;;
         deep)
