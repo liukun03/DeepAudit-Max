@@ -184,7 +184,7 @@ class Settings(BaseSettings):
 
     # ZIP文件存储配置
     ZIP_MAX_EXTRACTED_BYTES: int = Field(default=2 * 1024 * 1024 * 1024, gt=0)
-    ZIP_MAX_FILE_BYTES: int = Field(default=50 * 1024 * 1024, gt=0)
+    ZIP_MAX_FILE_BYTES: int = Field(default=100 * 1024 * 1024, gt=0)
     ZIP_MAX_ENTRIES: int = Field(default=50000, gt=0)
     ZIP_MAX_COMPRESSION_RATIO: int = Field(default=200, gt=0)
     ZIP_STORAGE_PATH: str = "./uploads/zip_files"  # ZIP文件存储目录

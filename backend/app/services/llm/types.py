@@ -369,6 +369,14 @@ _ALLOWLIST_ENDPOINT_ERROR = "白名单地址格式无效，请填写包含 http:
 _runtime_allowed_endpoints: frozenset[str] = frozenset()
 
 
+class EndpointPolicyError(ValueError):
+    """A structured error raised when an endpoint is blocked by policy."""
+
+    def __init__(self, message: str, *, reason: str = "endpoint_blocked"):
+        super().__init__(message)
+        self.reason = reason
+
+
 def explicit_endpoints() -> set[str]:
     return {entry.strip() for entry in settings.MODEL_ALLOWED_ENDPOINTS.split(",") if entry.strip()}
 
@@ -520,17 +528,53 @@ def trusted_model_endpoint(
     url = urlsplit(candidate)
     if is_allowlisted_endpoint(value, provider):
         return candidate
-    if not custom_endpoints_enabled() or (
-        url.scheme != "https" and "*" not in explicit_endpoints()
-    ):
-        raise ValueError(_ENDPOINT_ERROR)
+    if not settings.ALLOW_CUSTOM_MODEL_ENDPOINTS:
+        raise EndpointPolicyError(
+            f"模型服务地址未获部署者授权：管理员已关闭自定义端点（ALLOW_CUSTOM_MODEL_ENDPOINTS=false），"
+            f"已拦截 {candidate}。仅允许内置地址或系统配置中明确批准的地址",
+            reason="custom_endpoints_disabled",
+        )
+
+    entries = explicit_endpoints()
+    if entries and "*" not in entries:
+        raise EndpointPolicyError(
+            f"模型服务地址未获部署者授权：模型地址白名单已启用，已拦截未列出的地址 {candidate}。"
+            "请让管理员在系统配置的模型地址白名单中添加该地址",
+            reason="allowlist_restricted",
+        )
+
+    if url.scheme != "https" and "*" not in entries:
+        raise EndpointPolicyError(
+            f"模型服务地址未获部署者授权：默认仅允许 HTTPS 自定义地址，已拦截 HTTP 地址 {candidate}。"
+            "请改用 HTTPS 地址，或让管理员在模型地址白名单中批准该 HTTP 地址",
+            reason="http_not_allowed",
+        )
 
     host = url.hostname.lower().rstrip(".")
     official_hosts = {urlsplit(base).hostname for base in DEFAULT_BASE_URLS.values() if base}
-    if host in official_hosts or host.endswith(
+    if host in official_hosts:
+        expected = sorted(
+            {
+                base.rstrip("/")
+                for base in DEFAULT_BASE_URLS.values()
+                if (urlsplit(base).hostname or "").lower() == host
+            }
+        )
+        raise EndpointPolicyError(
+            f"模型服务地址未获部署者授权：官方服务地址 {candidate} 路径与内置默认值不一致，"
+            f"请填写 {' 或 '.join(expected)} 或留空以使用默认地址",
+            reason="official_host_path_mismatch",
+        )
+
+    if host == "localhost" or host.endswith(
         (".localhost", ".local", ".internal", ".lan", ".home.arpa")
     ):
-        raise ValueError(_ENDPOINT_ERROR)
+        raise EndpointPolicyError(
+            f"模型服务地址未获部署者授权：{candidate} 属于内网或本地地址，受 SSRF 防护拦截。"
+            "请让管理员在系统配置的模型地址白名单中批准该地址",
+            reason="private_endpoint",
+        )
+
     try:
         ipaddress.ip_address(host)
     except ValueError:
@@ -538,15 +582,33 @@ def trusted_model_endpoint(
             re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
             for label in host.split(".")
         ):
-            raise ValueError(_ENDPOINT_ERROR) from None
+            raise EndpointPolicyError(
+                f"模型服务地址主机名无效：{host}",
+                reason="invalid_format",
+            ) from None
     else:
-        public_ip(host, _ENDPOINT_ERROR)
+        try:
+            public_ip(host, _ENDPOINT_ERROR)
+        except ValueError as exc:
+            raise EndpointPolicyError(
+                f"模型服务地址未获部署者授权：{candidate} 属于内网、保留或非公网地址，受 SSRF 防护拦截",
+                reason="private_endpoint",
+            ) from exc
     return candidate
 
 
 def resolve_public_endpoint(host: str, port: int) -> list[str]:
     records = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    addresses = [public_ip(record[4][0], _ENDPOINT_ERROR) for record in records]
+    addresses: list[str] = []
+    for record in records:
+        try:
+            addresses.append(public_ip(record[4][0], _ENDPOINT_ERROR))
+        except ValueError as exc:
+            raise EndpointPolicyError(
+                f"模型服务地址未获部署者授权：{host} 解析到内网或保留 IP，受 SSRF 防护拦截。"
+                "请让管理员在系统配置的模型地址白名单中批准该地址",
+                reason="private_ip_resolved",
+            ) from exc
     if not addresses:
         raise socket.gaierror("No addresses returned for model endpoint")
     return addresses

@@ -1,9 +1,11 @@
 import os
 import stat
+import zipfile
 from io import BytesIO
 from zipfile import ZipFile, ZipInfo
 
 import pytest
+
 from app.services.archive import ArchiveError, extract_zip
 
 
@@ -43,4 +45,80 @@ def test_extract_zip_still_rejects_unsafe_path_of_skipped_entry(tmp_path):
     with ZipFile(data) as archive, pytest.raises(ArchiveError, match="unsafe path"):
         extract_zip(archive, str(tmp_path))
 
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_archive_skips_ignored_dirs_and_oversized_binaries(tmp_path, monkeypatch):
+    from app.core.config import settings
+    from app.services import archive
+
+    monkeypatch.setattr(archive, "settings", settings)
+    monkeypatch.setattr(settings, "ZIP_MAX_FILE_BYTES", 64)
+    data = BytesIO()
+    with ZipFile(data, "w", compression=zipfile.ZIP_STORED) as archive:
+        archive.writestr("src/app.py", "pass")
+        archive.writestr("node_modules/pkg/index.js", "export {}")
+        archive.writestr(".git/objects/pack/example.pack", b"binary")
+        archive.writestr("__MACOSX/junk", b"junk")
+        archive.writestr("vendor/app.jar", b"x" * 128)
+
+    with ZipFile(data) as archive:
+        extract_zip(archive, str(tmp_path))
+
+    assert (tmp_path / "src/app.py").read_text() == "pass"
+    assert not (tmp_path / "node_modules").exists()
+    assert not (tmp_path / ".git").exists()
+    assert not (tmp_path / "vendor/app.jar").exists()
+
+
+def test_archive_reports_exact_file_and_env_var_on_oversized_source_file(tmp_path, monkeypatch):
+    from app.core.config import settings
+    from app.services import archive
+
+    monkeypatch.setattr(archive, "settings", settings)
+    monkeypatch.setattr(settings, "ZIP_MAX_FILE_BYTES", 64)
+    data = BytesIO()
+    with ZipFile(data, "w", compression=zipfile.ZIP_STORED) as archive:
+        archive.writestr("src/large.py", b"x" * 128)
+
+    with (
+        ZipFile(data) as archive,
+        pytest.raises(ArchiveError, match=r"src/large\.py.*64 B.*ZIP_MAX_FILE_BYTES"),
+    ):
+        extract_zip(archive, str(tmp_path))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_archive_compression_ratio_avoids_small_file_false_positives_but_blocks_bombs(
+    tmp_path, monkeypatch
+):
+    from app.core.config import settings
+    from app.services import archive
+
+    monkeypatch.setattr(archive, "settings", settings)
+    monkeypatch.setattr(settings, "ZIP_MAX_COMPRESSION_RATIO", 10)
+    data = BytesIO()
+    with ZipFile(data, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("src/small.txt", b"a" * 2048)
+
+    with ZipFile(data) as archive:
+        extract_zip(archive, str(tmp_path / "small"))
+    assert (tmp_path / "small/src/small.txt").read_text() == "a" * 2048
+
+    bomb = BytesIO()
+    with ZipFile(bomb, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("src/bomb.txt", b"a" * (1024 * 1024 + 1))
+
+    with ZipFile(bomb) as archive, pytest.raises(ArchiveError, match="compression ratio"):
+        extract_zip(archive, str(tmp_path / "bomb"))
+
+
+def test_archive_still_enforces_security_checks_inside_ignored_dirs(tmp_path):
+    data = BytesIO()
+    with ZipFile(data, "w") as archive:
+        archive.writestr("src/app.py", "pass")
+        archive.writestr("node_modules/../../escape", b"x")
+
+    with ZipFile(data) as archive, pytest.raises(ArchiveError, match="unsafe path"):
+        extract_zip(archive, str(tmp_path))
     assert list(tmp_path.iterdir()) == []

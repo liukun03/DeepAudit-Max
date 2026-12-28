@@ -1,4 +1,7 @@
 export default {
+  "backendUnavailableDescription": "The frontend cannot reach the backend API. Check the backend container and logs (for example, docker compose logs backend), confirm the database and migrations are healthy, then retry.",
+  "backendUnavailableTitle": "Backend service unavailable",
+  "backendStatusOffline": "AUTH: OFFLINE",
   "totalUsers": "Total users",
   "admins": "Admins",
   "disabledUsers": "Disabled users",

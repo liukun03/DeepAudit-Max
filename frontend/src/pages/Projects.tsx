@@ -6,6 +6,7 @@
 import { uiLocale } from "@/i18n";
 import { useTranslation } from "react-i18next";
 import { sanitizeLogData } from "@/shared/utils/logRedaction";
+import { extractApiErrorMessage } from "@/shared/utils/apiError";
 import { useDebounce } from "@/shared/hooks/useDebounce";
 import { useLocalStorage } from "@/shared/hooks/useLocalStorage";
 import { useState, useEffect, useRef } from "react";
@@ -333,11 +334,11 @@ export default function Projects() {
         duration: 4000
       });
 
-    } catch (error: any) {
+    } catch (error: unknown) {
       import('@/shared/utils/errorHandler').then(({ handleError }) => {
         handleError(error, translate("projects:couldNotUploadZip"));
       });
-      const errorMessage = error?.message || translate("common:unknownError");
+      const errorMessage = extractApiErrorMessage(error, translate("common:unknownError"));
       toast.error(translate("projects:uploadFailed", { errorMessage }));
     } finally {
       setUploading(false);
@@ -467,7 +468,7 @@ export default function Projects() {
       import('@/shared/utils/errorHandler').then(({ handleError }) => {
         handleError(error, translate("projects:couldNotDeleteProject"));
       });
-      const errorMessage = error instanceof Error ? error.message : translate("common:unknownError");
+      const errorMessage = extractApiErrorMessage(error, translate("common:unknownError"));
       toast.error(translate("projects:projectDeletionError", { errorMessage }));
     }
   };

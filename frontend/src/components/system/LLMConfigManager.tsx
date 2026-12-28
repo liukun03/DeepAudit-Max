@@ -35,6 +35,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrig
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/shared/api/database";
+import { extractApiErrorMessage } from "@/shared/utils/apiError";
 import type { LLMConfigProfile, LLMSettings, UserConfigResponse } from "@/shared/api/llmConfig";
 import { useAuth } from "@/shared/context/AuthContext";
 import { fallbackProviders } from "./providerCatalog";
@@ -132,7 +133,13 @@ export function LLMConfigManager() {
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const [modelQuery, setModelQuery] = useState("");
   const [selectedModelCandidate, setSelectedModelCandidate] = useState<string | null>(null);
-  const [llmTestResult, setLlmTestResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [llmTestResult, setLlmTestResult] = useState<{
+    success: boolean;
+    message: string;
+    model?: string;
+    response?: string;
+    debug?: Record<string, unknown>;
+  } | null>(null);
   const drafts = useRef(new Map<string, typeof providerFields>());
 
   const selectedProfile = useMemo(
@@ -318,7 +325,7 @@ export function LLMConfigManager() {
       toast.success(translate("system:modelConfigSaved"));
     } catch (error) {
       toast.error(translate("system:modelConfigSaveFailed", {
-        value1: error instanceof Error ? error.message : translate("common:unknownError"),
+        value1: extractApiErrorMessage(error, translate("common:unknownError")),
       }));
     } finally {
       setSaving(false);
@@ -351,7 +358,7 @@ export function LLMConfigManager() {
       }
     } catch (error) {
       toast.error(translate("system:modelConfigSaveFailed", {
-        value1: error instanceof Error ? error.message : translate("common:unknownError"),
+        value1: extractApiErrorMessage(error, translate("common:unknownError")),
       }));
     } finally {
       setBusyId("");
@@ -373,7 +380,7 @@ export function LLMConfigManager() {
       toast.success(translate("system:defaultModelConfigSet"));
     } catch (error) {
       toast.error(translate("system:modelConfigSaveFailed", {
-        value1: error instanceof Error ? error.message : translate("common:unknownError"),
+        value1: extractApiErrorMessage(error, translate("common:unknownError")),
       }));
     } finally {
       setBusyId("");
@@ -398,7 +405,7 @@ export function LLMConfigManager() {
       setDeleteTarget(null);
     } catch (error) {
       toast.error(translate("system:modelConfigDeleteFailed", {
-        value1: error instanceof Error ? error.message : translate("common:unknownError"),
+        value1: extractApiErrorMessage(error, translate("common:unknownError")),
       }));
     } finally {
       setDeleting(false);
@@ -440,7 +447,7 @@ export function LLMConfigManager() {
       toast.success(translate("system:modelsFetched", { count: result.models.length }));
     } catch (error) {
       toast.error(translate("system:modelsFetchFailed", {
-        message: error instanceof Error ? error.message : translate("common:unknownError"),
+        message: extractApiErrorMessage(error, translate("common:unknownError")),
       }));
     } finally {
       setFetchingModels(false);
@@ -472,7 +479,7 @@ export function LLMConfigManager() {
       if (result.success) toast.success(translate("system:connectedToModel", { model: result.model }));
       else toast.error(translate("system:connectionFailed", { message: result.message }));
     } catch (error) {
-      const msg = error instanceof Error ? error.message : translate("common:unknownError");
+      const msg = extractApiErrorMessage(error, translate("common:unknownError"));
       setLlmTestResult({ success: false, message: msg });
       toast.error(translate("system:connectionTestFailed", { msg }));
     } finally {
@@ -998,7 +1005,18 @@ export function LLMConfigManager() {
                         ) : (
                           <AlertCircle className="mt-0.5 size-4 shrink-0" />
                         )}
-                        <span className="min-w-0 break-words">{llmTestResult.message}</span>
+                        <span className="min-w-0 break-words">
+                          {llmTestResult.message}
+                          {typeof llmTestResult.debug?.error_category === "string" && (
+                            <span className="mt-1 block text-muted-foreground">
+                              {translate("system:errorCategory")}{" "}
+                              {translate(
+                                `system:errorCategory_${llmTestResult.debug.error_category}`,
+                                { defaultValue: llmTestResult.debug.error_category },
+                              )}
+                            </span>
+                          )}
+                        </span>
                       </div>
                     )}
 
