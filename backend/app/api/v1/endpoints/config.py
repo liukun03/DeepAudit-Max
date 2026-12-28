@@ -3,6 +3,7 @@
 """
 
 import json
+import socket
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -37,11 +38,13 @@ from app.services.llm.model_discovery import fetch_provider_models, load_saved_l
 from app.services.llm.service import LLMService, _clean_api_key
 from app.services.llm.types import (
     DEFAULT_BASE_URLS,
+    EndpointPolicyError,
     LLMMessage,
     LLMProvider,
     LLMRequest,
     custom_endpoints_enabled,
     llm_error_status,
+    normalize_model_base_url,
     parse_custom_headers,
     sanitized_llm_detail,
     trusted_model_endpoint,
@@ -809,12 +812,21 @@ class LLMModelsRequest(BaseModel):
 
     @model_validator(mode="after")
     def normalize_endpoint(self):
+        # Normalize valid URLs for provider-aware handling, but defer endpoint
+        # policy validation to the endpoint handler so users receive structured
+        # diagnostics instead of an opaque HTTP 422 response.
+        if not self.baseUrl:
+            return self
         try:
             provider = LLMService._parse_provider(self.provider)
         except ValueError:
             provider = None
-        if self.baseUrl:
-            self.baseUrl = trusted_model_endpoint(self.baseUrl, provider=provider)
+        try:
+            self.baseUrl = normalize_model_base_url(self.baseUrl, provider)
+        except ValueError:
+            # Keep the raw value; the endpoint will return an invalid_config
+            # diagnostic instead of failing request deserialization.
+            pass
         return self
 
 
@@ -855,6 +867,8 @@ async def list_llm_models(
             except Exception:
                 saved_llm_config = {}
 
+        validated_base_url = trusted_model_endpoint(request.baseUrl, provider=provider)
+
         effective = saved_llm_config.copy()
         saved_provider = effective.get("llmProvider") or settings.LLM_PROVIDER
         try:
@@ -868,7 +882,7 @@ async def list_llm_models(
         if _clean_api_key(request.apiKey):
             effective["llmApiKey"] = request.apiKey
         for field, value in (
-            ("llmBaseUrl", request.baseUrl),
+            ("llmBaseUrl", validated_base_url),
             ("llmCustomHeaders", request.customHeaders),
         ):
             if value is not None:
@@ -923,12 +937,21 @@ class LLMTestRequest(BaseModel):
 
     @model_validator(mode="after")
     def normalize_endpoint(self):
+        # Normalize valid URLs for provider-aware handling, but defer endpoint
+        # policy validation to the endpoint handler so users receive structured
+        # diagnostics instead of an opaque HTTP 422 response.
+        if not self.baseUrl:
+            return self
         try:
             provider = LLMService._parse_provider(self.provider)
         except ValueError:
             provider = None
-        if self.baseUrl:
-            self.baseUrl = trusted_model_endpoint(self.baseUrl, provider=provider)
+        try:
+            self.baseUrl = normalize_model_base_url(self.baseUrl, provider)
+        except ValueError:
+            # Keep the raw value; the endpoint will return an invalid_config
+            # diagnostic instead of failing request deserialization.
+            pass
         return self
 
 
@@ -1013,6 +1036,8 @@ async def test_llm_connection(
                 success=False, message=f"不支持的LLM提供商: {request.provider}", debug=debug_info
             )
 
+        validated_base_url = trusted_model_endpoint(request.baseUrl, provider=provider)
+
         effective = saved_llm_config.copy()
         saved_provider = effective.get("llmProvider") or settings.LLM_PROVIDER
         try:
@@ -1029,7 +1054,7 @@ async def test_llm_connection(
             effective["llmTopP"] = request.topP
         for field, value in (
             ("llmModel", request.model),
-            ("llmBaseUrl", request.baseUrl),
+            ("llmBaseUrl", validated_base_url),
             ("llmReasoningEffort", request.reasoningEffort),
             ("llmCustomHeaders", request.customHeaders),
         ):
@@ -1105,12 +1130,27 @@ async def test_llm_connection(
             debug=debug_info,
         )
 
+    except EndpointPolicyError as e:
+        elapsed_time = time.time() - start_time
+        error_msg = sanitized_llm_detail(str(e), *secrets)
+        debug_info.update(
+            {
+                "elapsed_time_ms": round(elapsed_time * 1000, 2),
+                "error_type": type(e).__name__,
+                "error_category": "endpoint_blocked",
+                "policy_reason": e.reason,
+                "error_message": error_msg,
+            }
+        )
+        print(f"[LLM Test] 端点策略拦截 ({e.reason}): {error_msg}")
+        return LLMTestResponse(success=False, message=error_msg, debug=debug_info)
     except Exception as e:
         elapsed_time = time.time() - start_time
         error_msg = sanitized_llm_detail(str(e), *secrets)
         error_type = type(e).__name__
         detail = sanitized_llm_detail(getattr(e, "api_response", None), *secrets)
         status = llm_error_status(e)
+        lower_msg = f"{error_msg} {detail}".lower()
 
         debug_info["elapsed_time_ms"] = round(elapsed_time * 1000, 2)
         debug_info["error_type"] = error_type
@@ -1143,6 +1183,19 @@ async def test_llm_connection(
         elif "authentication" in error_msg.lower():
             friendly_message = "认证失败，请检查 API Key 是否正确"
             debug_info["error_category"] = "auth_failed"
+        elif isinstance(e, socket.gaierror) or any(
+            token in lower_msg
+            for token in (
+                "name or service not known",
+                "nodename nor servname",
+                "getaddrinfo failed",
+                "temporary failure in name resolution",
+            )
+        ):
+            friendly_message = "无法解析 API 服务域名，请检查 API Base URL 拼写或网络 DNS 配置"
+            debug_info["error_category"] = "dns_error"
+        elif isinstance(e, ValueError):
+            debug_info["error_category"] = "invalid_config"
         elif "timeout" in error_msg.lower():
             friendly_message = "连接超时，请检查网络或 API 地址是否正确"
             debug_info["error_category"] = "timeout"
@@ -1152,8 +1205,12 @@ async def test_llm_connection(
         elif "rate" in error_msg.lower() and "limit" in error_msg.lower():
             friendly_message = "API 请求频率超限，请稍后重试"
             debug_info["error_category"] = "rate_limit"
-        elif "model" in error_msg.lower() and (
-            "not found" in error_msg.lower() or "does not exist" in error_msg.lower()
+        elif status == 404 or (
+            "model" in lower_msg
+            and any(
+                token in lower_msg
+                for token in ("not found", "does not exist", "not_found", "unknown model")
+            )
         ):
             friendly_message = f"模型 '{debug_info.get('model_used', 'unknown')}' 不存在或无权访问"
             debug_info["error_category"] = "model_not_found"
