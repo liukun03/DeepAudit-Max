@@ -99,7 +99,7 @@ SQLite 索引表结构：
 | BaselineSastRunner | `sast/runner.py` | 在沙箱内并行调度 8 类工具，按语言路由；超时/输出上限控制 |
 | normalizer | `sast/normalizer.py` | 把各工具的异构输出（JSON/SARIF）统一为 `SastSignal` |
 | deduplicate_signals | `sast/` | 信号级去重 |
-| cache | `audit_engine/cache.py` | 基线结果按 `(project_id, 源指纹, engine_mode, SAST引擎, interfile, 镜像)` 缓存，同代码重复任务直接命中 |
+| cache | `audit_engine/cache.py` | 双层缓存：**基线 SAST** 键含 `project_id / 源指纹 / engine_mode / SAST 引擎 / interfile / 沙箱镜像 / 排除规则 / 目标文件 / 语言集`；**Architect 方案**（`architect_plan`）另含 `audit_profile / 目标漏洞类型`。同代码重复任务直接命中 |
 
 工具矩阵：
 
@@ -186,7 +186,7 @@ SQLite 索引表结构：
 
 | 组件 | 代码位置 | 职责 |
 |---|---|---|
-| AuditTokenBudget | `agents/budget.py` | 全局 token 硬上限 + 阶段配额；Hunting 有子配额，**自动预留约 20% 给 Critic/Verifier**，防止前段烧光后段没额度；并发预留结算（in-flight reservation） |
+| AuditTokenBudget | `agents/budget.py` | 全局 token 硬上限 + 阶段配额；Hunting 有子配额，**自动预留约 20% 给 Critic/Verifier（下限 8 万 token、不超过总额一半）**，防止前段烧光后段没额度；并发预留结算（in-flight reservation）；预算耗尽时未开始切片标记 `skipped_budget`，已完成成果保留 |
 | AuditGateway | `agents/budget.py` | LLM 网关：流式输出、预算检查、角色模型覆写 |
 | TaskEventBus | `runtime/` | 进度事件实时推送给前端 |
 | 检查点/断点续跑 | `orchestrator.py` | 每阶段完成落 checkpoint；进程崩溃后从黑板快照恢复，已完成的 Hunter 不重跑 |
@@ -196,7 +196,7 @@ SQLite 索引表结构：
 
 | 组件 | 代码位置 | 职责 |
 |---|---|---|
-| Reports | `reports.py` / `report_html.py` | 汇总黑板上的确认发现，生成四格式报告 |
+| Reports | `reports.py` / `report_html.py` / `report_options.py` | 汇总黑板上的确认发现，生成 **Markdown / JSON / HTML / PDF** 四格式报告，支持代码片段/修复建议/元数据开关与紧凑模式 |
 
 ### 3.11 轻量旁路（非完整流水线）
 
@@ -241,7 +241,22 @@ SQLite 索引表结构：
 
 ---
 
-## 6. 代码目录速查
+## 6. 关键配置项（standard 模式）
+
+| 配置 | 默认值 | 说明 |
+|---|---|---|
+| `max_concurrency` | 6（范围 1–16） | Hunter 并行度；切片越多收益越明显 |
+| `token_budget` | 0（不限） | 全局 token 硬上限；Hunting 用满子配额后 Critic/Verifier 仍可用预留份额收尾 |
+| `timeout_seconds` | 不限 | 任务总时长；超时标记 `timed_out` |
+| `agent_timeout_seconds` | 1800 | 单 Agent 时长上限 |
+| `tool_timeout_seconds` | 60 | 单次工具调用时长上限 |
+| `enable_verifier` | true | 是否启用 Phase 5 验证 |
+| `verification_level` | `sandbox`（可选 `static`） | `sandbox` 允许 Verifier 在沙箱内执行 PoC/脚本；`static` 仅静态确认 |
+| `role_model_overrides` | 空 | 按角色指定不同 LLM（architect / hunter / critic / verifier），可为省 token 让复核用轻量模型 |
+| `target_files` / `target_vulnerabilities` / `exclude_patterns` | 空 | 任务范围收敛：只审指定文件/漏洞类型/排除目录；会同时影响索引、扫描与缓存键 |
+| `streaming_critic` | 可配 | Hunting 期间流式复核，边挖边否决误报 |
+
+## 7. 代码目录速查
 
 ```
 backend/app/services/audit_engine/
