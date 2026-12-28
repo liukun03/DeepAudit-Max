@@ -72,7 +72,7 @@ Phase 6 · Reporting：Markdown / JSON / HTML / PDF 四格式报告
 |---|---|---|
 | Workspace Loader | `audit_engine/workspace_loader.py` | 安全加固的工作区准备（Git 导入 / ZIP 解包、排除规则） |
 | PersistentSandbox | `sandbox/manager.py` | 任务级 Docker 容器：断网隔离（`network_mode: none`）、内存/CPU/进程限额、只读根；扫描与验证共用 |
-| SandboxImageRouter | `sandbox/router.py` | 按语言和引擎模式路由镜像（base / jvm-go / native / deep）；深度模式选 deep 镜像，缺失时回退 base 并告警 |
+| SandboxImageRouter | `sandbox/router.py` | 按语言和引擎模式路由镜像：Java/Kotlin/Go → `jvm-go`；C/C++/Rust → `native`；深度模式 → `deep`；其余 → `base`。目标镜像缺失时回退 base 并告警（深度工具随之不可用，Layer A 照常运行） |
 
 #### 索引层（引擎地基）
 
@@ -162,6 +162,16 @@ Phase 6 · Reporting：Markdown / JSON / HTML / PDF 四格式报告
 > 源码四件套 = RepoMapTool、CodeSearchTool、ReadCodeTool、SymbolNavTool。
 > 深度模式下 Hunter/Critic 额外获得 `taint_query` 工具（见第 3/4 章）。
 
+验证等级（由 Verifier 在 Phase 5 判定，语义来自 `agents/prompts.py`）：
+
+| 等级 | 含义 |
+|---|---|
+| `tier_a_poc` | 沙箱内对真实目标应用执行**端到端动态 PoC**（可后台起服务 + HTTP 探测回环地址），观察到具体利用影响 |
+| `tier_b_script` | 执行**导入真实 /workspace 模块**的动态验证脚本、定向命令或仓库既有回归测试 |
+| `tier_c_static` | 动态执行不可行（缺依赖/构建失败/无沙箱）时，回退为**严格的静态跨文件验证** |
+
+> 硬性规则：只有观察到真实的、未超时的沙箱执行输出，才允许声明 tier_a/tier_b；证据不足一律标记 inconclusive。
+
 #### HardGate（反幻觉硬校验）
 
 `blackboard/hard_gate.py`：用 Pygments 做词法级源码校验，Agent 提交的每个发现，其声称的文件/行号/代码片段必须在真实源码中匹配。**信任分级**：工具信号 > 过 HardGate 的 Agent 发现 > 沙箱验证结论。
@@ -174,6 +184,8 @@ Phase 6 · Reporting：Markdown / JSON / HTML / PDF 四格式报告
 | AuditGateway | `agents/budget.py` | LLM 网关：流式输出、预算检查、角色模型覆写 |
 | TaskEventBus | `runtime/` | 进度事件实时推送前端 |
 | 检查点/断点续跑 | `orchestrator.py` | 每阶段落 checkpoint；崩溃后从黑板快照恢复，已完成 Hunter 不重跑 |
+| LLM 服务层 | `services/llm/` | 20+ 模型供应商适配、自定义中转与内网 Ollama；浏览器内配置，无需重启服务 |
+| 任务状态机 | `models/agent_task.py` | `pending → initializing → running`（子阶段 planning / indexing / analyzing / verifying / reporting）`→ completed`；异常态 `partial`（部分切片失败，成果保留）、`budget_exhausted`（预算耗尽，已完成发现保留）、`timed_out` / `failed` / `cancelled` |
 
 #### 报告层
 
@@ -197,6 +209,18 @@ Phase 6 · Reporting：Markdown / JSON / HTML / PDF 四格式报告
 9. Verifier 沙箱跑 PoC → tier_b_script
 10. Reporting 汇总输出
 ```
+
+### 2.4 关键协调机制汇总
+
+| 机制 | 说明 |
+|---|---|
+| **黑板中心化** | 组件间不直接通信，全部通过黑板读写解耦——多 Agent 并行与断点续跑的基础 |
+| **确定性优先** | 能用索引/规则解决的绝不烧 LLM：Tree-sitter、调用图、SAST 先行，LLM 只用于判断与推理 |
+| **信任分级** | 工具信号 > 过 HardGate 的 Agent 发现 > 沙箱验证结论 |
+| **预算保护** | Hunting 子配额 + 约 20% 复核预留（下限 8 万 token），Critic/Verifier 永远有额度收尾 |
+| **处处可降级** | 沙箱缺失 → 源码索引继续；LSP 不可用 → ripgrep/ast-grep 兜底；Layer B 构建失败 → 回退 Layer A；预算耗尽 → `skipped_budget` 保留已完成成果 |
+| **原子替换** | Architect 提案在阶段间整体原子替换切片集，避免并发写坏状态 |
+| **结果缓存** | 基线 SAST 与 Architect 方案均按源指纹缓存，同代码重复任务直接命中 |
 
 ---
 
