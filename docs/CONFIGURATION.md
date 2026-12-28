@@ -32,6 +32,20 @@
 
 沙箱的安全设置固定在代码中，没有对应的开关：容器断网、以非 root 用户运行、丢弃全部 Linux 能力、禁止提权。沙箱内命令的超时由调用方决定：Verifier 的 `sandbox_exec` 默认 30 秒、最长 120 秒，`sandbox_http` 默认 10 秒、最长 60 秒；基线扫描器从 120 秒起、最长 300 秒。`env.example` 与 compose 文件中曾出现的 `SANDBOX_ENABLED`、`SANDBOX_NETWORK_DISABLED`、`SANDBOX_TIMEOUT`、`SANDBOX_NETWORK_MODE`、`SANDBOX_CAP_DROP`、`SANDBOX_NO_NEW_PRIVILEGES`、`SANDBOX_MEMORY_LIMIT`、`SANDBOX_CPU_LIMIT` 从未被读取，已删除；已有 `.env` 中残留这些变量不会产生影响。
 
+## 项目导入与扫描配额
+
+| 配置 | 用途 |
+| :--- | :--- |
+| `MAX_ANALYZE_FILES` | 逐文件扫描模式最多分析的文件数，`0` 表示不限制。 |
+| `MAX_FILE_SIZE_BYTES` | 逐文件扫描模式单个源码文件的上限，默认 200KB；超过上限的文件会被跳过。该配置不限制 ZIP 解压，也不限制 Agent 深度审计。 |
+| `ZIP_MAX_FILE_BYTES` | ZIP 单个条目解压上限，默认 100MB。超过上限的二进制/构建产物会被跳过；超过上限的源码文件会返回包含文件名、大小和环境变量名的错误。 |
+| `ZIP_MAX_EXTRACTED_BYTES` | ZIP 总解压体积上限，默认 2GB。 |
+| `ZIP_MAX_ENTRIES` | ZIP 可解压条目上限，默认 50000。为避免依赖目录导致误伤，原始目录条目允许达到该值的 4 倍，但在提取前会跳过非审计目录。 |
+| `ZIP_MAX_COMPRESSION_RATIO` | ZIP 炸弹压缩比上限，默认 200，仅对大于 1MB 的文件启用，避免小文本文件误报。 |
+| `ZIP_STORAGE_PATH` | ZIP 文件存储目录，默认 `./uploads/zip_files`。 |
+
+解压前会校验所有条目的路径、重复路径、加密标记和文件类型，并跳过 `.git`、`node_modules`、`__MACOSX`、`__pycache__`、`.venv`、`venv` 等非审计目录，以及超过单文件配额的 `.jar`、图片、媒体和原生库等二进制产物。安全检查发生在跳过逻辑之前，因此跳过项中的路径穿越或恶意文件类型不会被放行。
+
 ## 模型与端点
 
 | 配置 | 运行时含义 |
