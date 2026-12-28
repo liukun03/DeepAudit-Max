@@ -29,9 +29,11 @@ class AgentConfig(BaseModel):
     max_tool_concurrency: int = Field(6, ge=1)
     timeout_seconds: float = Field(1800, gt=0)
     stall_limit: int = Field(3, ge=1)
+    progress_stall_limit: int = Field(6, ge=1)
     require_terminal_tool: bool = False
     temperature: float | None = None
     max_tokens: int | None = Field(None, ge=1)
+    parallel_tool_calls: bool = True
 
 
 class AgentRunResult(BaseModel):
@@ -66,6 +68,11 @@ class _RunState(BaseModel):
     wrap_up_sent: bool = False
     terminal: bool = False
     duration_ms: int = 0
+    turn_progressed: bool = False
+    no_progress_turns: int = 0
+    progress_nudges: int = 0
+    evidence_hashes: list[str] = Field(default_factory=list, exclude=True)
+    stop_notice_sent: bool = False
 
 
 def blackboard_arguments(call: dict) -> dict:
@@ -112,7 +119,8 @@ class AgentRunner:
     def __init__(self, config: AgentConfig, gateway: LLMGateway, event_bus: TaskEventBus,
                  tools: Iterable[BaseAuditTool] = (), *, context: ContextManager | None = None,
                  cancel_event: asyncio.Event | None = None, phase: str = "audit",
-                 on_checkpoint: Callable[[dict], Awaitable[None]] | None = None):
+                 on_checkpoint: Callable[[dict], Awaitable[None]] | None = None,
+                 stop_check: Callable[[], Awaitable[str | None]] | None = None):
         if event_bus.task_id != config.task_id:
             raise ValueError("The event bus must belong to this task")
         self.config = config
@@ -122,6 +130,7 @@ class AgentRunner:
         self.cancel_event = cancel_event if cancel_event is not None else asyncio.Event()
         self.phase = phase
         self._on_checkpoint = on_checkpoint
+        self.stop_check = stop_check
         self._tools = {}
         self._pending_tools: dict[tuple[str, str], BaseAuditTool] = {}
         for tool in tools:
@@ -132,6 +141,7 @@ class AgentRunner:
         self._state = _RunState()
         self._status = "running"
         self._started: float | None = None
+        self._save_pending = False
 
     @property
     def checkpoint(self) -> dict:
@@ -143,9 +153,20 @@ class AgentRunner:
                 "context": self.context.snapshot() if self.context is not None else None,
                 "budget": self.gateway.budget.snapshot(agent_id=self.config.agent_id)}
 
-    async def _save(self):
-        if self._on_checkpoint is not None:
-            await self._on_checkpoint(self.checkpoint)
+    async def _save(self, *, force: bool = True):
+        """Persist a checkpoint. Non-critical read results are coalesced until the
+        next model turn; writes, terminal states and errors always persist immediately."""
+        if self._on_checkpoint is None:
+            return
+        if not force:
+            self._save_pending = True
+            return
+        self._save_pending = False
+        await self._on_checkpoint(self.checkpoint)
+
+    async def _flush_pending_save(self):
+        if self._save_pending:
+            await self._save(force=True)
 
     async def _emit(self, kind: EventType, message: str = "", **payload):
         await self.event_bus.publish(RuntimeEvent(
@@ -340,13 +361,62 @@ class AgentRunner:
                 )
 
             self.gateway.budget.check()
+            await self._flush_pending_save()
             model = self.gateway.for_role(self.config.role).config.model
             await self.context.compact(model=model, tools=schemas)
             if cancel.is_set():
                 return "cancelled"
             stream_kwargs = {}
+            force_tool = False
             if state.text_nudges > 0 and schemas:
+                force_tool = True
+            stop_reason = None
+            if (
+                state.iterations > 0
+                and not state.stop_notice_sent
+                and self.stop_check is not None
+                and not state.wrap_up_sent
+            ):
+                stop_reason = await self.stop_check()
+            if stop_reason and schemas:
+                # Deterministic wrap-up: assigned work is complete; steer to the terminal tool.
+                state.stop_notice_sent = True
+                self.context.messages.append({
+                    "role": "user",
+                    "content": f"[SYSTEM NOTICE] {stop_reason} Call {self._terminal_tool} now.",
+                })
+                force_tool = True
+            elif (
+                self.config.require_terminal_tool
+                and state.iterations > 0
+                and schemas
+                and not state.wrap_up_sent
+            ):
+                # Deterministic no-progress stop: consecutive turns without new evidence/submissions.
+                if state.turn_progressed:
+                    state.no_progress_turns = 0
+                else:
+                    state.no_progress_turns += 1
+                    if (
+                        state.no_progress_turns >= self.config.progress_stall_limit
+                        and state.progress_nudges < 2
+                    ):
+                        state.progress_nudges += 1
+                        self.context.messages.append({
+                            "role": "user",
+                            "content": (
+                                "[SYSTEM NOTICE] No new code reads, evidence, or submissions in recent "
+                                f"turns. Use the evidence already gathered and call {self._terminal_tool}."
+                            ),
+                        })
+                        force_tool = True
+                state.turn_progressed = False
+            if force_tool:
                 stream_kwargs["tool_choice"] = "required"
+            if self.config.parallel_tool_calls and schemas:
+                service = self.gateway.for_role(self.config.role)
+                if service.config.supports_parallel_tool_calls():
+                    stream_kwargs["parallel_tool_calls"] = True
             stream = self.gateway.stream(self.config.role, self.config.agent_id, self.context.messages,
                                          tools=schemas, temperature=self.config.temperature,
                                          max_tokens=self.config.max_tokens, **stream_kwargs)
@@ -379,7 +449,12 @@ class AgentRunner:
                                 channel="thinking",
                                 content=_preview_tool_output(output_text, 6000),
                             )
-            await self._save()
+            # Pure read-only turns are persisted once after their results are recorded
+            # (before the next model call); writes and terminal/text turns persist now.
+            read_only_turn = bool(state.pending) and all(
+                self._read_only(call) for call in state.pending
+            )
+            await self._save(force=not read_only_turn)
 
     def _accept_turn(self, chunk: dict) -> None:
         state = self._state
@@ -391,7 +466,7 @@ class AgentRunner:
         text = chunk.get("content") or ""
         message = {"role": "assistant", "content": text}
         if chunk.get("reasoning_content"):
-            message["reasoning_content"] = chunk["reasoning_content"]
+            self._store_reasoning(message, chunk["reasoning_content"])
         if calls:
             ids = [call.get("id") for call in calls]
             if not all(ids) or len(set(ids)) != len(ids):
@@ -426,6 +501,27 @@ class AgentRunner:
             state.terminal = True
         state.final_text = text
         self.context.messages.append(message)
+
+    def _store_reasoning(self, message: dict, reasoning: str) -> None:
+        """Keep historical reasoning only for routes that require it.
+
+        ``drop`` providers never store it in the conversation, which also keeps
+        context estimates/cache prefixes free of reasoning tokens. ``recent`` routes
+        (DeepSeek thinking with tools) retain only the latest assistant turn.
+        """
+        from app.services.llm.reasoning_policy import requires_reasoning_echo, resolve_policy
+
+        config = self.gateway.for_role(self.config.role).config
+        mode = resolve_policy(getattr(config, "reasoning_history_policy", "auto"))
+        if mode == "auto":
+            mode = "recent" if requires_reasoning_echo(config.provider, config.model) else "drop"
+        if mode == "drop":
+            return
+        if mode == "recent" and self.context is not None:
+            for previous in self.context.messages:
+                if previous.get("role") == "assistant" and "reasoning_content" in previous:
+                    previous.pop("reasoning_content", None)
+        message["reasoning_content"] = reasoning
 
     async def _execute(self, call: dict) -> tuple[ToolExecutionResult, int]:
         fn = call["function"]
@@ -463,12 +559,12 @@ class AgentRunner:
             if not reads:
                 # Persist intent before a side effect. An ambiguous interrupted write must not be retried.
                 state.in_flight_write = group[0]["id"]
-                await self._save()
+                await self._save(force=True)
                 if cancel.is_set():
                     state.in_flight_write = None
                     return
             results = await asyncio.gather(*(self._execute(call) for call in group))
-            for call, (result, duration_ms) in zip(group, results):
+            for call, (result, duration_ms) in zip(group, results, strict=True):
                 await self._record(call, result, duration_ms=duration_ms)
 
     async def _record(self, call: dict, result: ToolExecutionResult, *, duration_ms: int = 0) -> None:
@@ -487,8 +583,8 @@ class AgentRunner:
                 f"{self.config.stall_limit}). Repeating the same arguments again will abort this agent. "
                 f"Change your arguments, fix any validation error above, or call {self._terminal_tool}.]"
             )
-        await self.context.append_tool_result(name, call["id"], content,
-                                              preserve=not self._read_only(call) or artifact is not None or note is not None)
+        preserve = not self._read_only(call) or artifact is not None or note is not None
+        await self.context.append_tool_result(name, call["id"], content, preserve=preserve)
         state.tool_calls += 1
         state.pending.pop(0)
         state.in_flight_write = None
@@ -497,7 +593,22 @@ class AgentRunner:
         if result.terminal and not result.is_error:
             state.terminal = True
             state.final_text = result.content
-        await self._save()
+        if not result.is_error:
+            digest = hashlib.sha256(content.encode("utf-8", "replace")).hexdigest()[:16]
+            new_read = self._read_only(call) and digest not in state.evidence_hashes
+            if artifact is not None or not self._read_only(call) or new_read:
+                state.turn_progressed = True
+            if new_read and digest not in state.evidence_hashes:
+                state.evidence_hashes.append(digest)
+                if len(state.evidence_hashes) > 240:
+                    state.evidence_hashes = state.evidence_hashes[-240:]
+        critical = (
+            preserve
+            or result.terminal
+            or result.is_error
+            or not state.pending
+        )
+        await self._save(force=critical)
         await self._emit(
             "tool_result",
             name,

@@ -3,11 +3,12 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 
-from app.services.llm import LLMService
 from pydantic import BaseModel, ConfigDict, DirectoryPath, Field, field_validator
+
+from app.services.llm import LLMService
 
 from .blackboard import AuditSlice, CandidateFinding, SastSignal
 from .runtime import TaskEventBus
@@ -29,7 +30,7 @@ class AuditPipelineConfig(BaseModel):
     task_dir: Path | None = Field(
         None, description="Optional task-owned directory for retained tool artifacts."
     )
-    audit_profile: Literal["standard", "deep"] = "deep"
+    audit_profile: Literal["standard", "deep"] = "standard"
     engine_mode: Literal["standard", "deep_joern", "deep_codeql"] = "standard"
     role_model_overrides: dict[str, str] = Field(default_factory=dict)
     exclude_patterns: list[str] = Field(default_factory=list)
@@ -51,6 +52,20 @@ class AuditPipelineConfig(BaseModel):
     max_auto_retries: int = Field(1, ge=0, le=3)
     raise_on_error: bool = False
     automatic_resume: bool = False
+    # Cross-task cache scope. Callbacks persist baseline SAST and Architect plans;
+    # keys include project, source fingerprint and all rule/engine options.
+    project_id: str | None = None
+    source_fingerprint: str | None = None
+    streaming_critic: bool = True
+    cache_reader: Callable[[str], Awaitable[dict[str, Any] | None]] | None = None
+    cache_writer: Callable[[str, dict[str, Any]], Awaitable[None]] | None = None
+    # T14/T15: deterministic, non-destructive outline hints in Hunter tasks and
+    # severity ordering of signals (never a hard filter).
+    deterministic_preload: bool = True
+    # A/B flags: Critic triage card, root-cause variant expansion, variant seed context.
+    critic_triage_card: bool = True
+    root_variant_expansion: bool = True
+    variant_seed_context: bool = True
 
     @field_validator("timeout_seconds", mode="before")
     @classmethod

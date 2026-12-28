@@ -293,6 +293,11 @@ export default function CreateTaskDialog({
           description: taskDescription.trim() || undefined,
           engine_mode: isQuick ? "standard" : engineMode,
           ...(isQuick ? {
+            audit_profile: "standard" as const,
+          } : {
+            audit_profile: engineMode === "standard" ? "standard" as const : "deep" as const,
+          }),
+          ...(isQuick ? {
             analysis_mode: "file_scan" as const,
             rule_set_id: selectedRuleSetId || undefined,
             prompt_template_id: selectedPromptTemplateId || undefined,

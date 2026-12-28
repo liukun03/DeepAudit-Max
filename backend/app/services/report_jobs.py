@@ -32,6 +32,7 @@ from app.services.llm.config_profiles import (
     resolve_llm_config,
 )
 from app.services.llm.service import LLMService
+from app.services.report_naming import build_report_filename
 from app.services.report_options import (
     ReportOptions,
     apply_json_report_options,
@@ -232,8 +233,12 @@ async def _render_report(
     project = await db.get(Project, task.project_id)
     project_name = project.name if project else task.project_id
     options = _report_options(job)
-    prefix = "quick-scan" if task.analysis_mode == AnalysisMode.FILE_SCAN else "audit-report"
-    filename = f"{prefix}-{task.id[:8]}-{job.locale}.{job.format}"
+    filename = build_report_filename(
+        subject=project_name,
+        locale=job.locale,
+        extension=job.format,
+        moment=job.created_at or datetime.now(UTC),
+    ).name
     if job.format == "html":
         content = build_html_report(
             task, project_name, findings, locale=job.locale, options=options

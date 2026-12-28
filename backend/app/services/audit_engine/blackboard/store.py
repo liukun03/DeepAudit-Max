@@ -280,7 +280,7 @@ class AuditBlackboard:
             if candidates:
                 sections.append(("Submitted candidates", (
                     f"{f.finding_id} [{f.severity}] {f.cwe_id or f.vulnerability_type} "
-                    f"{f.file_path}:{f.line_start} {f.title[:90]}" for f in candidates
+                    f"{f.file_path}:{f.line_start} {f.title[:90]}" for f in candidates[:30]
                 )))
             result = ""
             for i, (title, entries) in enumerate(sections):

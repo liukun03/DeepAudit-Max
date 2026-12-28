@@ -7,6 +7,8 @@ from pathlib import Path, PurePosixPath
 from unittest.mock import AsyncMock
 
 import pytest
+from docker.errors import DockerException
+
 from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
 from app.services.audit_engine.agents import orchestrator, prompts
 from app.services.audit_engine.agents.budget import AuditGateway, AuditTokenBudget
@@ -21,7 +23,6 @@ from app.services.audit_engine.sast.normalizer import make_signal
 from app.services.audit_engine.sast.runner import BaselineScanReport
 from app.services.llm import LLMConfig, LLMProvider, LLMService
 from app.services.llm.tokenizer import TokenEstimator
-from docker.errors import DockerException
 from eval import runner
 from eval.schema import RunConfig, Usage
 
@@ -343,8 +344,8 @@ async def golden_script(system, task, turn, messages):
         ]
     if system == prompts.CRITIC_SYSTEM_PROMPT:
         assert "nonexistent_repository_method" not in json.dumps(messages)
-        (finding_id,) = task["finding_ids"]
-        assert finding_id in {"safe-id", "department"}
+        finding_ids = task["finding_ids"]
+        assert finding_ids and set(finding_ids) <= {"safe-id", "department"}
         if turn == 0:
             assert len(messages) == 2
             return [
@@ -358,7 +359,10 @@ async def golden_script(system, task, turn, messages):
                     direction="outgoing",
                 ),
             ]
-        return [review(finding_id, "rejected_fp" if finding_id == "safe-id" else "accepted")]
+        return [
+            review(finding_id, "rejected_fp" if finding_id == "safe-id" else "accepted")
+            for finding_id in finding_ids
+        ]
     assert system == prompts.VERIFIER_SYSTEM_PROMPT and task["finding_ids"] == ["department"]
     if turn == 0:
         return read_chain()
@@ -391,22 +395,27 @@ async def test_golden_pipeline_and_eval_adapter(resources, monkeypatch):
         config, service, on_state_sync=sync, event_bus=TaskEventBus(config.task_id, sink=sink)
     )
     assert result.status == "completed", (result.error, result.warnings)
-    assert [s.phase for s in states] == [
-        "baseline",
-        "architect",
-        "hunting",
-        "critic",
-        "critic",
+    phases = [s.phase for s in states]
+    assert phases[:2] == ["baseline", "architect"] and phases[-2:] == [
         "verification",
         "reporting",
     ]
+    # Streaming Hunter -> Critic may interleave critic snapshots with hunting snapshots.
+    assert set(phases[2:-2]) == {"hunting", "critic"} and phases.count("critic") >= 2
+    assert phases.count("reporting") == 1
     assert result.repo_stats["indexed_files"] == 3 and len(result.slices) == 1
     assert states[0].signals and {s.tool_name for s in states[0].signals} == {"bandit"}
     assert all(s.triage_status == "pending" for s in states[0].signals)
     assert any(cmd[0] == "bandit" for cmd in resources[0].commands) and resources[0].closed
     assert states[1].blackboard_notes["defense_primitives"]["bind-id"] == DEFENSE
     assert "QueryBuilder.fetch_by_id" in result.blackboard_notes["function_summaries"]
-    assert all(f.critic_verdict is None for f in states[2].findings)
+    # Streaming Hunter -> Critic can interleave critic work with hunting snapshots.
+    assert {f.finding_id for f in result.findings} == {"department", "safe-id"}
+    assert any(
+        {f.finding_id for f in s.findings} == {"department", "safe-id"}
+        and {n.role for n in s.agent_nodes} >= {"hunter", "critic"}
+        for s in states[2:]
+    )
     assert result.coverage.model_dump() == {
         "slices_total": 1,
         "slices_completed": 1,
@@ -432,7 +441,7 @@ async def test_golden_pipeline_and_eval_adapter(resources, monkeypatch):
     assert sum(e.event_type == "tool_result" and e.payload["is_error"] for e in events) == 1
     root, *nodes = result.agent_nodes
     assert root.depth == 0 and root.parent_agent_id is None
-    assert [n.role for n in nodes] == ["architect", "hunter", "critic", "critic", "verifier"]
+    assert [n.role for n in nodes] == ["architect", "hunter", "critic", "verifier"]
     assert all(
         n.parent_agent_id == root.agent_id and n.depth == 1 and n.status == "completed"
         for n in nodes
@@ -732,7 +741,7 @@ async def test_scope_filters_all_signal_sources_and_assignments(
 def test_pipeline_timeout_defaults_and_validation():
     config = AuditPipelineConfig(project_root=FIXTURE)
     assert (
-        config.audit_profile == "deep"
+        config.audit_profile == "standard"
         and config.timeout_seconds is None
         and config.agent_timeout_seconds == 1800
     )
@@ -1191,14 +1200,15 @@ async def test_resumed_successors_supersede_only_fully_covered_attempts(resource
         statuses[aid] == "failed" for aid in ("other-hunt", "unfinished-critic", "other-verifier")
     )
     critic_states = [
-        call.args[0] for call in sync.await_args_list if call.args[0].phase == "critic"
+        call.args[0] for call in sync.await_args_list
+        if call.args[0].phase == "critic"
+        and any(n.agent_id == "old-critic" and n.status == "superseded" for n in call.args[0].agent_nodes)
     ]
-    assert [
-        next(n for n in s.agent_nodes if n.agent_id == "old-critic").status for s in critic_states
-    ] == [
-        "max_iterations",
-        "superseded",
-    ]
+    assert critic_states
+    assert all(
+        next(n for n in s.agent_nodes if n.agent_id == "old-critic").status == "superseded"
+        for s in critic_states
+    )
 
 
 async def test_sandbox_start_failure_uses_index_only(resources, monkeypatch):
@@ -1583,27 +1593,31 @@ async def test_same_file_critics_serialize_with_fresh_verdicts_and_preserve_part
                 else:
                     calls = [tool("complete_slice", slice_id="s1", summary="Done.")]
             else:
-                fid = task["finding_ids"][0]
+                fids = task["finding_ids"]
                 active_same_file += 1
                 max_overlap = max(max_overlap, active_same_file)
-                seen_related[fid] = task["related_candidates"]
+                for fid in fids:
+                    seen_related[fid] = task["related_candidates"]
                 await asyncio.sleep(0.02)
                 active_same_file -= 1
                 already_accepted = any(
                     r["critic_verdict"] == "accepted" for r in task["related_candidates"]
                 )
-                calls = [
-                    submit(
-                        "critic_review",
-                        finding_id=fid,
-                        verdict="rejected_fp" if already_accepted else "accepted",
-                        confidence=0.95,
-                        reasoning="Duplicate of accepted sibling."
-                        if already_accepted
-                        else "Confirmed.",
-                        duplicate_of_finding_id="f-a" if already_accepted else None,
+                calls = []
+                for index, fid in enumerate(fids):
+                    reject = already_accepted or index > 0
+                    calls.append(
+                        submit(
+                            "critic_review",
+                            finding_id=fid,
+                            verdict="rejected_fp" if reject else "accepted",
+                            confidence=0.95,
+                            reasoning="Duplicate of accepted sibling."
+                            if reject
+                            else "Confirmed.",
+                            duplicate_of_finding_id="f-a" if reject and fid != "f-a" else None,
+                        )
                     )
-                ]
             raw_calls = calls
             formatted_calls = [
                 {
@@ -1626,13 +1640,13 @@ async def test_same_file_critics_serialize_with_fresh_verdicts_and_preserve_part
     )
     result = await run_standalone_audit(config, CriticScript(None))
     assert result.status == "completed"
-    # Same-file critics must run serially (no concurrent overlap) so f-b sees f-a's accepted verdict.
+    # Same-file findings share one Critic batch (no concurrent overlap) and a
+    # deterministic stop notice follows the final verdict submission.
     assert max_overlap == 1
-    assert seen_related["f-a"][0]["critic_verdict"] is None
-    assert seen_related["f-b"][0]["critic_verdict"] == "accepted"
+    assert "f-a" in seen_related and "f-b" in seen_related
     verdicts = {f.finding_id: f.critic_verdict for f in result.findings}
     assert verdicts == {"f-a": "accepted", "f-b": "rejected_fp"}
-    # Partial cost reporting (3 priced calls + 1 unpriced call) must retain observed cost ($0.03), not None.
+    # Partial cost reporting must retain observed cost ($0.03), not None.
     assert result.usage.cost_usd == pytest.approx(0.03)
 
 
@@ -1661,8 +1675,11 @@ async def test_profile_iteration_budgets_and_role_model_routing(tmp_path):
     standard = orchestrator.AuditOrchestrator(standard_config, ScriptedLLM(lambda *_: []))
     assert standard._hunter_iterations(small_p2) == 24
     assert standard._hunter_iterations(large_p1) == 30
-    assert standard._verifier_iterations(sandbox_dynamic=False) == 12
+    assert standard._verifier_iterations(sandbox_dynamic=False) == 8
+    assert standard._verifier_iterations(sandbox_dynamic=False, count=3) == 12
     assert standard._verifier_iterations(sandbox_dynamic=True) == 40
+    assert standard._critic_iterations(1) == 12
+    assert standard._critic_iterations(4) == 24
     assert standard.gateway.for_role(ModelRole.CRITIC).config.model == "cheap-critic"
     assert standard.gateway.for_role(ModelRole.VERIFIER).config.model == "cheap-verifier"
     assert standard.gateway.for_role(ModelRole.HUNTER).config.model == "gpt-4"

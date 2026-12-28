@@ -20,10 +20,10 @@ from .normalizer import deduplicate_signals, normalize_report
 REPORT_BYTES = 64 * 1024 * 1024
 SCAN_TIMEOUT = 120
 SAST_TIMEOUT_MAX = 300
-# The sandbox container is capped at 2 CPUs. Semgrep takes both slots while the
-# other scanners share the same budget, so semgrep always runs alone.
+# The sandbox container is capped at 2 CPUs. SAST runs with one job and a single
+# slot so lightweight scanners (gitleaks, osv-scanner) can use the other slot.
 CPU_SLOTS = 2
-SEMGREP_JOBS = 2
+SEMGREP_JOBS = 1
 SAST_ENGINES = {"semgrep", "opengrep"}
 SKIP_DIRS = EXCLUDE_DIRS | {"fixtures", "testdata", "tests", "test", "__tests__", "spec", "specs"}
 LOCKFILES = {
@@ -390,7 +390,7 @@ class BaselineSastRunner:
                 sast_tool = "semgrep"
 
         async def scan(tool: str):
-            weight = SEMGREP_JOBS if tool in SAST_ENGINES else 1
+            weight = 1
             tool_started = time.monotonic()
             for _ in range(weight):
                 await self._slots.acquire()

@@ -119,6 +119,10 @@ class RunConfig(BaseModel):
     api_key_env: str = Field(default="OPENROUTER_API_KEY", min_length=1)
     timeout: float = Field(default=240, gt=0, allow_inf_nan=False)
     skip_rag: bool = True
+    # A/B toggles for methodology experiments (defaults preserve current engine behavior).
+    critic_triage_card: bool = True
+    root_variant_expansion: bool = True
+    variant_seed_context: bool = True
 
 
 class CaseMetrics(Usage):

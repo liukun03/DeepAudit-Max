@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+
 from app.services.llm.adapters.litellm_adapter import LiteLLMAdapter
 from app.services.llm.factory import LLMFactory
 from app.services.llm.prompt_cache import prompt_cache_manager
@@ -184,7 +185,10 @@ async def test_nonstream_native_protocol(monkeypatch, sdk, provider, base, reaso
             "tag": "test",
             "reasoning": {"exclude": False, "effort": "high"},
         }
-        assert kwargs["messages"][-2]["reasoning"] == "select file"
+        if provider == LLMProvider.OPENROUTER:
+            assert kwargs["messages"][-2]["reasoning"] == "select file"
+        else:
+            assert "reasoning" not in kwargs["messages"][-2]
     assert extra == {"tag": "test", "reasoning": {"exclude": False}}
     assert kwargs["max_tokens"] > 4096
     assert response == {
@@ -280,7 +284,9 @@ def test_cache_breakpoint_stays_on_shared_prefix(monkeypatch):
     claude = LiteLLMAdapter(config(LLMProvider.CLAUDE))
     messages = claude._request_kwargs(request)["messages"]
     assert messages[1]["content"][0]["cache_control"] == {"type": "ephemeral"}
-    assert messages[2:] == HISTORY[2:]
+    assert messages[2]["tool_calls"] == HISTORY[2]["tool_calls"]
+    assert "reasoning_content" not in messages[2] and "reasoning" not in messages[2]
+    assert messages[3:] == HISTORY[3:]
     request.messages.append(LLMMessage("user", "follow up"))
     assert claude._request_kwargs(request)["messages"][:2] == messages[:2]
     assert (

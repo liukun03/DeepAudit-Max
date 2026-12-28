@@ -2,7 +2,7 @@
 
 from typing import Literal, Self
 
-from pydantic import Field, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from ..blackboard import CustomTaintSpec, DefensePrimitive, FunctionSummary, SastSignal
 from ..intelligence.search import workspace_path
@@ -61,8 +61,18 @@ class SignalTriage(ToolArgs):
         )
 
 
-class SummaryInput(FunctionSummary):
-    author_agent_id: str = Field("", description="Assigned from the calling agent.")
+class SummaryInput(ToolArgs):
+    """FunctionSummary payload exposed to Hunters; the author is set server-side."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    symbol_key: NonEmpty
+    file_path: NonEmpty
+    signature: NonEmpty
+    taint_propagation: str = ""
+    sanitizes: list[str] = Field(default_factory=list)
+    sinks_reached: list[str] = Field(default_factory=list)
+    auth_checks: list[str] = Field(default_factory=list)
 
 
 class ReadBlackboardArgs(ToolArgs):
@@ -138,8 +148,9 @@ class BlackboardOpsTool(AuditTool[BlackboardArgs]):
             elif args.action == "record_taint_spec":
                 await self.board.set_taint_spec(args.taint_spec)
             elif args.action == "record_function_summary":
-                summary = args.function_summary.model_copy(
-                    update={"author_agent_id": self.ctx.agent_id}
+                summary = FunctionSummary(
+                    **args.function_summary.model_dump(),
+                    author_agent_id=self.ctx.agent_id,
                 )
                 await self.board.put_function_summary(summary)
             else:

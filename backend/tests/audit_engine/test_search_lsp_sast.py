@@ -7,7 +7,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
+import docker
 import pytest
+from docker.errors import DockerException, ImageNotFound
+
 from app.services.audit_engine.blackboard import AuditBlackboard
 from app.services.audit_engine.blackboard.models import SastSignal
 from app.services.audit_engine.intelligence import (
@@ -37,9 +40,6 @@ from app.services.audit_engine.sast import (
 )
 from app.services.audit_engine.sast.runner import run_sast
 from app.services.audit_engine.tools.source import CodeSearchTool
-from docker.errors import DockerException, ImageNotFound
-
-import docker
 
 GOLDEN = Path(__file__).resolve().parents[2] / "eval/fixtures/golden_v1"
 PYTHON = "py_flask_sqli_chain"
@@ -542,12 +542,15 @@ async def test_optional_tools_offline_database_fallback_and_concurrency():
     active = peak = 0
     calls = []
     semgrep_overlaps = False
+    concurrent_scanners = 0
 
     async def execute(cmd, **kwargs):
-        nonlocal active, peak, semgrep_overlaps
+        nonlocal active, peak, semgrep_overlaps, concurrent_scanners
         calls.append(cmd)
         active += 1
         peak = max(active, peak)
+        if cmd[0] in {"gitleaks", "osv-scanner"} and active > 1:
+            concurrent_scanners += 1
         try:
             await asyncio.sleep(0.001)
             if cmd[0] == "rg":
@@ -564,9 +567,9 @@ async def test_optional_tools_offline_database_fallback_and_concurrency():
                     code=127, stderr="no offline version of the OSV database is available"
                 )
             if cmd[0] == "semgrep":
-                if active > 1:
+                if active > 1 and concurrent_scanners == 0:
                     semgrep_overlaps = True
-                assert "--jobs=2" in cmd
+                assert "--jobs=1" in cmd
                 if "--experimental" in cmd:
                     return execution(code=2, stderr="Unsupported option")
                 return execution('{"results": [], "errors": []}')
@@ -592,7 +595,8 @@ async def test_optional_tools_offline_database_fallback_and_concurrency():
     assert report.workspace_files == 4
     assert report.tool_stats["semgrep"]["signals"] == 0
     assert peak == 2 and len([c for c in calls if c[0] == "semgrep"]) == 2
-    assert not semgrep_overlaps
+    # SAST uses one slot/job while gitleaks/osv may run in the other slot.
+    assert concurrent_scanners > 0 and not semgrep_overlaps
     assert {c[-1] for c in calls if c[0] == "sh"} == {"gosec", "phpstan", "cppcheck", "flawfinder"}
 
 
@@ -918,7 +922,7 @@ async def test_opengrep_engine_flags_and_normalization():
     assert signal.line_start == 3 and signal.line_end == 4
     cmd = next(c for c in calls if c[0] == "opengrep")
     assert cmd[:3] == ["opengrep", "scan", "--enable-interfile"]
-    assert "--metrics=off" not in cmd and "--experimental" not in cmd and "--jobs=2" in cmd
+    assert "--metrics=off" not in cmd and "--experimental" not in cmd and "--jobs=1" in cmd
     assert "--config" in cmd and "/opt/rules/semgrep/go" in cmd
 
 

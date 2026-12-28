@@ -99,6 +99,7 @@ from app.services.report_jobs import (
     create_report_job,
     report_translation_status,
 )
+from app.services.report_naming import build_report_filename, content_disposition
 from app.services.report_options import (
     ReportOptions,
     apply_json_report_options,
@@ -165,7 +166,7 @@ class AgentTaskCreate(BaseModel):
     description: str | None = Field(None, description="任务描述")
     analysis_mode: Literal["agent_audit", "file_scan"] = AnalysisMode.AGENT_AUDIT
     engine_mode: Literal["standard", "deep_joern", "deep_codeql"] = EngineMode.STANDARD
-    audit_profile: Literal["standard", "deep"] | None = AuditProfile.DEEP
+    audit_profile: Literal["standard", "deep"] | None = None
     role_model_overrides: RoleModelOverrides | None = None
     max_concurrency: int = Field(6, ge=1, le=16)
     audit_scope: dict[str, Any] | None = None
@@ -180,11 +181,6 @@ class AgentTaskCreate(BaseModel):
     llm_config_id: str | None = None
     rule_set_id: str | None = None
     prompt_template_id: str | None = None
-
-    @field_validator("audit_profile")
-    @classmethod
-    def default_profile(cls, value):
-        return value or AuditProfile.DEEP
 
 
 class AgentTaskResumeRequest(BaseModel):
@@ -863,6 +859,11 @@ async def create_agent_task(
         if not is_file_scan
         else {}
     )
+    audit_profile = request.audit_profile
+    if "audit_profile" not in request.model_fields_set or audit_profile is None:
+        audit_profile = (
+            AuditProfile.STANDARD if engine_mode == EngineMode.STANDARD else AuditProfile.DEEP
+        )
     task = AgentTask(
         id=str(uuid4()),
         project_id=project.id,
@@ -876,7 +877,7 @@ async def create_agent_task(
         current_phase=AgentTaskPhase.ANALYSIS if is_file_scan else AgentTaskPhase.BASELINE,
         engine_version="v2",
         engine_mode=engine_mode,
-        audit_profile=AuditProfile.STANDARD if is_file_scan else request.audit_profile,
+        audit_profile=AuditProfile.STANDARD if is_file_scan else audit_profile,
         agent_config=(
             {"role_model_overrides": role_model_overrides} if role_model_overrides else None
         ),
@@ -1013,14 +1014,19 @@ async def download_agent_report_job(
     job = await db.get(AgentReportJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="报告任务不存在")
-    await _get_readable_task(db, job.task_id, current_user)
+    task, project = await _get_readable_task(db, job.task_id, current_user)
     if job.status != REPORT_JOB_COMPLETED or not job.content:
         raise HTTPException(status_code=409, detail="报告尚未生成完成")
-    filename = job.filename or f"audit-report-{job.id[:8]}.{job.format}"
+    filename = build_report_filename(
+        subject=project.name or task.name,
+        locale=job.locale,
+        extension=job.format,
+        moment=job.completed_at or job.created_at,
+    ).name
     return Response(
         content=job.content,
         media_type=job.media_type or "application/octet-stream",
-        headers={"Content-Disposition": f'attachment; filename="{quote(filename)}"'},
+        headers={"Content-Disposition": content_disposition(filename)},
     )
 
 
@@ -1906,8 +1912,10 @@ async def generate_audit_report(
         compact=compact,
     )
     task, project = await _get_readable_task(db, task_id, current_user)
-    filename_prefix = (
-        "quick-scan" if task.analysis_mode == AnalysisMode.FILE_SCAN else "audit-report"
+    filename = build_report_filename(
+        subject=project.name,
+        locale=locale,
+        extension=format,
     )
     sev_rank = case(
         (func.lower(AgentFinding.severity) == "critical", 1),
@@ -1935,23 +1943,24 @@ async def generate_audit_report(
         return Response(
             content=html_report.encode("utf-8"),
             media_type="text/html; charset=utf-8",
-            headers={
-                "Content-Disposition": f'attachment; filename="{filename_prefix}-{task.id[:8]}.html"'
-            },
+            headers={"Content-Disposition": filename.content_disposition()},
         )
 
     if format == "json":
         document = apply_json_report_options(
             build_json_report(task, project.name, findings, locale=locale), options
         )
-        if compact:
-            return Response(
-                content=json.dumps(
-                    document, ensure_ascii=False, separators=(",", ":"), default=str
-                ),
-                media_type="application/json",
-            )
-        return document
+        return Response(
+            content=json.dumps(
+                document,
+                ensure_ascii=False,
+                separators=(",", ":") if compact else None,
+                indent=None if compact else 2,
+                default=str,
+            ),
+            media_type="application/json",
+            headers={"Content-Disposition": filename.content_disposition()},
+        )
 
     if format == "pdf":
         from app.services.report_generator import ReportGenerator
@@ -1981,18 +1990,14 @@ async def generate_audit_report(
         return Response(
             content=pdf_bytes,
             media_type="application/pdf",
-            headers={
-                "Content-Disposition": f'attachment; filename="{filename_prefix}-{task.id[:8]}.pdf"'
-            },
+            headers={"Content-Disposition": filename.content_disposition()},
         )
 
     markdown = build_markdown_report(task, project.name, findings, locale=locale, options=options)
     return Response(
         content=markdown.encode("utf-8"),
         media_type="text/markdown; charset=utf-8",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename_prefix}-{task.id[:8]}.md"'
-        },
+        headers={"Content-Disposition": filename.content_disposition()},
     )
 
 

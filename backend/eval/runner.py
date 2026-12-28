@@ -178,6 +178,21 @@ def _parser() -> argparse.ArgumentParser:
         "--output", type=Path, default=Path("eval-report.json"), help="JSON output with sibling .md"
     )
     parser.add_argument("--compare", type=Path, metavar="BASELINE_JSON")
+    parser.add_argument(
+        "--no-critic-triage-card",
+        action="store_true",
+        help="A/B: disable the Critic triage card (control arm).",
+    )
+    parser.add_argument(
+        "--no-root-variant-expansion",
+        action="store_true",
+        help="A/B: disable root-cause sibling variant slices.",
+    )
+    parser.add_argument(
+        "--no-variant-seed-context",
+        action="store_true",
+        help="A/B: omit variant_seeds from variant-expansion Hunter tasks.",
+    )
     return parser
 
 
@@ -192,6 +207,9 @@ async def main(argv: list[str] | None = None) -> int:
             api_key_env=args.api_key_env,
             timeout=args.timeout,
             skip_rag=args.skip_rag or args.engine == "v1",
+            critic_triage_card=not args.no_critic_triage_card,
+            root_variant_expansion=not args.no_root_variant_expansion,
+            variant_seed_context=not args.no_variant_seed_context,
         )
         if args.suite == "golden_v1":
             cases = load_golden_suite(args.external_suite or FIXTURES_DIR)

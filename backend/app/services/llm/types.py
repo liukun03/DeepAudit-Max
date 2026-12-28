@@ -58,6 +58,7 @@ class LLMConfig:
     presence_penalty: float = 0
     custom_headers: dict[str, str] = field(default_factory=dict)
     reasoning_effort: str | None = None
+    reasoning_history_policy: str = "auto"
     llm_first_token_timeout: float | None = None
     llm_stream_timeout: float | None = None
 
@@ -75,8 +76,16 @@ class LLMConfig:
     def __post_init__(self):
         self.base_url = trusted_model_endpoint(self.base_url, provider=self.provider)
         self.custom_headers = parse_custom_headers(self.custom_headers)
+        from .reasoning_policy import resolve_policy
+
+        self.reasoning_history_policy = resolve_policy(self.reasoning_history_policy)
         if self.model:
             validate_model_name(self.model)
+
+    def supports_parallel_tool_calls(self) -> bool:
+        from .factory import NATIVE_ONLY_PROVIDERS
+
+        return self.provider not in NATIVE_ONLY_PROVIDERS
 
 
 @dataclass

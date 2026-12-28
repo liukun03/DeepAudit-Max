@@ -22,13 +22,23 @@ class AuditTokenBudget(TokenBudget):
         # Soft cap active only during a phase (e.g. hunting reserve); not persisted
         # so a resumed run starts from the full configured cap.
         self.phase_cap: int | None = None
+        # Roles whose usage is billed against the reserved share and does not count
+        # toward the transient phase cap (streaming Critic during hunting).
+        self.phase_exempt_roles: set[str] = set()
+
+    def _phase_spent(self) -> int:
+        exempt = self.phase_exempt_roles
+        return sum(
+            call.usage.total_tokens
+            for call in self._calls.values()
+            if not exempt or call.role not in exempt
+        )
 
     def _remaining(self) -> int | None:
         remaining = super()._remaining()
         if self.phase_cap is None:
             return remaining
-        spent = sum(call.usage.total_tokens for call in self._calls.values())
-        phase_remaining = self.phase_cap - spent
+        phase_remaining = self.phase_cap - self._phase_spent()
         return phase_remaining if remaining is None else min(remaining, phase_remaining)
 
     def snapshot(self, agent_id: str | None = None) -> dict:
@@ -57,9 +67,9 @@ class AuditTokenBudget(TokenBudget):
         if not self.in_flight:
             super().check()
 
-    def reserve(self, agent_id, prompt, output_limit):
+    def reserve(self, agent_id, prompt, output_limit, role=None):
         try:
-            reservation = super().reserve(agent_id, prompt, output_limit)
+            reservation = super().reserve(agent_id, prompt, output_limit, role=role)
         except BudgetExhaustedError:
             if self.in_flight:
                 raise _PendingSettlement(self.changed) from None

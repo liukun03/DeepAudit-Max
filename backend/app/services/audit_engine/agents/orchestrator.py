@@ -15,14 +15,22 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import Literal
 
+from docker.errors import DockerException
+
 from app.core.config import settings
 from app.services.llm import LLMService
 from app.services.llm.types import FatalLLMError
 from app.services.log_center import record_sandbox_log
 from app.utils.async_utils import prepare_in_thread
-from docker.errors import DockerException
 
-from ..blackboard import AuditBlackboard, AuditSlice, CustomTaintSpec, HardGateValidator, SastSignal
+from ..blackboard import (
+    AuditBlackboard,
+    AuditSlice,
+    CustomTaintSpec,
+    DefensePrimitive,
+    HardGateValidator,
+    SastSignal,
+)
 from ..blackboard.artifacts import MAX_INLINE_CHARS, MAX_INLINE_LINES
 from ..blackboard.store import blackboard_delta
 from ..intelligence import CodeIndex, CodeIntelligenceService, LSPBridge
@@ -56,6 +64,7 @@ from .budget import AuditGateway, AuditTokenBudget
 from .prompts import (
     ARCHITECT_SYSTEM_PROMPT,
     CRITIC_SYSTEM_PROMPT,
+    CRITIC_SYSTEM_PROMPT_BASE,
     HUNTER_SYSTEM_PROMPTS,
     VERIFIER_SYSTEM_PROMPT,
 )
@@ -148,6 +157,17 @@ class AuditOrchestrator:
         self._hunting_budget_limited = False
         self._review_budget_reserve = self._compute_review_budget_reserve()
         self._owned_role_services: list[LLMService] = []
+        # Streaming Hunter -> Critic (T9): candidates committed during hunting are
+        # reviewed as soon as all Hunters finish, while Critic/Verifier also run on the
+        # final board afterwards only for findings that were not already reviewed.
+        self._streaming_critic_enabled = True
+        self._critic_stream_task: asyncio.Task | None = None
+        self._critic_stream_wakeup = asyncio.Event()
+        self._critic_stream_lock = asyncio.Lock()
+        self._critic_stream_last_commit = 0.0
+        self._root_scan_text: dict[str, str] | None = None
+        self._critic_stream_errors: list[BaseException] = []
+        self._streaming_phase = False
         role_overrides: dict[ModelRole, LLMService] = {}
         for role, service in (role_llm_services or {}).items():
             role_overrides[ModelRole(role)] = service
@@ -169,6 +189,7 @@ class AuditOrchestrator:
         self.phase: Phase = "baseline"
         self.status = "running"
         self.error: str | None = None
+        self._preload_cache: dict[str, dict | None] = {}
         self.warnings: list[str] = []
         self.repo_stats = {}
         self.in_scope_files: set[str] | None = None
@@ -196,11 +217,15 @@ class AuditOrchestrator:
         cap = self.budget.hard_token_cap
         if cap is None or self._review_budget_reserve <= 0:
             self.budget.phase_cap = None
+            self.budget.phase_exempt_roles.clear()
             return
         self.budget.phase_cap = max(0, cap - self._review_budget_reserve)
+        # Review work fired during hunting is paid from the reserved review share.
+        self.budget.phase_exempt_roles = {ModelRole.CRITIC.value, ModelRole.VERIFIER.value}
 
     def _end_hunting_budget(self) -> None:
         self.budget.phase_cap = None
+        self.budget.phase_exempt_roles.clear()
 
     def _mark_budget_exhausted(self, role: ModelRole) -> None:
         if role == ModelRole.HUNTER and self.budget.phase_cap is not None:
@@ -220,16 +245,68 @@ class AuditOrchestrator:
             return 24
         return 30 if self.config.audit_profile == "standard" else 50
 
-    def _verifier_iterations(self, *, sandbox_dynamic: bool) -> int:
-        return 40 if sandbox_dynamic else 12
+    def _verifier_iterations(self, *, sandbox_dynamic: bool, count: int = 1) -> int:
+        if sandbox_dynamic:
+            return 40
+        return max(8, 4 * max(1, count))
 
-    async def _event(self, kind, message, **payload):
+    def _critic_iterations(self, count: int) -> int:
+        return max(12, 6 * max(1, count))
+
+    def _notify_finding_committed(self, finding_id: str) -> None:
+        """Wake the streaming Critic worker when a Hunter commits a candidate."""
+        if self._streaming_phase and self.config.streaming_critic:
+            self._critic_stream_last_commit = monotonic()
+            self._critic_stream_wakeup.set()
+            if self._critic_stream_task is None or self._critic_stream_task.done():
+                self._critic_stream_task = asyncio.create_task(self._stream_critic_worker())
+
+    async def _stream_critic_worker(self) -> None:
+        """Review newly committed candidates while Hunters are still running.
+
+        Each pass calls the regular Critic review over findings whose critic_verdict
+        is still unset. A short quiet window coalesces candidates submitted in the
+        same Hunter turn (or by parallel Hunters) into one Critic batch.
+        """
+        try:
+            while True:
+                await self._critic_stream_wakeup.wait()
+                # Wait until commits have been quiet for a moment, then clear the
+                # wakeup and snapshot all newly committed findings at once.
+                while True:
+                    quiet_for = monotonic() - self._critic_stream_last_commit
+                    if quiet_for >= 0.15:
+                        break
+                    await asyncio.sleep(0.15 - quiet_for)
+                self._critic_stream_wakeup.clear()
+                async with self._critic_stream_lock:
+                    if self.cancel.is_set() or self.budget_limited or self.gateway.fatal_error:
+                        return
+                    await self._review(verify=False, streaming=True)
+                if not self._streaming_phase and not self._critic_stream_wakeup.is_set():
+                    return
+        except asyncio.CancelledError:
+            raise
+        except BaseException as exc:
+            self._critic_stream_errors.append(exc)
+
+    async def _drain_streaming_critics(self) -> None:
+        task, self._critic_stream_task = self._critic_stream_task, None
+        self._critic_stream_wakeup.set()
+        if task is not None and not task.done():
+            await task
+        for error in self._critic_stream_errors:
+            if self.gateway.fatal_error is not None:
+                raise self.gateway.fatal_error
+            raise error
+
+    async def _event(self, kind, message, *, phase: str | None = None, **payload):
         await self.bus.publish(
             RuntimeEvent(
                 task_id=self.config.task_id,
                 agent_id=self.root_node.agent_id,
                 agent_role="orchestrator",
-                phase=self.phase,
+                phase=phase or self.phase,
                 event_type=kind,
                 message=message,
                 payload=payload,
@@ -267,7 +344,8 @@ class AuditOrchestrator:
                     node.checkpoint_state, node.status
                 )
 
-    async def _snapshot(self, board: dict | None = None) -> AuditPipelineResult:
+    async def _snapshot(self, board: dict | None = None, *, phase: str | None = None) -> AuditPipelineResult:
+        phase = phase or self.phase
         board = board.copy() if board is not None else await self.board.to_snapshot()
         slices = list(board.pop("slices").values())
         self._mark_superseded(slices)
@@ -292,7 +370,7 @@ class AuditOrchestrator:
         if self.status == "completed" and coverage.slices_completed:
             score = max(0, 100 - sum(deductions.get(f["severity"].lower(), 3) for f in accepted))
         self.root_node.findings_count = len(accepted)
-        self.root_node.checkpoint_state = {"phase": self.phase, "status": self.status}
+        self.root_node.checkpoint_state = {"phase": phase, "status": self.status}
         if self.status != "running":
             self.root_node.result_summary = self.error or (
                 f"{coverage.slices_completed}/{coverage.slices_total} slices completed, "
@@ -303,7 +381,7 @@ class AuditOrchestrator:
             usage["cost_usd"] = None
         return AuditPipelineResult(
             task_id=self.config.task_id,
-            phase=self.phase,
+            phase=phase,
             status=self.status,
             repo_stats=deepcopy(self.repo_stats),
             blackboard_notes=board,
@@ -325,22 +403,24 @@ class AuditOrchestrator:
             error=self.error,
         )
 
-    async def _sync(self, board: dict | None = None):
+    async def _sync(self, board: dict | None = None, *, phase: str | None = None):
         if self.on_state_sync or self.on_checkpoint:
-            result = await self._snapshot(board)
+            result = await self._snapshot(board, phase=phase)
             if self.on_state_sync:
                 await self.on_state_sync(result)
             return result
 
-    async def _save_orchestrator_checkpoint(self, checkpoint_type: str, checkpoint_name: str):
+    async def _save_orchestrator_checkpoint(
+        self, checkpoint_type: str, checkpoint_name: str, *, phase: str | None = None
+    ):
         async with self.checkpoint_lock:
             board = await self.board.to_snapshot() if self.on_checkpoint else None
-            result = await self._sync(board)
+            result = await self._sync(board, phase=phase)
             if self.on_checkpoint is None:
                 return result
             state = {
                 "version": 2,
-                "phase": self.phase,
+                "phase": phase or self.phase,
                 "status": self.status,
                 "repo_stats": deepcopy(self.repo_stats),
                 "blackboard": board,
@@ -530,7 +610,79 @@ class AuditOrchestrator:
         self.baseline_completed = True
         await self._save_orchestrator_checkpoint("phase", "baseline_complete")
 
+    def _sast_cache_key(self, *, languages: list[str], image: str | None = None) -> str | None:
+        if not self.config.project_id or not self.config.source_fingerprint:
+            return None
+        from ..cache import build_cache_key
+
+        return build_cache_key(
+            "baseline_sast",
+            project_id=self.config.project_id,
+            source_fingerprint=self.config.source_fingerprint,
+            engine_mode=self.config.engine_mode,
+            sast_engine=settings.SAST_ENGINE,
+            sast_interfile=bool(settings.SAST_INTERFILE),
+            sandbox_image=image or getattr(getattr(self.sandbox, "spec", None), "image", None),
+            exclude_patterns=sorted(self.config.exclude_patterns),
+            target_files=sorted(self.config.target_files or []),
+            languages=sorted(languages),
+        )
+
+    def _architect_cache_key(self) -> str | None:
+        if not self.config.project_id or not self.config.source_fingerprint:
+            return None
+        from ..cache import build_cache_key
+
+        return build_cache_key(
+            "architect_plan",
+            project_id=self.config.project_id,
+            source_fingerprint=self.config.source_fingerprint,
+            engine_mode=self.config.engine_mode,
+            audit_profile=self.config.audit_profile,
+            exclude_patterns=sorted(self.config.exclude_patterns),
+            target_files=sorted(self.config.target_files or []),
+            target_vulnerabilities=sorted(self.config.target_vulnerabilities or []),
+        )
+
+    async def _cache_read(self, key: str | None) -> dict | None:
+        if key is None or self.config.cache_reader is None:
+            return None
+        try:
+            return await self.config.cache_reader(key)
+        except Exception:
+            return None
+
+    async def _cache_write(self, key: str | None, value: dict) -> None:
+        if key is None or self.config.cache_writer is None:
+            return
+        try:
+            await self.config.cache_writer(key, value)
+        except Exception:
+            return
+
     async def _baseline_scans(self, languages):
+        sandbox_image = getattr(getattr(self.sandbox, "spec", None), "image", None)
+        cache_key = self._sast_cache_key(languages=languages, image=sandbox_image)
+        cached = await self._cache_read(cache_key)
+        if cached and isinstance(cached.get("signals"), list):
+            from ..blackboard import SastSignal
+
+            try:
+                signals = [SastSignal.model_validate(item) for item in cached["signals"]]
+            except ValueError:
+                signals = None
+            if signals is not None:
+                self.repo_stats["baseline_sast"] = {
+                    **cached.get("stats", {}),
+                    "cache_hit": True,
+                }
+                for signal in signals:
+                    if self.in_scope_files is None or signal.file_path in self.in_scope_files:
+                        await self.board.add_signal(signal)
+                await self._prepare_taint(languages)
+                if self.taint_ready:
+                    await self._ingest_taint(await self.taint_backend.run_taint_analysis(self.sandbox))
+                return
         baseline = await BaselineSastRunner(
             self.sandbox,
             engine=settings.SAST_ENGINE,
@@ -567,6 +719,22 @@ class AuditOrchestrator:
                 await self.board.add_signal(signal)
         for warning in baseline.errors:
             await self._warn(warning)
+        if not baseline.errors:
+            await self._cache_write(
+                cache_key,
+                {
+                    "signals": [s.model_dump() for s in baseline.signals],
+                    "stats": {
+                        "tools_executed": baseline.tools_executed,
+                        "tools_skipped": baseline.tools_skipped,
+                        "errors": baseline.errors,
+                        "duration_ms": baseline.duration_ms,
+                        "workspace_files": baseline.workspace_files,
+                        "languages": baseline.languages,
+                        "tool_stats": baseline.tool_stats,
+                    },
+                },
+            )
         await self._prepare_taint(languages)
         if self.taint_ready:
             await self._ingest_taint(await self.taint_backend.run_taint_analysis(self.sandbox))
@@ -614,6 +782,8 @@ class AuditOrchestrator:
         finding_ids=(),
         iterations=50,
         resume_checkpoint: dict | None = None,
+        stop_check: Callable[[], Awaitable[str | None]] | None = None,
+        phase_override: str | None = None,
     ):
         if self.gateway.fatal_error is not None:
             raise self.gateway.fatal_error
@@ -674,6 +844,9 @@ class AuditOrchestrator:
             taint_backend_ready=self.taint_ready,
             event_bus=self.bus,
             in_scope_files=self.in_scope_files,
+            on_finding_committed=(
+                self._notify_finding_committed if role == ModelRole.HUNTER else None
+            ),
         )
         context = ContextManager(
             system_prompt,
@@ -681,6 +854,7 @@ class AuditOrchestrator:
             max_context_tokens=128_000,
             max_inline_chars=MAX_INLINE_CHARS,
             max_inline_lines=MAX_INLINE_LINES,
+            recent_turns=3 if role in {ModelRole.CRITIC, ModelRole.VERIFIER} else 4,
         )
         tools = assignment_tools(
             ctx, slice_, list(finding_ids), self.config.verification_level == "sandbox", context
@@ -814,8 +988,9 @@ class AuditOrchestrator:
             tools,
             context=context,
             cancel_event=self.cancel,
-            phase=self.phase,
+            phase=phase_override or self.phase,
             on_checkpoint=save,
+            stop_check=stop_check,
         )
 
         async def execute(checkpoint, *, manual_resume=False):
@@ -1004,13 +1179,46 @@ class AuditOrchestrator:
         }
         if self.config.target_vulnerabilities:
             task["target_vulnerabilities"] = self.config.target_vulnerabilities
-        if not any(n.role == "architect" and n.status == "completed" for n in self.nodes.values()):
+        plan_cache_key = self._architect_cache_key()
+        cached_plan = (
+            await self._cache_read(plan_cache_key)
+            if not any(n.role == "architect" and n.status == "completed" for n in self.nodes.values())
+            else None
+        )
+        reused = False
+        if cached_plan and isinstance(cached_plan.get("slices"), list):
+            try:
+                slices = [
+                    AuditSlice.model_validate(item)
+                    for item in cached_plan["slices"]
+                    if item.get("target_files")
+                ]
+                entries = [
+                    str(item) for item in cached_plan.get("entry_points", []) if str(item).strip()
+                ]
+                defenses = [
+                    DefensePrimitive.model_validate(item)
+                    for item in cached_plan.get("defense_primitives", [])
+                ]
+            except (ValueError, TypeError, AttributeError):
+                reused = False
+            else:
+                reused = bool(slices)
+                if reused:
+                    for defense in defenses:
+                        await self.board.add_defense_primitive(defense)
+                    for entry in entries:
+                        await self.board.add_entry_point(entry)
+                    for item in slices:
+                        await self.board.add_slice(item)
+                    self.repo_stats["architect_cache_hit"] = True
+        if not any(n.role == "architect" and n.status == "completed" for n in self.nodes.values()) and not reused:
             await self._agent(
                 ModelRole.ARCHITECT,
                 "Architect",
                 ARCHITECT_SYSTEM_PROMPT,
                 task,
-                iterations=30,
+                iterations=24,
                 resume_checkpoint=architect,
             )
         snapshot = await self.board.to_snapshot()
@@ -1043,6 +1251,15 @@ class AuditOrchestrator:
         self.board.artifacts = artifacts
         # The deterministic planner also produces a usable plan when an Architect falls back.
         self.architect_completed = not self.budget_limited and not self.cancel.is_set()
+        if self.architect_completed and not reused and snapshot["slices"]:
+            await self._cache_write(
+                plan_cache_key,
+                {
+                    "slices": list(snapshot["slices"].values()),
+                    "entry_points": list(snapshot.get("entry_points", [])),
+                    "defense_primitives": list(snapshot.get("defense_primitives", {}).values()),
+                },
+            )
         await self._save_orchestrator_checkpoint("phase", "architect_complete")
 
     async def _pool(self, items: Iterable, work: Callable[..., Awaitable[None]]):
@@ -1070,8 +1287,37 @@ class AuditOrchestrator:
                 raise self.gateway.fatal_error from None
             raise
 
+    @staticmethod
+    def _signal_summary(signal: dict) -> dict:
+        """Compact scanner signal for assignment packets; full text stays in the blackboard."""
+        snippet_lines = (signal.get("snippet") or "").strip().splitlines()
+        snippet = "\n".join(snippet_lines[:3])
+        if len(snippet) > 300:
+            snippet = snippet[:300] + "…"
+        message = (signal.get("message") or "").strip()
+        if len(message) > 280:
+            message = message[:280] + "…"
+        return {
+            "signal_id": signal["signal_id"],
+            "tool_name": signal["tool_name"],
+            "rule_id": signal["rule_id"],
+            "cwe_id": signal.get("cwe_id"),
+            "severity": signal["severity"],
+            "file_path": signal["file_path"],
+            "line_start": signal["line_start"],
+            "line_end": signal["line_end"],
+            "message": message,
+            "snippet": snippet,
+            "triage_status": signal.get("triage_status", "pending"),
+        }
+
+    PACKET_TARGET_CHARS = 8_000
+
     async def _packet(self, items):
         """Keep large assignments accessible through the existing paginated artifact tool."""
+        rendered = json.dumps(items, ensure_ascii=False, separators=(",", ":"))
+        if len(rendered) <= self.PACKET_TARGET_CHARS:
+            return items
         saved = await self.board.artifacts.store_output(
             json.dumps(items, ensure_ascii=False, indent=2)
         )
@@ -1083,13 +1329,55 @@ class AuditOrchestrator:
             }
         return items
 
+    async def _preload_hints(self, slice_: AuditSlice) -> dict:
+        """Bounded deterministic outline hints from the local index (T14)."""
+        files = sorted(slice_.target_files)[:3]
+        if not files:
+            return {}
+
+        def read_outlines(index: CodeIndex) -> dict[str, list[str]]:
+            hints: dict[str, list[str]] = {}
+            for path in files:
+                try:
+                    symbols = index.get_file_outline(path)[:12]
+                except Exception:
+                    continue
+                hints[path] = [
+                    f"{s.name}:{s.line_start}{'*' if s.kind == 'route' else ''}"
+                    for s in symbols
+                ]
+            return hints
+
+        try:
+            outlines = await self.index.read_in_thread(read_outlines)
+        except Exception:
+            return {}
+        return {"outlines": outlines} if outlines else {}
+
     async def _hunters(self):
         snapshot = await self.board.to_snapshot()
+        severity_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+        completed = 0
+        checkpoint_lock = asyncio.Lock()
+        queue: asyncio.Queue[tuple[str, AuditSlice]] = asyncio.Queue()
+        condition = asyncio.Condition()
+        in_flight = 0
+        expansion_lock = asyncio.Lock()
+        expanded_signature: str | None = None
+        scheduled: set[str] = set()
 
         async def hunt(item):
             parent, slice_ = item
             digest = await self.board.render_prompt_digest(relevant_files=slice_.target_files)
-            signals = [snapshot["signals"][s] for s in slice_.signal_ids]
+            ordered = sorted(
+                (
+                    snapshot["signals"][s]
+                    for s in slice_.signal_ids
+                    if s in snapshot["signals"]
+                ),
+                key=lambda s: (severity_rank.get(s["severity"].lower(), 5), s["file_path"], s["line_start"]),
+            )
+            signals = [self._signal_summary(signal) for signal in ordered]
             task = {
                 "blackboard_digest": digest,
                 "slice": slice_.model_dump(
@@ -1097,7 +1385,18 @@ class AuditOrchestrator:
                 ),
                 "entry_points": await self._packet(slice_.entry_points),
                 "signals": await self._packet(signals),
+                "signal_priority": "Ordered by severity; assess every listed signal (no hard filtering).",
             }
+            if self.config.deterministic_preload:
+                hints = await self._preload_hints(slice_)
+                if hints:
+                    task["code_hints"] = hints
+            if (
+                self.config.variant_seed_context
+                and slice_.slice_type == "variant_expansion"
+                and slice_.variant_context
+            ):
+                task["variant_seeds"] = [slice_.variant_context]
             if self.config.target_vulnerabilities:
                 task["target_vulnerabilities"] = self.config.target_vulnerabilities
             await self._agent(
@@ -1111,40 +1410,262 @@ class AuditOrchestrator:
                 resume_checkpoint=self.slice_checkpoints.get(slice_.slice_id),
             )
 
-        async def hunt_group(assignments):
-            completed = 0
+        async def expand_variants():
+            nonlocal in_flight, expanded_signature
+            async with expansion_lock:
+                current = await self.board.to_snapshot()
+                seeds = [
+                    (
+                        "finding",
+                        fid,
+                        f.get("severity"),
+                        f.get("symbol_name"),
+                        f.get("file_path"),
+                        f.get("hard_gate_passed"),
+                        f.get("critic_verdict"),
+                    )
+                    for fid, f in sorted(current["findings"].items())
+                    if f.get("hard_gate_passed") and f.get("critic_verdict") != "rejected_fp"
+                ]
+                seeds += [
+                    (
+                        "rule",
+                        note.get("author_agent_id"),
+                        note.get("note_key"),
+                        tuple(sorted((note.get("payload") or {}).get("signal_ids", []))),
+                    )
+                    for note in current["custom_rules"]
+                ]
+                signature = json.dumps(seeds, sort_keys=True, default=str)
+                if signature == expanded_signature:
+                    return
+                expanded_signature = signature
+                references = await self._finding_references(current)
+                root_references = (
+                    await self._root_variant_references(current)
+                    if self.config.root_variant_expansion
+                    else None
+                )
+                variants = await asyncio.to_thread(
+                    self.slicer.variants,
+                    current,
+                    self.slices,
+                    references=references,
+                    references_by_root=root_references,
+                )
+                added = 0
+                for parent, item in variants:
+                    if item.slice_id in scheduled:
+                        continue
+                    scheduled.add(item.slice_id)
+                    await self.board.add_slice(item)
+                    if item.status == "pending":
+                        if all(s.slice_id != item.slice_id for s in self.slices):
+                            self.slices.append(item)
+                        queue.put_nowait((parent, item))
+                        in_flight += 1
+                        added += 1
+                if added:
+                    async with condition:
+                        condition.notify_all()
 
-            async def hunt_and_save(item):
-                nonlocal completed
+        async def after_slice(item, *, final: bool):
+            nonlocal completed
+            async with checkpoint_lock:
+                completed += 1
+                if (
+                    not self.on_checkpoint
+                    or item[1].status != "completed"
+                    or len(self.warnings) != self._checkpoint_warning_count
+                    or final
+                    or completed == 1
+                    or completed % _FULL_SLICE_INTERVAL == 0
+                ):
+                    await self._save_orchestrator_checkpoint(
+                        "slice", f"slice:{item[1].slice_id}"
+                    )
+                else:
+                    await self._save_slice_state(item[1])
+
+        async def worker():
+            nonlocal in_flight
+            while True:
+                async with condition:
+                    while queue.empty():
+                        if (
+                            self.cancel.is_set()
+                            or self.budget_limited
+                            or self._hunting_budget_limited
+                            or self.gateway.fatal_error is not None
+                            or in_flight == 0
+                        ):
+                            return
+                        await condition.wait()
+                    item = queue.get_nowait()
                 try:
                     await hunt(item)
+                    await expand_variants()
                 finally:
-                    completed += 1
-                    if (
-                        not self.on_checkpoint
-                        or item[1].status != "completed"
-                        or len(self.warnings) != self._checkpoint_warning_count
-                        or completed in (1, len(assignments))
-                        or completed % _FULL_SLICE_INTERVAL == 0
-                    ):
-                        await self._save_orchestrator_checkpoint(
-                            "slice", f"slice:{item[1].slice_id}"
-                        )
-                    else:
-                        await self._save_slice_state(item[1])
+                    async with condition:
+                        in_flight -= 1
+                        final = in_flight == 0 and queue.empty()
+                        condition.notify_all()
+                    await after_slice(item, final=final)
 
-            await self._pool(assignments, hunt_and_save)
+        async def admit(assignments):
+            nonlocal in_flight
+            for item in assignments:
+                if item[1].slice_id in scheduled:
+                    continue
+                scheduled.add(item[1].slice_id)
+                queue.put_nowait(item)
+                in_flight += 1
 
-        await hunt_group([("orchestrator", s) for s in self.slices if s.status == "pending"])
-        if self._hunting_budget_limited:
-            return
-        snapshot = await self.board.to_snapshot()
-        variants = await asyncio.to_thread(self.slicer.variants, snapshot, self.slices)
-        for _, item in variants:
-            await self.board.add_slice(item)
-        await hunt_group([(p, s) for p, s in variants if s.status == "pending"])
+        self._streaming_phase = True
+        try:
+            await admit([("orchestrator", s) for s in self.slices if s.status == "pending"])
+            if in_flight == 0:
+                # A resumed/complete plan may still carry existing findings/rules to expand.
+                await expand_variants()
+            workers = max(1, min(self.config.max_concurrency, in_flight or 1))
+            try:
+                async with asyncio.TaskGroup() as group:
+                    for _ in range(workers):
+                        group.create_task(worker())
+            except ExceptionGroup:
+                if self.gateway.fatal_error is not None:
+                    raise self.gateway.fatal_error from None
+                raise
+        finally:
+            self._streaming_phase = False
+            await self._drain_streaming_critics()
 
-    async def _review(self, *, verify: bool):
+    async def _finding_references(self, snapshot: dict) -> dict[str, list[str]]:
+        """Resolve callers of finding symbols from the local index off the event loop."""
+        symbols = sorted(
+            {
+                (f.get("symbol_name") or "").strip()
+                for f in snapshot.get("findings", {}).values()
+                if f.get("hard_gate_passed")
+                and f.get("critic_verdict") != "rejected_fp"
+                and (f.get("severity") or "").lower() in {"critical", "high", "medium"}
+                and (f.get("symbol_name") or "").strip()
+            }
+        )
+        if not symbols:
+            return {}
+
+        def lookup(index: CodeIndex) -> dict[str, list[str]]:
+            return {
+                symbol: sorted(
+                    {
+                        edge.caller_file
+                        for edge in index.find_references(symbol, limit=120)
+                        if edge.caller_file and not TEST_PATH.search(edge.caller_file)
+                    }
+                )
+                for symbol in symbols
+            }
+
+        return await self.index.read_in_thread(lookup)
+
+    # Dangerous-operation tokens matched against source for root-cause siblings (T16).
+    _ROOT_TOKENS = {
+        "sql": ("execute(", "executemany(", "raw(", "cursor.", "query("),
+        "exec": (
+            "subprocess", "os.system", "popen", "exec(", "eval(", "spawn", "command(",
+            "render_template_string", "Function(",
+        ),
+        "deser": ("pickle.loads", "yaml.load", "unserialize", "readObject", "from_yaml"),
+        "file": ("open(", "send_file", "readFile", "file_get_contents", "path.join"),
+        "ssrf": ("requests.get", "fetch(", "urlopen", "http.get", "axios"),
+        "xss": ("innerHTML", "dangerouslySetInnerHTML", "v-html", "render_template_string"),
+    }
+    _ROOT_SCAN_FILE_CAP = 4000
+
+    @classmethod
+    def _root_family(cls, finding: dict) -> str | None:
+        cwe = (finding.get("cwe_id") or "").casefold()
+        kind = (finding.get("vulnerability_type") or "").casefold()
+        for family, pattern in (
+            ("sql", "sql"),
+            ("exec", "command"),
+            ("exec", "code"),
+            ("exec", "eval"),
+            ("deser", "deser"),
+            ("ssrf", "ssrf"),
+            ("file", "traversal"),
+            ("file", "path"),
+            ("xss", "xss"),
+            ("xss", "script"),
+        ):
+            if pattern in kind:
+                return family
+        for family, pattern in (
+            ("sql", "cwe-89"),
+            ("exec", "cwe-78"),
+            ("exec", "cwe-94"),
+            ("exec", "cwe-95"),
+            ("deser", "cwe-502"),
+            ("ssrf", "cwe-918"),
+            ("file", "cwe-22"),
+            ("xss", "cwe-79"),
+        ):
+            if pattern in cwe:
+                return family
+        return None
+
+    async def _root_variant_references(self, snapshot: dict) -> dict[str, list[str]]:
+        """Find files sharing a finding's dangerous operation family and CWE/tokens.
+
+        Scans indexed source text for the family's dangerous-operation tokens (bounded
+        file count and tokens), so sibling helper names are found, not only the exact
+        sink symbol. Results are scoped by family and bounded per finding.
+        """
+        findings = {
+            fid: f
+            for fid, f in snapshot.get("findings", {}).items()
+            if f.get("hard_gate_passed")
+            and f.get("critic_verdict") != "rejected_fp"
+            and (f.get("severity") or "").lower() in {"critical", "high", "medium"}
+        }
+        if not findings:
+            return {}
+        terms: dict[str, list[str]] = {}
+        for fid, finding in findings.items():
+            family = self._root_family(finding)
+            tokens = list(self._ROOT_TOKENS.get(family, ())) if family else []
+            symbol = (finding.get("symbol_name") or "").strip()
+            if symbol:
+                tokens.append(symbol)
+            if tokens:
+                terms[fid] = tokens[:8]
+        if not terms:
+            return {}
+
+        def lookup(index: CodeIndex) -> dict[str, list[str]]:
+            if self._root_scan_text is None:
+                texts: dict[str, str] = {}
+                for path in sorted(index.file_paths())[: self._ROOT_SCAN_FILE_CAP]:
+                    if TEST_PATH.search(path):
+                        continue
+                    data = index._content(index.repo_root / path)
+                    if data:
+                        texts[path] = data.decode("utf-8", "replace")
+                self._root_scan_text = texts
+            found: dict[str, list[str]] = {fid: [] for fid in terms}
+            for path, text in self._root_scan_text.items():
+                for fid, tokens in terms.items():
+                    if any(token in text for token in tokens):
+                        found[fid].append(path)
+            return {fid: sorted(hits) for fid, hits in found.items()}
+
+        try:
+            return await self.index.read_in_thread(lookup)
+        except Exception:
+            return {}
+
+    async def _review(self, *, verify: bool, streaming: bool = False):
         if verify and not self.config.enable_verifier:
             return
         snapshot = await self.board.to_snapshot()
@@ -1152,7 +1673,6 @@ class AuditOrchestrator:
             (f for f in snapshot["findings"].values() if f["hard_gate_passed"]),
             key=lambda f: f["finding_id"],
         )
-        size = 1
         if verify:
             findings = [
                 f
@@ -1162,6 +1682,7 @@ class AuditOrchestrator:
             ]
         else:
             findings = [f for f in findings if f["critic_verdict"] is None]
+        size = 4
         candidate_tests = {}
         if verify and findings:
             tests = [
@@ -1171,6 +1692,31 @@ class AuditOrchestrator:
                 path: _candidate_test_files(path, tests)
                 for path in {f["file_path"] for f in findings}
             }
+
+        async def unfinished(role: str, ids: list[str]) -> list[str]:
+            snapshot = await self.board.to_snapshot()
+            findings_by_id = snapshot["findings"]
+            missing = []
+            for fid in ids:
+                record = findings_by_id.get(fid) or {}
+                if role == "critic":
+                    done = record.get("critic_verdict") is not None
+                else:
+                    done = record.get("verification_status") in {"confirmed", "inconclusive"}
+                if not done:
+                    missing.append(fid)
+            return missing
+
+        def stop_check(role: str, ids: list[str]):
+            async def check() -> str | None:
+                missing = await unfinished(role, ids)
+                if not missing:
+                    return "All assigned findings already have submissions."
+                if len(missing) < len(ids):
+                    return f"Outstanding finding IDs: {', '.join(missing)}."
+                return None
+
+            return check
 
         async def review(batch):
             ids = [f["finding_id"] for f in batch]
@@ -1193,17 +1739,27 @@ class AuditOrchestrator:
                 sandbox_dynamic = (
                     self.sandbox is not None and self.config.verification_level == "sandbox"
                 )
-                task["candidate_test_files"] = candidate_tests[batch[0]["file_path"]]
+                batch_tests = sorted(
+                    {
+                        path
+                        for item in batch
+                        for path in candidate_tests.get(item["file_path"], ())
+                    }
+                )
+                task["candidate_test_files"] = batch_tests
                 task["sandbox_available"] = sandbox_dynamic
                 task["sandbox_tests_available"] = sandbox_dynamic
                 await self._agent(
                     ModelRole.VERIFIER,
-                    "Verify " + ids[0],
+                    "Verify " + ", ".join(ids),
                     VERIFIER_SYSTEM_PROMPT,
                     task,
                     finding_ids=ids,
-                    iterations=self._verifier_iterations(sandbox_dynamic=sandbox_dynamic),
+                    iterations=self._verifier_iterations(
+                        sandbox_dynamic=sandbox_dynamic, count=len(ids)
+                    ),
                     resume_checkpoint=checkpoint,
+                    stop_check=stop_check("verifier", ids),
                 )
             else:
                 live_board = await self.board.to_snapshot()
@@ -1231,14 +1787,21 @@ class AuditOrchestrator:
                         if f["finding_id"] not in ids
                     ]
                 )
+                critic_prompt = (
+                    CRITIC_SYSTEM_PROMPT
+                    if self.config.critic_triage_card
+                    else CRITIC_SYSTEM_PROMPT_BASE
+                )
                 await self._agent(
                     ModelRole.CRITIC,
                     "Review " + ", ".join(ids),
-                    CRITIC_SYSTEM_PROMPT,
+                    critic_prompt,
                     task,
                     finding_ids=ids,
-                    iterations=max(30, 15 * len(ids)),
+                    iterations=self._critic_iterations(len(ids)),
                     resume_checkpoint=checkpoint,
+                    stop_check=stop_check("critic", ids),
+                    phase_override="critic" if streaming else None,
                 )
 
         async def review_and_save(batch):
@@ -1246,16 +1809,26 @@ class AuditOrchestrator:
                 await review(batch)
             finally:
                 await self._save_orchestrator_checkpoint(
-                    "review", "verify_finding" if verify else "critic_batch"
+                    "review",
+                    "verify_finding" if verify else "critic_batch",
+                    phase="critic" if streaming else None,
                 )
 
         if verify:
+            # Static verification is batched; dynamic sandbox verification stays single
+            # so each finding keeps its own sandbox evidence and terminal submission.
+            sandbox_dynamic = self.sandbox is not None and self.config.verification_level == "sandbox"
+            batch_size = 1 if sandbox_dynamic else 4
             await self._pool(
-                (findings[i : i + size] for i in range(0, len(findings), size)), review_and_save
+                (
+                    findings[i : i + batch_size]
+                    for i in range(0, len(findings), batch_size)
+                ),
+                review_and_save,
             )
         else:
-            # Serialize same-file Critic reviews so concurrent Critics never mutually reject duplicates,
-            # while keeping distinct files fully parallel across max_concurrency workers.
+            # Same-file findings share one Critic batch (ordered review within the batch),
+            # while distinct files run in parallel across max_concurrency workers.
             pending_by_file = defaultdict(list)
             for finding in findings:
                 pending_by_file[finding["file_path"]].append(finding)
@@ -1291,6 +1864,10 @@ class AuditOrchestrator:
                     self._end_hunting_budget()
             else:
                 await self._review(verify=phase == "verification")
+                if phase == "critic" and self.on_state_sync:
+                    # Streaming Critics may already have reviewed every candidate during
+                    # hunting, so emit the phase snapshot even when no review ran here.
+                    await self._sync()
             if self.on_checkpoint and phase in {"hunting", "critic", "verification"}:
                 await self._save_orchestrator_checkpoint("phase", f"{phase}_complete")
         self.status = (

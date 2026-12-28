@@ -322,8 +322,17 @@ class RiskWeightedSlicer:
         self,
         snapshot: dict,
         initial: list[AuditSlice],
+        *,
+        references: dict[str, list[str]] | None = None,
+        references_by_root: dict[str, list[str]] | None = None,
     ) -> list[tuple[str, AuditSlice]]:
-        """Attribute new matches to their discovering hunter and account for both budgets."""
+        """Attribute new matches to their discovering hunter and account for both budgets.
+
+        ``references`` maps symbol names to caller files (T16 call-site expansion).
+        ``references_by_root`` optionally maps finding IDs to files matching a broader
+        root-cause signature (same CWE family and dangerous operation tokens) so variant
+        hunts also cover sibling helper names, not only the exact sink symbol.
+        """
         covered = {path for item in initial for path in item.target_files}
         author_files: dict[str, set[str]] = defaultdict(set)
         for item in initial:
@@ -384,4 +393,191 @@ class RiskWeightedSlicer:
                     )
                 )
                 available -= 1
+        if references and available > 0:
+            result.extend(
+                self._finding_variants(
+                    references,
+                    snapshot,
+                    initial,
+                    existing=existing,
+                    reserved_files=reserved_files,
+                    available=available,
+                )
+            )
+        if references_by_root and available > 0:
+            consumed = {item.slice_id for _, item in result}
+            result.extend(
+                self._root_variants(
+                    references_by_root,
+                    snapshot,
+                    initial,
+                    existing=existing,
+                    reserved_files=reserved_files,
+                    available=available,
+                    consumed=consumed,
+                )
+            )
         return result
+
+    def _finding_variants(
+        self,
+        references: dict[str, list[str]],
+        snapshot: dict,
+        initial: list[AuditSlice],
+        *,
+        existing: dict[str, AuditSlice],
+        reserved_files: set[str],
+        available: int,
+    ) -> list[tuple[str, AuditSlice]]:
+        """Expand confirmed dangerous sinks to other call sites of the same symbol.
+
+        The expansion is deterministic and bounded by MAX_VARIANT_SLICES. It proposes
+        files outside the initial slices whose source references the symbol of a
+        high/medium finding, with a compact variant_context seed for the Hunter.
+        """
+        covered = {path for item in initial for path in item.target_files}
+        findings = self._variant_findings(snapshot)
+        reserved = set(reserved_files) | covered
+        result: list[tuple[str, AuditSlice]] = []
+        for symbol in sorted(self._finding_symbols(findings)):
+            if available <= 0:
+                break
+            files = sorted(
+                {
+                    path
+                    for path in references.get(symbol, [])
+                    if path and path not in reserved and not TEST_PATH.search(path)
+                }
+            )
+            seed = self._seed_for_symbol(snapshot, findings, symbol)
+            for chunk in _chunks(files, {}):
+                if available <= 0:
+                    break
+                chunk = [path for path in chunk if path not in reserved]
+                if not chunk:
+                    continue
+                reserved.update(chunk)
+                key = _key("finding-variant", symbol, *chunk)
+                if key in existing:
+                    result.append(("orchestrator", existing[key]))
+                    continue
+                result.append(
+                    (
+                        "orchestrator",
+                        AuditSlice(
+                            slice_id=key,
+                            slice_type="variant_expansion",
+                            title=f"Call sites like {symbol}",
+                            priority="P1",
+                            target_files=chunk,
+                            signal_ids=[],
+                            status="pending",
+                            variant_context=seed,
+                        ),
+                    )
+                )
+                available -= 1
+        return result
+
+    def _root_variants(
+        self,
+        references_by_root: dict[str, list[str]],
+        snapshot: dict,
+        initial: list[AuditSlice],
+        *,
+        existing: dict[str, AuditSlice],
+        reserved_files: set[str],
+        available: int,
+        consumed: set[str],
+    ) -> list[tuple[str, AuditSlice]]:
+        """Generate variant slices for sibling symbols matching a finding's root cause.
+
+        ``references_by_root`` is keyed by finding id and lists files that contain the
+        same dangerous operation family (from the local index token search). Files
+        already covered by the symbol-call-site pass or initial slices are skipped.
+        """
+        covered = {path for item in initial for path in item.target_files}
+        reserved = set(reserved_files) | covered
+        findings = {f["finding_id"]: f for f in self._variant_findings(snapshot)}
+        result: list[tuple[str, AuditSlice]] = []
+        for finding_id in sorted(references_by_root):
+            finding = findings.get(finding_id)
+            if finding is None or available <= 0:
+                continue
+            files = sorted(
+                {
+                    path
+                    for path in references_by_root.get(finding_id, [])
+                    if path and path not in reserved and not TEST_PATH.search(path)
+                }
+            )
+            seed = self._seed_for_finding(finding)
+            for chunk in _chunks(files, {}):
+                if available <= 0:
+                    break
+                chunk = [path for path in chunk if path not in reserved]
+                if not chunk:
+                    continue
+                reserved.update(chunk)
+                key = _key("root-variant", finding_id, *chunk)
+                if key in existing:
+                    result.append(("orchestrator", existing[key]))
+                    continue
+                result.append(
+                    (
+                        "orchestrator",
+                        AuditSlice(
+                            slice_id=key,
+                            slice_type="variant_expansion",
+                            title=f"Variants of {finding.get('vulnerability_type') or finding_id}",
+                            priority="P1",
+                            target_files=chunk,
+                            signal_ids=[],
+                            status="pending",
+                            variant_context=seed,
+                        ),
+                    )
+                )
+                available -= 1
+        return result
+
+    @staticmethod
+    def _variant_findings(snapshot: dict) -> list[dict]:
+        return [
+            f
+            for f in snapshot.get("findings", {}).values()
+            if f.get("hard_gate_passed")
+            and f.get("critic_verdict") != "rejected_fp"
+            and (f.get("severity") or "").lower() in {"critical", "high", "medium"}
+        ]
+
+    @staticmethod
+    def _finding_symbols(findings: list[dict]) -> set[str]:
+        return {
+            (finding.get("symbol_name") or "").strip()
+            for finding in findings
+            if (finding.get("symbol_name") or "").strip()
+        }
+
+    @staticmethod
+    def _seed_for_finding(finding: dict) -> dict:
+        sink = (finding.get("evidence_chain") or [{}])[-1]
+        return {
+            "finding_id": finding.get("finding_id"),
+            "vulnerability_type": finding.get("vulnerability_type"),
+            "cwe_id": finding.get("cwe_id"),
+            "severity": finding.get("severity"),
+            "symbol_name": finding.get("symbol_name"),
+            "sink_file": finding.get("file_path") or sink.get("file_path"),
+            "sink_line": finding.get("line_start") or sink.get("line_start"),
+            "sink_snippet": (sink.get("code_snippet") or "")[:240],
+            "root_cause": finding.get("summary")
+            or finding.get("title")
+            or "same root cause as the recorded finding",
+        }
+
+    def _seed_for_symbol(self, snapshot: dict, findings: list[dict], symbol: str) -> dict | None:
+        for finding in findings:
+            if (finding.get("symbol_name") or "").strip() == symbol:
+                return self._seed_for_finding(finding)
+        return None

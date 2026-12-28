@@ -4,7 +4,7 @@ import asyncio
 import re
 from typing import Any, Literal
 
-from pydantic import ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator
 
 from ..blackboard import (
     AuditSlice,
@@ -27,11 +27,25 @@ class ArchitecturePlan(ToolArgs):
     summary: NonEmpty
 
 
-class FindingInput(CandidateFinding):
-    model_config = ConfigDict(extra="forbid")
+class FindingInput(BaseModel):
+    """Candidate fields a Hunter may originate. Review, gate and verification
+    fields live on the server-side CandidateFinding record only."""
+
+    model_config = ConfigDict(extra="ignore")
     finding_id: NonEmpty
-    author_agent_id: str = Field("", description="Assigned from the calling agent.")
+    slice_id: str | None = None
+    signal_id: str | None = None
+    title: NonEmpty
+    vulnerability_type: NonEmpty
+    cwe_id: str | None = None
+    severity: NonEmpty
+    file_path: str | None = None
+    line_start: int | None = None
+    line_end: int | None = None
+    symbol_name: str | None = None
+    summary: str = ""
     evidence_chain: list[EvidenceStep] = Field(min_length=1)
+    attack_preconditions: str | list[str] = Field(default_factory=list)
 
     @field_validator("evidence_chain")
     @classmethod
@@ -285,6 +299,8 @@ class SubmitArtifactTool(AuditTool[Submission]):
             except ValueError as exc:
                 return ToolExecutionResult.failure("finding_conflict", str(exc))
             possible_duplicate = await self.board.possible_duplicate_of(stored)
+        if self.ctx.on_finding_committed is not None:
+            self.ctx.on_finding_committed(stored.finding_id)
         return _submitted(
             "candidate_finding",
             {

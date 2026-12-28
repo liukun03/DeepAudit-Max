@@ -3,6 +3,7 @@
  */
 
 import { downloadBlob } from "@/shared/utils/utils";
+import { buildReportFilename } from "@/shared/utils/reportFilename";
 import { apiClient } from "./serverClient";
 
 export type ReportJobFormat = "markdown" | "json" | "html" | "pdf";
@@ -66,8 +67,13 @@ export async function downloadReportJob(job: AgentReportJob): Promise<void> {
   const response = await apiClient.get(`/agent-tasks/report-jobs/${job.id}/download`, {
     responseType: "blob",
   });
-  const extension = job.format === "markdown" ? "md" : job.format;
-  downloadBlob(response.data, job.filename || `audit-report-${job.id.slice(0, 8)}.${extension}`);
+  const fallback = buildReportFilename({
+    subject: job.task_name || job.task_id.slice(0, 8),
+    locale: job.locale,
+    extension: job.format,
+    date: job.completed_at || job.created_at ? new Date(job.completed_at || job.created_at) : new Date(),
+  });
+  downloadBlob(response.data, job.filename || fallback);
 }
 
 export async function getReportTranslationStatus(taskId: string): Promise<ReportTranslationStatus> {

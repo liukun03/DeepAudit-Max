@@ -353,6 +353,8 @@ async def test_report_job_translates_missing_findings_and_serves_download(
     )
     assert download.status_code == 200, download.text
     assert download.headers["content-type"].startswith("text/markdown")
+    assert download.headers["content-disposition"].startswith('attachment; filename="Demo_')
+    assert download.headers["content-disposition"].endswith('_zh-CN.md"')
     markdown = download.content.decode("utf-8")
     assert "中文：SQL injection in login" in markdown
     assert "中文：User input is interpolated into SQL." in markdown

@@ -1,5 +1,6 @@
 """Build native tool declarations for one agent and one audit task."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,8 @@ class AuditToolContext:
     in_scope_files: set[str] | None = None
 
     tool_timeout_seconds: float | None = None
+    # Notified after a candidate finding is committed by HardGate.
+    on_finding_committed: Callable[[str], None] | None = None
 
     def includes_file(self, file_path: str) -> bool:
         if self.in_scope_files is None:

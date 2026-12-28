@@ -370,12 +370,16 @@ describe("agentTasks API", () => {
 				vi.spyOn(window.URL, "revokeObjectURL").mockImplementation(vi.fn());
 			}
 
-			await downloadAgentReport("task-12345678", "markdown");
+			await downloadAgentReport("task-12345678", "markdown", { subject: "Demo Repo" });
 
 			expect(apiClient.get).toHaveBeenCalledWith("/agent-tasks/task-12345678/report", {
 				params: { format: "markdown", locale: "zh-CN" },
 				responseType: "blob",
 			});
+			expect(mockLink.setAttribute).toHaveBeenCalledWith(
+				"download",
+				expect.stringMatching(/^Demo_Repo_\d{8}-\d{6}_zh-CN\.md$/),
+			);
 			expect(window.URL.createObjectURL).toHaveBeenCalled();
 			expect(mockLink.click).toHaveBeenCalled();
 			expect(window.URL.revokeObjectURL).toHaveBeenCalledWith("blob:mock-url");
@@ -405,9 +409,38 @@ describe("agentTasks API", () => {
 
 			expect(mockLink.setAttribute).toHaveBeenCalledWith(
 				"download",
-				"audit-report-task-123.json",
+				expect.stringMatching(/^audit-report_task-123_\d{8}-\d{6}_zh-CN\.json$/),
 			);
 
+			vi.restoreAllMocks();
+		});
+
+		it("should prefer the server-provided filename from Content-Disposition", async () => {
+			const blob = new Blob(["report"], { type: "text/markdown" });
+			(apiClient.get as Mock).mockResolvedValue({
+				data: blob,
+				headers: {
+					"content-disposition":
+						"attachment; filename=\"Demo_20261228-153045_en-US.md\"; filename*=UTF-8''Demo_20261228-153045_en-US.md",
+				},
+			});
+			const mockLink = {
+				href: "",
+				setAttribute: vi.fn(),
+				click: vi.fn(),
+				parentNode: { removeChild: vi.fn() },
+			};
+			vi.spyOn(document, "createElement").mockReturnValue(mockLink as unknown as HTMLAnchorElement);
+			vi.spyOn(document.body, "appendChild").mockImplementation(() => mockLink as unknown as HTMLAnchorElement);
+			vi.spyOn(window.URL, "createObjectURL").mockReturnValue("blob:mock-url");
+			vi.spyOn(window.URL, "revokeObjectURL").mockImplementation(vi.fn());
+
+			await downloadAgentReport("task-12345678", "markdown", { locale: "en-US" });
+
+			expect(mockLink.setAttribute).toHaveBeenCalledWith(
+				"download",
+				"Demo_20261228-153045_en-US.md",
+			);
 			vi.restoreAllMocks();
 		});
 	});

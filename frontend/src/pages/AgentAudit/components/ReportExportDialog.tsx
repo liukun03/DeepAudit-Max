@@ -51,6 +51,7 @@ import {
   Clock,
 } from "lucide-react";
 import { apiClient } from "@/shared/api/serverClient";
+import { buildReportFilename } from "@/shared/utils/reportFilename";
 import {
   createReportJob,
   getReportTranslationStatus,
@@ -783,9 +784,12 @@ export const ReportExportDialog = memo(function ReportExportDialog({
     setDownloading(true);
     try {
       const config = FORMAT_CONFIG[activeFormat];
-      const filename = exportOptions.includeMetadata
-        ? `audit_report_${task.name || task.id.slice(0, 8)}_${new Date().toISOString().slice(0, 10)}${config.extension}`
-        : `audit_report${config.extension}`;
+      const subject = task.project_name || task.name || task.id.slice(0, 8);
+      const filename = buildReportFilename({
+        subject,
+        locale: reportLocale,
+        extension: config.extension,
+      });
       const blob = new Blob([preview.content], { type: config.mime });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");

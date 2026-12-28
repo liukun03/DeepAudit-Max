@@ -1649,7 +1649,7 @@ async def run_v2_task_worker(
                 "role_model_overrides": role_model_overrides,
                 "sandbox_limits": sandbox_limits,
                 "engine_mode": task.engine_mode or "standard",
-                "audit_profile": task.audit_profile or "deep",
+                "audit_profile": task.audit_profile or "standard",
                 "max_concurrency": task.max_concurrency or 6,
                 "token_budget": task.token_budget,
                 "timeout_seconds": task_timeout_seconds(task),
@@ -1757,6 +1757,8 @@ async def run_v2_task_worker(
                         )
                     )
                 timeouts = llm_service.get_agent_timeout_config()
+                from .cache import read_cache, write_cache
+
                 pipeline_cfg = AuditPipelineConfig(
                     agent_timeout_seconds=timeouts["sub_agent_timeout"],
                     tool_timeout_seconds=timeouts["tool_timeout"],
@@ -1764,6 +1766,10 @@ async def run_v2_task_worker(
                     task_id=task_id,
                     created_by=task_meta["created_by"],
                     run_id=run_id,
+                    project_id=task.project_id,
+                    source_fingerprint=fingerprint,
+                    cache_reader=read_cache,
+                    cache_writer=write_cache,
                     audit_profile=task_meta["audit_profile"],
                     engine_mode=task_meta["engine_mode"],
                     role_model_overrides=task_meta["role_model_overrides"],

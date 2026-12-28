@@ -100,6 +100,9 @@ async def test_instant_history_scopes_sequence_and_attribution(
         "/scan/instant/history/owner-record/report/pdf", headers=_headers("system_admin")
     )
     assert admin_pdf.status_code == 200
+    assert admin_pdf.headers["content-disposition"] == (
+        'attachment; filename="instant-analysis-java_20260103-000000_zh-CN.pdf"'
+    )
     member_pdf = await rbac_client.get(
         "/scan/instant/history/owner-record/report/pdf", headers=_headers("member")
     )

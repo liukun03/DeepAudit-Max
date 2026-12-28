@@ -35,6 +35,7 @@ from app.services.llm.config_profiles import (
     load_user_config_dict_with_profile,
 )
 from app.services.realtime import publish_control
+from app.services.report_naming import build_report_filename
 from app.services.task_queue import cancel_queued_jobs, enqueue_job
 
 router = APIRouter()
@@ -396,9 +397,14 @@ async def export_instant_report_pdf(
     )
 
     # 返回 PDF 文件
-    filename = f"instant-analysis-{analysis.language}-{analysis.id[:8]}.pdf"
+    filename = build_report_filename(
+        subject=f"instant-analysis-{analysis.language}",
+        locale=locale,
+        extension="pdf",
+        moment=analysis.created_at,
+    )
     return Response(
         content=pdf_bytes,
         media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+        headers={"Content-Disposition": filename.content_disposition()},
     )

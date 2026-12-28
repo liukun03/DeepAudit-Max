@@ -6,6 +6,7 @@
 import i18n, { uiLocale } from "@/i18n";
 import type { UserSummary } from "@/shared/types";
 import { downloadBlob } from "@/shared/utils/utils";
+import { buildReportFilename, filenameFromContentDisposition } from "@/shared/utils/reportFilename";
 import { apiClient, getAccessToken, handleAuthExpired, SessionExpiredError } from "./serverClient";
 import { isAxiosError } from "axios";
 import { EventSourceParserStream } from "eventsource-parser/stream";
@@ -659,24 +660,24 @@ export async function getCheckpointDetail(
 /**
  * 下载 Agent 任务报告
  */
-export async function downloadAgentReport(taskId: string, format: "markdown" | "json" = "markdown"): Promise<void> {
+export async function downloadAgentReport(
+  taskId: string,
+  format: "markdown" | "json" = "markdown",
+  options: { subject?: string | null; locale?: string } = {},
+): Promise<void> {
+  const locale = options.locale ?? uiLocale();
   const response = await apiClient.get(`/agent-tasks/${taskId}/report`, {
-    params: { format, locale: uiLocale() },
+    params: { format, locale },
     responseType: 'blob',
   });
 
-  // Calculate filename
-  let filename = `audit-report-${taskId.slice(0, 8)}.md`;
-  if (format === 'json') {
-    filename = `audit-report-${taskId.slice(0, 8)}.json`;
-  }
-
-  // Try to get filename from header
-  const contentDisposition = response.headers['content-disposition'];
-  if (contentDisposition) {
-    const match = contentDisposition.match(/filename=(.+)/);
-    if (match && match[1]) filename = match[1].replace(/['"]/g, ''); // Remove quotes if present
-  }
+  const filename =
+    filenameFromContentDisposition(response.headers['content-disposition']) ??
+    buildReportFilename({
+      subject: options.subject || `audit-report_${taskId.slice(0, 8)}`,
+      locale,
+      extension: format,
+    });
 
   downloadBlob(new Blob([response.data]), filename);
 }

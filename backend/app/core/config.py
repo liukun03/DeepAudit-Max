@@ -114,6 +114,8 @@ class Settings(BaseSettings):
     LLM_API_KEY: str | None = None
     LLM_MODEL: str | None = None  # 不指定时使用provider的默认模型
     LLM_REASONING_EFFORT: str | None = None
+    # Historical assistant reasoning_content replay policy: auto | keep | drop | recent
+    LLM_REASONING_HISTORY_POLICY: str = "auto"
     ALLOW_CUSTOM_MODEL_ENDPOINTS: bool = True
     MODEL_ALLOWED_ENDPOINTS: str = ""
     LLM_BASE_URL: str | None = None  # 自定义API端点（如中转站）
@@ -210,6 +212,10 @@ class Settings(BaseSettings):
     SAST_ENGINE: Literal["semgrep", "opengrep"] = "opengrep"
     # 仅 Opengrep 生效：默认启用 interfile: true 规则的跨文件污点分析；设为 false 可关闭
     SAST_INTERFILE: bool = True
+    # 跨任务结果缓存（项目 + 源码指纹 + 规则/镜像/选项 作用域）
+    AUDIT_CACHE_ENABLED: bool = True
+    AUDIT_CACHE_PATH: str = ""  # 空值使用系统临时目录下的 deepaudit-audit-cache
+    AUDIT_CACHE_TTL_HOURS: int = Field(default=168, ge=0, le=24 * 365)
     # 沙箱资源限额（内存 / CPU / 进程数）由管理员在 Web「系统配置 → 沙箱资源」中调整，
     # 见 app/services/system_settings.py；未保存时使用内置默认值（1GB / 2 CPU / 256）。
     # 沙箱的安全姿态固定在代码里，没有环境变量开关：断网、以非 root 用户运行、丢弃全部

@@ -64,6 +64,9 @@ class AuditSlice(BaseModel):
     assigned_agent_id: str | None = None
     findings_count: int = Field(default=0, ge=0)
     duration_ms: int = Field(default=0, ge=0)
+    # Optional seed context for variant_expansion slices (root-cause statement,
+    # finding/signal sample) so the Hunter does not need to rediscover the root cause.
+    variant_context: dict[str, Any] | None = None
 
 
 class SastSignal(BaseModel):

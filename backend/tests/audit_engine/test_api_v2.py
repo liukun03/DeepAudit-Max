@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -11,6 +12,10 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from fastapi import FastAPI
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
 from app.api import deps
 from app.api.v1.endpoints import agent_tasks
 from app.db.base import Base
@@ -57,9 +62,6 @@ from app.services.audit_engine.pipeline import (
     AuditUsage,
 )
 from app.services.audit_engine.runtime import RuntimeEvent, TaskEventBus
-from fastapi import FastAPI
-from sqlalchemy import func, select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 
 @pytest.fixture
@@ -687,7 +689,7 @@ async def test_sync_pipeline_state_workbench_endpoints_and_reports(api_env):
 
     js = await client.get(f"/api/v1/agent-tasks/{task_id}/export", params={"format": "json"})
     assert js.status_code == 200 and js.json()["summary"]["findings_rejected_fp"] == 1
-    assert js.json()["report_metadata"]["audit_profile"] == "deep"
+    assert js.json()["report_metadata"]["audit_profile"] == "standard"
     assert len(js.json()["findings"]) == 1
 
     filtered_params = {
@@ -820,8 +822,9 @@ async def test_file_scan_reports_use_scan_metadata_and_download_names(api_env):
         f"/api/v1/agent-tasks/{task_id}/report", params={"format": "markdown"}
     )
     assert markdown.status_code == 200
-    assert markdown.headers["content-disposition"] == (
-        f'attachment; filename="quick-scan-{task_id[:8]}.md"'
+    assert re.fullmatch(
+        r'attachment; filename="Demo_Security_Repo_\d{8}-\d{6}_zh-CN\.md"',
+        markdown.headers["content-disposition"],
     )
     assert markdown.text.startswith("# QZAUDIT 快速扫描报告")
 
@@ -829,8 +832,9 @@ async def test_file_scan_reports_use_scan_metadata_and_download_names(api_env):
         f"/api/v1/agent-tasks/{task_id}/report", params={"format": "html"}
     )
     assert html_report.status_code == 200
-    assert html_report.headers["content-disposition"] == (
-        f'attachment; filename="quick-scan-{task_id[:8]}.html"'
+    assert re.fullmatch(
+        r'attachment; filename="Demo_Security_Repo_\d{8}-\d{6}_zh-CN\.html"',
+        html_report.headers["content-disposition"],
     )
     assert "<h1>QZAUDIT 快速扫描报告" in html_report.text
 
@@ -843,8 +847,9 @@ async def test_file_scan_reports_use_scan_metadata_and_download_names(api_env):
             params={"format": "pdf", "locale": "en-US"},
         )
     assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF-")
-    assert pdf.headers["content-disposition"] == (
-        f'attachment; filename="quick-scan-{task_id[:8]}.pdf"'
+    assert re.fullmatch(
+        r'attachment; filename="Demo_Security_Repo_\d{8}-\d{6}_en-US\.pdf"',
+        pdf.headers["content-disposition"],
     )
     task_payload = render_pdf.call_args.args[0]
     assert task_payload["analysis_mode"] == "file_scan"
@@ -1275,8 +1280,8 @@ async def test_legacy_v1_readonly_compatibility(api_env):
 @pytest.mark.parametrize(
     ("options", "profile"),
     [
-        ({}, "deep"),
-        ({"audit_profile": None, "token_budget": None, "timeout_seconds": None}, "deep"),
+        ({}, "standard"),
+        ({"audit_profile": None, "token_budget": None, "timeout_seconds": None}, "standard"),
         ({"audit_profile": "standard"}, "standard"),
         ({"audit_profile": "deep"}, "deep"),
     ],
@@ -1293,6 +1298,28 @@ async def test_create_unlimited_defaults_and_legacy_profiles(api_env, options, p
     async with factory() as db:
         row = await db.get(AgentTask, data["id"])
         assert row.token_budget is row.timeout_seconds is None
+
+
+async def test_create_deep_engine_defaults_to_deep_profile(api_env):
+    client, factory = api_env["client"], api_env["session_factory"]
+    async with factory() as db:
+        db.add(SystemSetting(key="enabled_engines", value=json.dumps(["standard", "deep_joern"])))
+        await db.commit()
+    resp = await client.post(
+        "/api/v1/agent-tasks/",
+        json={"project_id": api_env["project"].id, "engine_mode": "deep_joern"},
+    )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["audit_profile"] == "deep"
+    explicit = await client.post(
+        "/api/v1/agent-tasks/",
+        json={
+            "project_id": api_env["project"].id,
+            "engine_mode": "deep_joern",
+            "audit_profile": "standard",
+        },
+    )
+    assert explicit.status_code == 200 and explicit.json()["audit_profile"] == "standard"
 
 
 async def test_create_rejects_retired_quick_profile(api_env):
@@ -1804,8 +1831,9 @@ async def test_worker_resumes_pipeline_once_and_materializes_each_write(
 async def test_running_sibling_and_ordered_blackboard_deltas_restore_at_historical_checkpoints(
     api_env, tmp_path
 ):
-    from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
     from test_pipeline import ScriptedLLM, submit, tool
+
+    from app.services.audit_engine import AuditPipelineConfig, run_standalone_audit
 
     client, factory = api_env["client"], api_env["session_factory"]
     task_id = (

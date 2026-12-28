@@ -171,7 +171,7 @@ it("requests server filtering for every format and uses it for copy, downloads a
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) { filename = this.download; });
   const user = userEvent.setup();
   const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
-  render(<ReportExportDialog open onOpenChange={vi.fn()} findings={[]} task={task({ name: "private-task" })} />);
+  render(<ReportExportDialog open onOpenChange={vi.fn()} findings={[]} task={task({ name: "private-task", project_name: "Demo Project" })} />);
   await screen.findByText(/private-snippet/);
   await user.click(screen.getByRole("button", { name: "导出选项" }));
   const switches = screen.getAllByRole("switch");
@@ -204,7 +204,9 @@ it("requests server filtering for every format and uses it for copy, downloads a
     const downloaded = new Promise(resolve => { reader.onload = () => resolve(reader.result); });
     reader.readAsText(download.mock.lastCall![0]);
     expect(await downloaded).toBe(content);
-    expect(filename).toBe("audit_report." + (format === "Markdown" ? "md" : format.toLowerCase()));
+    expect(filename).toMatch(
+      new RegExp(`^Demo_Project_\\d{8}-\\d{6}_en-US\\.${format === "Markdown" ? "md" : format.toLowerCase()}$`),
+    );
     if (format === "HTML") {
       const previewFrame = document.querySelector("iframe");
       expect(previewFrame?.getAttribute("sandbox")).toContain("allow-same-origin");

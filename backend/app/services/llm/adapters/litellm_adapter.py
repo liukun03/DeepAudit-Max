@@ -20,6 +20,7 @@ import httpx
 
 from ..base_adapter import BaseLLMAdapter, _reject_redirect, model_http_client
 from ..prompt_cache import estimate_tokens, prompt_cache_manager
+from ..reasoning_policy import apply_reasoning_history_policy
 from ..tokenizer import TokenEstimator
 from ..types import (
     DEFAULT_BASE_URLS,
@@ -286,6 +287,12 @@ class LiteLLMAdapter(BaseLLMAdapter):
 
     def _request_kwargs(self, request: LLMRequest) -> dict[str, Any]:
         messages = [msg.to_dict() for msg in request.messages]
+        messages = apply_reasoning_history_policy(
+            messages,
+            provider=self.config.provider,
+            model=self.config.model,
+            policy=self.config.reasoning_history_policy,
+        )
         if self._is_openrouter:
             for msg in messages:
                 if "reasoning_content" in msg:
@@ -293,7 +300,9 @@ class LiteLLMAdapter(BaseLLMAdapter):
         if self.config.provider == LLMProvider.CLAUDE or (
             self._is_openrouter and self.config.model.startswith("anthropic/")
         ):
-            messages = prompt_cache_manager.mark_static_prefix(messages, self.config.model)
+            messages = prompt_cache_manager.mark_static_prefix(
+                messages, self.config.model, tools=request.tools
+            )
 
         effort = request.reasoning_effort or self.config.reasoning_effort
         kwargs = {

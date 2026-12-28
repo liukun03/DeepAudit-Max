@@ -1,12 +1,20 @@
 import i18n from "@/i18n";
 import type { CodeAnalysisResult } from "@/shared/types";
 import { api } from "@/shared/config/database";
+import { buildReportFilename } from "@/shared/utils/reportFilename";
 
 // 导出即时分析报告 PDF（后端生成，基于数据库记录）
 export async function exportInstantToPDF(analysisId: string, language: string) {
     try {
         const blob = await api.exportInstantReportPDF(analysisId);
-        downloadBlob(blob, `instant-analysis-${language}-${Date.now()}.pdf`);
+        downloadBlob(
+            blob,
+            buildReportFilename({
+                subject: `instant-analysis-${language}`,
+                locale: i18n.resolvedLanguage === "en" ? "en-US" : "zh-CN",
+                extension: "pdf",
+            }),
+        );
     } catch (error) {
         console.error('Failed to export instant PDF:', error);
         throw new Error(i18n.t("audit:couldNotExportPdfTryAgainLater"));
@@ -49,7 +57,12 @@ export function exportInstantToJSON(
     };
 
     const blob = new Blob([JSON.stringify(report, null, 2)], { type: "application/json" });
-    downloadBlob(blob, `instant-analysis-${language}-${Date.now()}.json`);
+    const filename = buildReportFilename({
+        subject: `instant-analysis-${language}`,
+        locale: i18n.resolvedLanguage === "en" ? "en-US" : "zh-CN",
+        extension: "json",
+    });
+    downloadBlob(blob, filename);
 }
 
 // 通用下载函数

@@ -18,6 +18,7 @@ from app.core.config import settings
 
 from .base_adapter import BaseLLMAdapter
 from .factory import NATIVE_ONLY_PROVIDERS, LLMFactory
+from .reasoning_policy import apply_reasoning_history_policy
 from .types import (
     DEFAULT_BASE_URLS,
     DEFAULT_MODELS,
@@ -268,6 +269,9 @@ class LLMService:
                     user_llm_config.get("llmReasoningEffort")
                     or os.getenv("LLM_REASONING_EFFORT", settings.LLM_REASONING_EFFORT)
                     or None
+                ),
+                reasoning_history_policy=getattr(
+                    settings, "LLM_REASONING_HISTORY_POLICY", "auto"
                 ),
                 custom_headers=user_llm_config.get("llmCustomHeaders"),
                 llm_first_token_timeout=timeouts["llm_first_token_timeout"],
@@ -570,6 +574,14 @@ Please analyze the following code:
             raise LLMError(
                 "Native tool calling is unavailable for this adapter", self.config.provider
             )
+        # Filter historical reasoning according to the provider policy before the
+        # request reaches either LiteLLM or a native adapter.
+        messages = apply_reasoning_history_policy(
+            messages,
+            provider=self.config.provider,
+            model=self.config.model,
+            policy=self.config.reasoning_history_policy,
+        )
         return LLMRequest(
             messages=[LLMMessage.from_dict(m) for m in messages],
             temperature=temperature if temperature is not None else self.config.temperature,
@@ -1216,9 +1228,10 @@ Please analyze the following code:
         rules = None
 
         if db_session:
-            from app.models.prompt_template import PromptTemplate
             from sqlalchemy.future import select
             from sqlalchemy.orm import selectinload
+
+            from app.models.prompt_template import PromptTemplate
 
             # 获取提示词模板
             if prompt_template_id:

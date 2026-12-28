@@ -9,6 +9,7 @@ from uuid import uuid4
 from pydantic import BaseModel, Field
 
 from app.services.llm.tokenizer import TokenEstimator
+
 from .tool_protocol import BaseAuditTool, ToolExecutionResult
 
 SpillArtifact = Callable[[str, str, str], Awaitable[str]]
@@ -68,22 +69,43 @@ class _ReadArtifact(BaseAuditTool[ArtifactPage]):
         return ToolExecutionResult(content="".join(lines[:self.context.max_inline_lines]))
 
 
+EXPLORE_SPILL_CHARS = 4_000
+EXPLORE_SPILL_LINES = 60
+COMPACT_THRESHOLD = 0.55
+EXPLORATION_TOOLS = {
+    "repo_map", "code_search", "read_code", "symbol_nav", "ast_search", "query_signals",
+}
+
+
 class ContextManager:
     def __init__(self, system_prompt: str, initial_task_msg: str, *, max_context_tokens: int = 100_000,
                  recent_turns: int = 4, max_inline_chars: int = 6000, max_inline_lines: int = 120,
+                 explore_inline_chars: int = EXPLORE_SPILL_CHARS,
+                 explore_inline_lines: int = EXPLORE_SPILL_LINES,
+                 compact_threshold: float = COMPACT_THRESHOLD,
                  spill_artifact: SpillArtifact | None = None, read_artifact: ReadArtifact | None = None):
-        if min(max_context_tokens, max_inline_chars, max_inline_lines) < 1 or recent_turns < 0:
+        if (
+            min(max_context_tokens, max_inline_chars, max_inline_lines,
+                explore_inline_chars, explore_inline_lines) < 1
+            or recent_turns < 0
+        ):
             raise ValueError("Invalid context limits")
+        if not 0 < compact_threshold <= 1:
+            raise ValueError("Invalid context compact threshold")
         self.messages = [{"role": "system", "content": system_prompt}, {"role": "user", "content": initial_task_msg}]
         self.max_context_tokens = max_context_tokens
         self.recent_turns = recent_turns
         self.max_inline_chars = max_inline_chars
         self.max_inline_lines = max_inline_lines
+        self.explore_inline_chars = explore_inline_chars
+        self.explore_inline_lines = explore_inline_lines
+        self.compact_threshold = compact_threshold
         self._spill = spill_artifact
         self._read = read_artifact
         self._local_artifacts: dict[str, str] = {}
         self._protected: set[int] = set()
         self._summaries: dict[int, str] = {}
+        self.compacted_count = 0
         self.artifact_reader = _ReadArtifact(self)
 
     async def read_artifact(self, artifact_id: str, offset: int, limit: int) -> str:
@@ -110,11 +132,15 @@ class ContextManager:
         size = len(content)
         lines = content.count("\n") + content.count("\r") - content.count("\r\n")
         lines += int(bool(content) and not content.endswith(("\n", "\r")))
-        if size > self.max_inline_chars or lines > self.max_inline_lines:
+        explore = name in EXPLORATION_TOOLS and not preserve
+        char_limit = self.explore_inline_chars if explore else self.max_inline_chars
+        line_limit = self.explore_inline_lines if explore else self.max_inline_lines
+        if size > char_limit or lines > line_limit:
             handle = await self._save(name, call_id, content)
             stats = f"{size} chars, {lines} lines. read_artifact(artifact_id={json.dumps(handle)})"
             self._summaries[index] = f"{stats} {_references(content)}".rstrip()
-            preview = content[:min(self.max_inline_chars, 1000)].splitlines()[:min(self.max_inline_lines, 12)]
+            preview_limit = min(char_limit, 1000) if not explore else 600
+            preview = content[:preview_limit].splitlines()[:min(line_limit, 12)]
             content = "\n".join(preview) + "\n[" + stats + "]"
         self.messages.append({"role": "tool", "name": name, "tool_call_id": call_id, "content": content})
         if preserve or name in {
@@ -123,28 +149,60 @@ class ContextManager:
             self._protected.add(index)
 
     async def compact(self, *, model: str = "gpt-4", tools: list[dict] | None = None) -> None:
-        if TokenEstimator.estimate_messages_tokens(self.messages, model, tools) <= self.max_context_tokens * 0.72:
+        if TokenEstimator.estimate_messages_tokens(self.messages, model, tools) <= self.max_context_tokens * self.compact_threshold:
             return
         turns = [i for i, m in enumerate(self.messages) if m["role"] == "assistant"]
         if len(turns) <= self.recent_turns:
             return
         end = turns[-self.recent_turns] if self.recent_turns else len(self.messages)
+        changed = False
         for index in range(2, end):
             message = self.messages[index]
-            if message["role"] != "tool" or index in self._protected:
+            if index in self._protected:
                 continue
-            content = message["content"]
-            summary = self._summaries.get(index)
-            if summary is None:
-                refs = _references(content)
-                if len(content) <= len(refs) + 100:
-                    continue
-                handle = await self._save(message["name"], message["tool_call_id"], content)
-                summary = f"{len(content)} chars. read_artifact(artifact_id={json.dumps(handle)}) {refs}".rstrip()
-            if len(summary) < len(content):
-                message["content"] = summary
-            self._protected.add(index)
-            self._summaries.pop(index, None)
+            if message["role"] == "tool":
+                content = message["content"]
+                summary = self._summaries.get(index)
+                if summary is None:
+                    refs = _references(content)
+                    if len(content) <= len(refs) + 100:
+                        continue
+                    handle = await self._save(message["name"], message["tool_call_id"], content)
+                    summary = f"{len(content)} chars. read_artifact(artifact_id={json.dumps(handle)}) {refs}".rstrip()
+                if len(summary) < len(content):
+                    message["content"] = summary
+                    changed = True
+                self._protected.add(index)
+                self._summaries.pop(index, None)
+            elif message["role"] == "assistant":
+                changed = await self._compact_assistant(index, message) or changed
+        if changed:
+            self.compacted_count += 1
+
+    async def _compact_assistant(self, index: int, message: dict) -> bool:
+        """Archive long assistant prose/reasoning while keeping tool_calls intact."""
+        content = message.get("content")
+        reasoning = message.get("reasoning_content")
+        long_content = isinstance(content, str) and len(content) > 600
+        long_reasoning = isinstance(reasoning, str) and len(reasoning) > 600
+        if not long_content and not long_reasoning:
+            return False
+        parts = []
+        if long_content:
+            parts.append(content)
+        if long_reasoning:
+            parts.append(reasoning)
+        handle = await self._save("assistant", f"assistant-{index}", "\n\n".join(parts))
+        summary = self._summaries.get(index)
+        if summary is None:
+            refs = _references("\n".join(parts))
+            summary = f"context {len(parts[0])} chars. read_artifact(artifact_id={json.dumps(handle)}) {refs}".rstrip()
+        if long_content and len(summary) < len(content):
+            message["content"] = summary
+        if long_reasoning:
+            message["reasoning_content"] = summary[:240]
+        self._summaries.pop(index, None)
+        return True
 
     def snapshot(self) -> dict:
         return {"messages": deepcopy(self.messages), "artifacts": self._local_artifacts.copy(),

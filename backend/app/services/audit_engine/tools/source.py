@@ -106,7 +106,7 @@ class AstSearchTool(AuditTool[AstSearchArgs]):
         return await self.output(await self.ctx.intelligence.ast_search(**args.model_dump()))
 
 
-class ReadCodeArgs(ToolArgs):
+class ReadCodeRange(ToolArgs):
     file_path: NonEmpty
     mode: Literal["lines", "outline", "symbol"] = "lines"
     start_line: int | None = Field(None, ge=1)
@@ -123,18 +123,49 @@ class ReadCodeArgs(ToolArgs):
             and self.end_line is not None
             and self.end_line < (self.start_line or 1)
         ):
-            raise ValueError(f"end_line ({self.end_line}) must be at or after start_line ({self.start_line})")
+            raise ValueError(
+                f"end_line ({self.end_line}) must be at or after start_line ({self.start_line})"
+            )
         return self
+
+
+class ReadCodeArgs(ReadCodeRange):
+    """A single file read or a batch of independent range reads."""
+
+    file_path: NonEmpty | None = None
+    mode: Literal["lines", "outline", "symbol"] = "lines"
+    start_line: int | None = Field(None, ge=1)
+    end_line: int | None = Field(None, ge=1)
+    symbol_name: str | None = None
+    batch: list[ReadCodeRange] | None = Field(
+        None,
+        max_length=12,
+        description=(
+            "Read several files or line ranges in one call. Provide either file_path or batch."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def check_target(self) -> Self:
+        if (self.file_path is None) == (self.batch is None):
+            raise ValueError("Provide exactly one of file_path or batch")
+        if self.batch is not None and self.mode != "lines":
+            raise ValueError("mode applies to a single file_path; set mode inside each batch item")
+        if self.file_path is None:
+            # Only batch modes may omit file_path; do not run the single-file checks.
+            return self
+        return super().check_selection()
 
 
 class ReadCodeTool(AuditTool[ReadCodeArgs]):
     name = "read_code"
     description = (
-        "Read one-based numbered source lines, a named symbol body, or a structured file outline."
+        "Read one-based numbered source lines, a named symbol body, or a structured file outline. "
+        "Pass batch to read multiple files or ranges in one call."
     )
     args_model = ReadCodeArgs
 
-    async def execute(self, args: ReadCodeArgs) -> ToolExecutionResult:
+    async def _read_one(self, args: ReadCodeRange) -> ToolExecutionResult:
         start = args.start_line or 1
         last = start + args.max_lines - 1
         source = self.ctx.intelligence.read_code(
@@ -157,8 +188,24 @@ class ReadCodeTool(AuditTool[ReadCodeArgs]):
                 if row:
                     number, _, line = row.partition(": ")
                     rows.append(f"{number:>5}| {line}")
-            return await self.output("\n".join(rows))
-        return await self.output(source)
+            body = "\n".join(rows)
+        else:
+            body = source
+        return await self.output(body)
+
+    async def execute(self, args: ReadCodeArgs) -> ToolExecutionResult:
+        if args.batch is None:
+            return await self._read_one(args)
+        rendered = []
+        for item in args.batch:
+            result = await self._read_one(item)
+            header = f"=== {item.file_path}"
+            if item.mode == "symbol" and item.symbol_name:
+                header += f" :: {item.symbol_name}"
+            elif item.mode == "lines" and item.start_line:
+                header += f" :{item.start_line}-{item.end_line or ''}"
+            rendered.append(f"{header} ===\n{result.content}")
+        return await self.output("\n\n".join(rendered))
 
 
 class SymbolNavArgs(ToolArgs):

@@ -59,6 +59,7 @@ class _ModelCall(BaseModel):
     agent_id: str
     usage: TokenTotals
     settled: bool = False
+    role: str | None = None
 
 
 class TokenBudget:
@@ -91,14 +92,16 @@ class TokenBudget:
         if remaining is not None and remaining <= 0:
             raise BudgetExhaustedError("Task token budget exhausted")
 
-    def reserve(self, agent_id: str, prompt: int, output_limit: int) -> tuple[str, int]:
+    def reserve(
+        self, agent_id: str, prompt: int, output_limit: int, *, role: str | None = None
+    ) -> tuple[str, int]:
         remaining = self._remaining()
         if remaining is not None:
             output_limit = min(output_limit, remaining - prompt)
         if output_limit < 1:
             raise BudgetExhaustedError("Task token budget cannot fit the prompt and a completion")
         call_id = uuid4().hex
-        self._calls[call_id] = _ModelCall(agent_id=agent_id, usage=TokenTotals(
+        self._calls[call_id] = _ModelCall(agent_id=agent_id, role=role, usage=TokenTotals(
             prompt_tokens=prompt, completion_tokens=output_limit, total_tokens=prompt + output_limit,
         ))
         return call_id, output_limit
@@ -137,20 +140,23 @@ class LLMGateway:
 
     async def stream(self, role: ModelRole, agent_id: str, messages: list[dict], *,
                      tools: list[dict] | None = None, tool_choice: str | dict | None = None,
-                     temperature: float | None = None, max_tokens: int | None = None):
+                     temperature: float | None = None, max_tokens: int | None = None,
+                     parallel_tool_calls: bool | None = None):
         if self.fatal_error is not None:
             raise self.fatal_error
         service = self.for_role(role)
         config = service.config
         prompt = TokenEstimator.estimate_messages_tokens(messages, config.model, tools)
         requested_limit = config.output_token_limit(max_tokens)
-        call_id, limit = self.budget.reserve(agent_id, prompt, requested_limit)
+        call_id, limit = self.budget.reserve(agent_id, prompt, requested_limit, role=role.value)
         settled = False
         # A cancelled or broken connection can still have been billed by the provider.
         unmetered_output = limit if self.budget.hard_token_cap is not None else 0
         usage = TokenTotals(prompt_tokens=prompt, completion_tokens=unmetered_output)
         try:
             extra = {"tool_choice": tool_choice} if tool_choice is not None else {}
+            if parallel_tool_calls is not None:
+                extra["parallel_tool_calls"] = parallel_tool_calls
             stream = service.chat_completion_stream(messages, tools=tools or None,
                                                     temperature=temperature, max_tokens=limit, **extra)
             async with aclosing(stream):
