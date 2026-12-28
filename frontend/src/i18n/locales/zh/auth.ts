@@ -1,4 +1,7 @@
 export default {
+  "backendUnavailableDescription": "无法连接后端 API。请检查后端容器状态和日志（例如 docker compose logs backend），确认数据库与迁移正常后再重试。",
+  "backendUnavailableTitle": "后端服务不可用",
+  "backendStatusOffline": "AUTH: OFFLINE",
   "totalUsers": "用户总数",
   "admins": "管理员",
   "disabledUsers": "已禁用用户",

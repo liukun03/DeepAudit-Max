@@ -254,6 +254,20 @@ it("tests the selected saved profile with the server-side config id", async () =
   }));
 });
 
+it("shows a localized endpoint policy diagnostic when the connection is blocked", async () => {
+  vi.spyOn(api, "testLLMConnection").mockResolvedValue({
+    success: false,
+    message: "Endpoint is not authorized.",
+    debug: { error_category: "endpoint_blocked", policy_reason: "private_endpoint" },
+  });
+  const user = await openSettings();
+  await user.click(screen.getByRole("button", { name: "Test Connection" }));
+  await waitFor(() => expect(api.testLLMConnection).toHaveBeenCalled());
+
+  expect(await screen.findByText(/Blocked by endpoint policy/)).toBeVisible();
+  expect(screen.getByText(/Error category:/)).toBeVisible();
+});
+
 it("saves registration approval together with public registration", async () => {
   let settings: SystemSettings = {
     publicRegistrationEnabled: false,

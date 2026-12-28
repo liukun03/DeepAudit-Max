@@ -1,4 +1,6 @@
 export default {
+  "backendUnavailableWithStatus": "The backend service is unavailable (HTTP {{status}}). Try again later.",
+  "backendUnavailable": "The backend service is unavailable. Try again later.",
   "personalSettings": "Personal Settings",
   "personalSettingsDescription": "Manage model profiles, analysis parameters, code hosting and personal data for this account",
   "settingsAccountScope": "Applies to this account",

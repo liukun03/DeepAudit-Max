@@ -1,4 +1,6 @@
 export default {
+  "backendUnavailableWithStatus": "后端服务不可用（HTTP {{status}}），请稍后重试",
+  "backendUnavailable": "后端服务不可用，请稍后重试",
   "personalSettings": "个人设置",
   "personalSettingsDescription": "管理当前账号的模型配置、分析参数、代码托管与个人数据",
   "settingsAccountScope": "仅对当前账号生效",
