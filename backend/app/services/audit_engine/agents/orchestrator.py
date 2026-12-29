@@ -180,7 +180,7 @@ class AuditOrchestrator:
             self._owned_role_services.append(clone)
         self.gateway = AuditGateway(llm_service, self.budget, role_overrides=role_overrides or None)
         self.slots = asyncio.Semaphore(config.max_concurrency)
-        self.slicer = RiskWeightedSlicer()
+        self.slicer = RiskWeightedSlicer(max_slices=config.max_slices)
         self.hard_gate = HardGateValidator(self.root)
         self.root_node = AgentTreeNodeRecord(
             agent_id="orchestrator", role="orchestrator", name="Audit orchestrator"
