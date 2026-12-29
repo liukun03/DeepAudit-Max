@@ -293,7 +293,7 @@ SYSTEM_RULE_SETS = [
                 "severity": "critical",
                 "custom_prompt": "检查是否存在访问控制失效：缺少服务端鉴权、水平或垂直越权、IDOR/BOLA、失效的权限校验、路径遍历、CSRF、SSRF、敏感信息向未授权对象暴露、CORS 配置过宽",
                 "fix_suggestion": "在服务端统一实施最小权限与默认拒绝策略，对每个对象和操作执行授权校验，限制文件路径与出站请求，同时启用 CSRF 防护和严格的 CORS 配置",
-                "reference_url": "https://owasp.org/Top10/2025/A01_2025-Broken_Access_Control/",
+                "reference_url": "https://top10.owasp.org/2025/A01_2025-Broken_Access_Control/",
             },
             {
                 "rule_code": "A02",
@@ -303,7 +303,7 @@ SYSTEM_RULE_SETS = [
                 "severity": "high",
                 "custom_prompt": "检查是否存在安全配置错误：默认凭证、调试模式或详细报错、环境变量和硬编码敏感配置、危险功能未关闭、缺少安全响应头、Cookie 缺少 Secure/HttpOnly、宽松 CORS、不安全 XML 外部实体解析",
                 "fix_suggestion": "建立安全基线并固化配置，禁用调试和不必要功能，安全存储配置与密钥，关闭 XML 外部实体，启用安全 Cookie 和响应头并定期审计配置",
-                "reference_url": "https://owasp.org/Top10/2025/A02_2025-Security_Misconfiguration/",
+                "reference_url": "https://top10.owasp.org/2025/A02_2025-Security_Misconfiguration/",
             },
             {
                 "rule_code": "A03",
@@ -313,7 +313,7 @@ SYSTEM_RULE_SETS = [
                 "severity": "high",
                 "custom_prompt": "检查软件供应链风险：使用已知漏洞、停止维护或不可更新的第三方依赖、未锁定或来源不可信的依赖、缺少完整性校验的下载和构建步骤、CI/CD 发布权限与产物校验不足",
                 "fix_suggestion": "维护依赖清单与 SBOM，锁定可验证的依赖版本和可信来源，持续扫描漏洞并及时更新，对构建、制品和发布链路实施签名及完整性校验，限制 CI/CD 权限",
-                "reference_url": "https://owasp.org/Top10/2025/A03_2025-Software_Supply_Chain_Failures/",
+                "reference_url": "https://top10.owasp.org/2025/A03_2025-Software_Supply_Chain_Failures/",
             },
             {
                 "rule_code": "A04",
@@ -323,7 +323,7 @@ SYSTEM_RULE_SETS = [
                 "severity": "critical",
                 "custom_prompt": "检查是否存在加密机制失效：使用弱哈希/弱加密算法、硬编码或泄露密钥、过短密钥、不安全随机数、固定 IV/Nonce、明文传输或存储密码和敏感数据、证书及签名校验缺失",
                 "fix_suggestion": "使用经审查的强加密算法和足够长度的密钥，通过密钥管理服务或安全配置注入密钥，采用 CSPRNG 与随机 IV/Nonce，敏感数据使用 TLS 传输并以 bcrypt/Argon2 等安全方式处理密码",
-                "reference_url": "https://owasp.org/Top10/2025/A04_2025-Cryptographic_Failures/",
+                "reference_url": "https://top10.owasp.org/2025/A04_2025-Cryptographic_Failures/",
             },
             {
                 "rule_code": "A05",
@@ -333,7 +333,7 @@ SYSTEM_RULE_SETS = [
                 "severity": "critical",
                 "custom_prompt": "检查是否存在注入漏洞：SQL/NoSQL 注入、OS 命令注入、代码或表达式注入、LDAP/XPath/模板注入、XSS、日志注入以及未经验证的用户输入进入解释器、查询或响应输出",
                 "fix_suggestion": "使用参数化查询和安全 API，避免拼接命令或代码，对输入执行上下文相关校验，并对 HTML、URL、SQL、命令等输出进行正确编码或转义",
-                "reference_url": "https://owasp.org/Top10/2025/A05_2025-Injection/",
+                "reference_url": "https://top10.owasp.org/2025/A05_2025-Injection/",
             },
             {
                 "rule_code": "A06",
@@ -343,7 +343,7 @@ SYSTEM_RULE_SETS = [
                 "severity": "high",
                 "custom_prompt": "检查是否存在不安全设计：缺少威胁建模和关键安全控制、业务状态转换未约束、信任边界不清、缺少速率限制和防重放、危险上传未限制、并发与事务流程可被绕过、权限模型设计不完整",
                 "fix_suggestion": "在需求和设计阶段执行威胁建模，明确信任边界与业务状态机，对高风险流程实施默认拒绝、最小权限、速率限制、防重放、幂等和事务一致性控制",
-                "reference_url": "https://owasp.org/Top10/2025/A06_2025-Insecure_Design/",
+                "reference_url": "https://top10.owasp.org/2025/A06_2025-Insecure_Design/",
             },
             {
                 "rule_code": "A07",
@@ -353,7 +353,7 @@ SYSTEM_RULE_SETS = [
                 "severity": "critical",
                 "custom_prompt": "检查认证与会话问题：弱密码策略、硬编码凭据、认证绕过、缺少多因素认证、暴力破解防护不足、会话固定或会话无效、令牌校验不足、证书主机名校验缺失、登出与过期机制不完整",
                 "fix_suggestion": "使用成熟认证框架和多因素认证，采用强密码策略与安全口令哈希，生成不可预测且正确轮换的会话令牌，实施失败次数限制，并严格校验证书、令牌和会话生命周期",
-                "reference_url": "https://owasp.org/Top10/2025/A07_2025-Authentication_Failures/",
+                "reference_url": "https://top10.owasp.org/2025/A07_2025-Authentication_Failures/",
             },
             {
                 "rule_code": "A08",
@@ -363,7 +363,7 @@ SYSTEM_RULE_SETS = [
                 "severity": "critical",
                 "custom_prompt": "检查软件或数据完整性风险：反序列化不可信数据、下载或更新代码未校验签名/哈希、依赖不可信插件或脚本、动态对象属性可被批量覆盖、Cookie/缓存数据未校验完整性、信任来自不可信来源的制品",
                 "fix_suggestion": "避免反序列化不可信数据并使用安全的数据格式和白名单类型，对软件更新和制品实施数字签名或哈希校验，禁止不可信来源的脚本和插件，对可修改对象字段实施显式白名单及完整性验证",
-                "reference_url": "https://owasp.org/Top10/2025/A08_2025-Software_or_Data_Integrity_Failures/",
+                "reference_url": "https://top10.owasp.org/2025/A08_2025-Software_or_Data_Integrity_Failures/",
             },
             {
                 "rule_code": "A09",
@@ -373,7 +373,7 @@ SYSTEM_RULE_SETS = [
                 "severity": "medium",
                 "custom_prompt": "检查安全日志与告警问题：登录、鉴权和关键业务失败未记录、日志可被篡改或注入、敏感数据和凭证写入日志、缺少集中监控与告警、告警未触发处置、异常事务未记录或未回滚",
                 "fix_suggestion": "为认证、授权、输入校验和高风险事务记录带用户上下文的不可抵赖审计日志，对日志输出做编码并禁止记录敏感信息，建立集中监控、实时告警和责任处置流程",
-                "reference_url": "https://owasp.org/Top10/2025/A09_2025-Security_Logging_and_Alerting_Failures/",
+                "reference_url": "https://top10.owasp.org/2025/A09_2025-Security_Logging_and_Alerting_Failures/",
             },
             {
                 "rule_code": "A10",
@@ -383,7 +383,7 @@ SYSTEM_RULE_SETS = [
                 "severity": "high",
                 "custom_prompt": "检查异常条件处理问题：未捕获异常或未检查返回值、空指针/除零/缺参、通用 catch 吞掉错误、缺少默认分支、权限不足时失败放行、失败后未回滚事务或释放资源、错误响应泄露内部堆栈与敏感信息",
                 "fix_suggestion": "对可预期和不可预期异常实施明确的失败关闭策略，校验输入和返回值，使用 finally/with/RAII 释放资源，事务失败时完整回滚，避免泄露内部错误细节并为异常路径补充测试",
-                "reference_url": "https://owasp.org/Top10/2025/A10_2025-Mishandling_of_Exceptional_Conditions/",
+                "reference_url": "https://top10.owasp.org/2025/A10_2025-Mishandling_of_Exceptional_Conditions/",
             },
         ],
     },
@@ -713,8 +713,21 @@ async def migrate_legacy_owasp_rule_set(db: AsyncSession) -> None:
 async def init_system_rule_sets(db: AsyncSession) -> None:
     """初始化系统审计规则集"""
     await migrate_legacy_owasp_rule_set(db)
+    has_custom_default = (
+        await db.execute(
+            select(AuditRuleSet.id)
+            .where(
+                AuditRuleSet.is_default.is_(True),
+                AuditRuleSet.is_system.is_(False),
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none() is not None
 
     for rule_set_data in SYSTEM_RULE_SETS:
+        desired_default = bool(rule_set_data.get("is_default", False))
+        if rule_set_data["name"] == OWASP_TOP_10_2025_NAME and has_custom_default:
+            desired_default = False
         # 检查是否已存在
         result = await db.execute(
             select(AuditRuleSet).where(
@@ -730,7 +743,7 @@ async def init_system_rule_sets(db: AsyncSession) -> None:
             existing.language = rule_set_data["language"]
             existing.rule_type = rule_set_data["rule_type"]
             existing.severity_weights = json.dumps(rule_set_data.get("severity_weights", {}))
-            existing.is_default = rule_set_data.get("is_default", False)
+            existing.is_default = desired_default
             existing.sort_order = rule_set_data.get("sort_order", 0)
             continue
 
@@ -740,7 +753,7 @@ async def init_system_rule_sets(db: AsyncSession) -> None:
             language=rule_set_data["language"],
             rule_type=rule_set_data["rule_type"],
             severity_weights=json.dumps(rule_set_data.get("severity_weights", {})),
-            is_default=rule_set_data.get("is_default", False),
+            is_default=desired_default,
             is_system=True,
             is_active=True,
             sort_order=rule_set_data.get("sort_order", 0),

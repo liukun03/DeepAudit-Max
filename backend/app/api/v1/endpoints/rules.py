@@ -330,19 +330,19 @@ async def update_rule_set(
     if not rule_set:
         raise HTTPException(status_code=404, detail="规则集不存在")
 
-    before = _rule_set_snapshot(rule_set)
-
     if rule_set.is_system:
         require_system_admin(current_user, detail="仅管理员可修改系统规则集")
+    elif rule_set.created_by != current_user.id:
+        raise HTTPException(status_code=403, detail="无权修改此规则集")
+
+    before = _rule_set_snapshot(rule_set)
+    if rule_set.is_system:
         # 系统规则集只能修改启用状态
         if rule_set_in.is_active is not None:
             rule_set.is_active = rule_set_in.is_active
         else:
             raise HTTPException(status_code=403, detail="系统规则集不允许修改")
     else:
-        if rule_set.created_by != current_user.id:
-            raise HTTPException(status_code=403, detail="无权修改此规则集")
-
         update_data = rule_set_in.dict(exclude_unset=True)
         for field, value in update_data.items():
             if field == "severity_weights" and value is not None:

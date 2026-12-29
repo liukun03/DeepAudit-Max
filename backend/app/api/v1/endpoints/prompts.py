@@ -213,19 +213,20 @@ async def update_prompt_template(
     if not template:
         raise HTTPException(status_code=404, detail="模板不存在")
 
+    # 先检查权限，再进行审计快照和修改。
+    if template.is_system:
+        require_system_admin(current_user, detail="仅管理员可修改系统模板")
+    elif template.created_by != current_user.id:
+        raise HTTPException(status_code=403, detail="无权修改此模板")
+
     before = _prompt_snapshot(template)
     # 系统模板不允许修改核心内容，只能修改启用状态
     if template.is_system:
-        require_system_admin(current_user, detail="仅管理员可修改系统模板")
         if template_in.is_active is not None:
             template.is_active = template_in.is_active
         else:
             raise HTTPException(status_code=403, detail="系统模板不允许修改")
     else:
-        # 检查权限
-        if template.created_by != current_user.id:
-            raise HTTPException(status_code=403, detail="无权修改此模板")
-
         # 更新字段
         update_data = template_in.dict(exclude_unset=True)
         for field, value in update_data.items():

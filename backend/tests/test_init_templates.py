@@ -63,7 +63,9 @@ async def test_fresh_initialization_uses_owasp_2025_default_and_is_idempotent(in
     expected_codes = {f"A{index:02d}" for index in range(1, 11)}
     assert {rule.rule_code for rule in owasp_2025.rules} == expected_codes
     assert {rule.rule_code for rule in owasp_2021.rules} == expected_codes
-    assert all("/Top10/2025/" in rule.reference_url for rule in owasp_2025.rules)
+    assert all(
+        rule.reference_url.startswith("https://top10.owasp.org/2025/") for rule in owasp_2025.rules
+    )
     assert len(owasp_2025.rules) == 10
     assert len(owasp_2021.rules) == 10
 
@@ -153,3 +155,32 @@ async def test_duplicate_legacy_rule_set_is_archived_without_deleting_history(in
         assert legacy.is_system is False
         assert legacy.is_active is False
         assert legacy.is_default is False
+
+
+async def test_custom_default_rule_set_is_not_overridden_by_system_initialization(init_sessions):
+    async with init_sessions() as db:
+        db.add(
+            AuditRuleSet(
+                id="custom-default",
+                name="Corp Custom Baseline",
+                description="Organization baseline",
+                language="all",
+                rule_type="custom",
+                is_default=True,
+                is_system=False,
+                is_active=True,
+            )
+        )
+        await db.commit()
+
+    for _ in range(2):
+        async with init_sessions() as db:
+            await init_templates_and_rules(db)
+
+    rule_sets = await _load_system_rule_sets(init_sessions)
+    async with init_sessions() as db:
+        custom = await db.get(AuditRuleSet, "custom-default")
+
+    assert custom is not None and custom.is_default is True
+    assert rule_sets[OWASP_TOP_10_2025_NAME].is_default is False
+    assert rule_sets[OWASP_TOP_10_2021_NAME].is_default is False
