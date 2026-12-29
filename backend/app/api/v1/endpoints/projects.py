@@ -42,7 +42,7 @@ from app.models.agent_task import AgentFinding, AgentTask, AgentTaskStatus
 from app.models.project import Project, ProjectMember
 from app.models.user import User
 from app.models.user_config import UserConfig
-from app.services.archive import MAX_ARCHIVE_BYTES
+from app.services.archive import MAX_ARCHIVE_BYTES, is_link_or_special_entry
 from app.services.git_ssh_service import GitSSHOperations
 from app.services.repository_browser import (
     RepositoryInputError,
@@ -575,6 +575,7 @@ async def get_project_files(
                         name = file_info.filename
                         if (
                             not file_info.is_dir()
+                            and not is_link_or_special_entry(file_info)
                             and not should_exclude(name, parsed_exclude_patterns)
                             and is_text_file(name)
                         ):
