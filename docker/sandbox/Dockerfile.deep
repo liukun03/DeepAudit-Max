@@ -4,6 +4,7 @@ ARG BASE_IMAGE=qzaudit/sandbox-base:latest
 # Share each platform's release ZIP across targets and resume interrupted downloads.
 FROM --platform=$BUILDPLATFORM alpine:3.23 AS joern-release
 ARG TARGETARCH
+ARG DOWNLOAD_PROXY=""
 RUN apk add --no-cache aria2 ca-certificates
 RUN --mount=type=cache,id=deepaudit-joern-v4.0.721,target=/downloads,sharing=locked <<'SH'
     set -eu
@@ -21,10 +22,13 @@ RUN --mount=type=cache,id=deepaudit-joern-v4.0.721,target=/downloads,sharing=loc
             exit 1
             ;;
     esac
+    proxy_args=""
+    if [ -n "$DOWNLOAD_PROXY" ]; then proxy_args="--all-proxy=$DOWNLOAD_PROXY"; fi
     aria2c --dir=/downloads --out="$asset" --continue=true --auto-file-renaming=false \
         --split=8 --max-connection-per-server=8 --max-tries=5 --retry-wait=3 \
         --show-console-readout=false --summary-interval=60 \
         --checksum=sha-512="$sha" \
+        $proxy_args \
         "https://github.com/joernio/joern/releases/download/v4.0.721/$asset"
     mv "/downloads/$asset" /joern-cli.zip
 SH
