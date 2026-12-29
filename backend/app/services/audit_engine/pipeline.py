@@ -44,6 +44,7 @@ class AuditPipelineConfig(BaseModel):
     enable_verifier: bool = True
     verification_level: Literal["static", "sandbox"] = "sandbox"
     max_concurrency: int = Field(6, ge=1, le=16)
+    max_slices: int | None = Field(None, ge=0)
     token_budget: int | None = Field(None, ge=0)
     timeout_seconds: float | None = Field(None, gt=0, allow_inf_nan=False)
     tool_timeout_seconds: float = Field(60.0, gt=0, allow_inf_nan=False)

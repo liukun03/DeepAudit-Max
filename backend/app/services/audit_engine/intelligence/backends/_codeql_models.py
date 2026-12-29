@@ -153,6 +153,9 @@ def compile_mad_extension_pack(
     manifest = {
         "name": MODEL_PACK,
         "version": "0.0.1",
+        # CodeQL rejects extensionTargets, dataExtensions and model packs unless
+        # the actual query pack is marked as a library (QL library pack).
+        "library": True,
         "extensionTargets": {f"codeql/{lang}-all": "*" for lang in sorted(targets)},
         "dataExtensions": ["models.yml"],
     }

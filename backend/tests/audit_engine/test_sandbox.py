@@ -467,6 +467,8 @@ async def test_docker_upload_permissions_and_persistent_tools(running_sandbox, t
     assert config["Labels"]["qzaudit.task_id"] == sandbox.spec.task_id
     assert host["NetworkMode"] == "none" and host["CapDrop"] == ["ALL"]
     assert "no-new-privileges:true" in host["SecurityOpt"]
+    # Joern extracts and invokes its zstd JNI helper from /tmp.
+    assert "exec" in host["Tmpfs"]["/tmp"].split(",")
     assert (host["Memory"], host["NanoCpus"], host["PidsLimit"]) == (1024**3, 2_000_000_000, 256)
     listing = await sandbox.exec(["ls", "-A"])
     assert listing.stdout.splitlines() == ["sample.py"]
