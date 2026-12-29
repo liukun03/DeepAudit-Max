@@ -312,7 +312,6 @@ async def test_search_mode_specific_options(ctx):
     [
         ({"code_snippet": "return self.qb.imaginary(cleaned, direction)"}, "snippet"),
         ({"file_path": "missing.py"}, "missing.py"),
-        ({"line_start": 90, "line_end": 90}, "line range"),
     ],
 )
 async def test_hunter_gets_exact_failed_evidence_step_without_a_write(ctx, change, diagnostic):
@@ -326,6 +325,65 @@ async def test_hunter_gets_exact_failed_evidence_step_without_a_write(ctx, chang
     assert any("Step 2" in e and diagnostic in e for e in error["errors"])
     assert "read_code" in error["message"]
     assert await ctx.blackboard.get_finding("f1") is None
+
+
+async def test_hunter_submission_anchors_unique_snippet_drift(ctx):
+    finding = candidate().model_dump()
+    finding["evidence_chain"][1].update({"line_start": 90, "line_end": 90})
+
+    result = await submit(ctx, "hunter", "candidate_finding", finding)
+
+    assert not result.is_error, result.content
+    stored = await ctx.blackboard.get_finding("f1")
+    assert stored is not None and stored.hard_gate_passed
+    step = stored.evidence_chain[1]
+    assert step.line_start == 14
+    assert step.anchor["status"] == "anchored"
+    assert step.anchor["claimed_line_start"] == 90
+    assert stored.anchor["status"] == "anchored"
+    assert stored.anchor["claimed_line_start"] == 22
+
+
+async def test_hunter_submission_cross_file_anchor_corrects_primary_path(ctx, tmp_path):
+    (tmp_path / "a.py").write_text("def entry():\n    pass\n")
+    (tmp_path / "b.py").write_text("def sink():\n    danger(user_input)\n")
+    local = replace(
+        ctx,
+        project_root=tmp_path,
+        hard_gate=HardGateValidator(tmp_path),
+        in_scope_files={"b.py"},
+        anchor_scope_files=("a.py", "b.py"),
+    )
+    finding = {
+        "finding_id": "f1",
+        "title": "Dangerous sink",
+        "vulnerability_type": "code defect",
+        "severity": "high",
+        "file_path": "a.py",
+        "line_start": 1,
+        "line_end": 1,
+        "evidence_chain": [
+            {
+                "step": 1,
+                "role": "sink",
+                "file_path": "a.py",
+                "line_start": 1,
+                "line_end": 1,
+                "code_snippet": "danger(user_input)",
+                "explanation": "Unsafe call.",
+            }
+        ],
+    }
+
+    result = await submit(local, "hunter", "candidate_finding", finding)
+
+    assert not result.is_error, result.content
+    stored = await local.blackboard.get_finding("f1")
+    assert stored is not None
+    assert stored.file_path == "b.py" and stored.line_start == 2
+    assert stored.evidence_chain[0].file_path == "b.py"
+    assert stored.anchor["status"] == "anchored"
+    assert stored.anchor["claimed_file_path"] == "a.py"
 
 
 async def test_gate_and_submission_types_enforce_role_boundaries(ctx):

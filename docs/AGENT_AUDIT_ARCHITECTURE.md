@@ -27,7 +27,7 @@
 ## 工具、证据与共享黑板
 
 - **角色与工具。** 运行时按角色注册工具及参数 schema，再将可写操作限制在已分配的切片或发现。Hunter 用 `submit_candidate_finding` 提交候选，用 `complete_slice` 提交分诊结果。Verifier 可执行相关沙箱测试。[角色注册](../backend/app/services/audit_engine/tools/registry.py)、[任务级约束](../backend/app/services/audit_engine/agents/assignments.py)
-- **HardGate。** 候选必须引用工作区内的文件与有效行号。校验器核对代码片段、符号和主位置的证据覆盖，并返回具体的不匹配项。通过词法校验后，候选仍需接受语义复核和独立验证。[hard_gate.py](../backend/app/services/audit_engine/blackboard/hard_gate.py)
+- **HardGate。** 候选必须引用工作区内的文件与有效行号。校验器先把引文锚定到真实源码：优先在当前文件内做规范化行匹配和词法 token 精确匹配；当前文件无匹配时，可在切片目标文件范围内做唯一跨文件重定位。只有唯一匹配才自动修正位置，多候选或找不到时返回明确诊断。锚定后仍核对代码片段、符号和主位置覆盖。通过词法校验后，候选还需接受语义复核和独立验证。[hard_gate.py](../backend/app/services/audit_engine/blackboard/hard_gate.py)
 - **验证证据与状态。** `sandbox_exec` 和 `sandbox_http` 可以声明 `expect_output`（正则）。只有真实输出命中该预期的调用才算证明，在此之前提交 Tier A/B 确认会被拒绝（`missing_expected_evidence`）；模型填写的 `poc_output` 必须引用本次验证的真实输出，否则被拒绝（`poc_output_mismatch`）。`sandbox_exec(background=true, service_name=...)` 可启动常驻目标服务并立即返回，输出写入 `/work/<service_name>.log`、PID 写入 `/work/<service_name>.pid`，随后可用 `sandbox_http` 探测该服务，并用普通 `sandbox_exec` 命令 `kill $(cat /work/<service_name>.pid)` 停止。这只能确认“声明的预期被真实输出命中”，不能判断 PoC 逻辑本身是否成立。发现状态分三档：Tier A/B 确认为 `verified`（已验证），`tier_c_static` 确认为 `static_confirmed`（静态确认，Verifier 读完源码认为成立但没有执行证据），`inconclusive` 为 `needs_review`（待复核）。未经 Verifier 的发现保持 `new`，人工标记的 `fixed` / `wont_fix` 不会被覆盖。工作台按这三档分组，报告分别给出已验证与静态确认的数量，任务与报告里的“已验证”只统计动态证据。迁移 `029` 按同一规则回填历史数据。[assignments.py](../backend/app/services/audit_engine/agents/assignments.py)、[persistence.py](../backend/app/services/audit_engine/persistence.py)
 - **Shared Blackboard。** 入口、防御机制、污点规范、信号、切片和候选共享一份状态。候选按归一化的漏洞类型、文件和符号生成指纹，无符号时用行区间定位。重复提交合并到同一候选，保留更充分的证据。[store.py](../backend/app/services/audit_engine/blackboard/store.py)
 

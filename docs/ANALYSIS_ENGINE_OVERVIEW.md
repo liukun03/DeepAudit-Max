@@ -174,7 +174,7 @@ Phase 6 · Reporting：Markdown / JSON / HTML / PDF 四格式报告
 
 #### HardGate（反幻觉硬校验）
 
-`blackboard/hard_gate.py`：用 Pygments 做词法级源码校验，Agent 提交的每个发现，其声称的文件/行号/代码片段必须在真实源码中匹配。**信任分级**：工具信号 > 过 HardGate 的 Agent 发现 > 沙箱验证结论。
+`blackboard/hard_gate.py`：先做**源码片段锚定**，再做词法级硬校验。Agent 提交的文件片段会按“规范化逐行精确匹配 → 词法 token 精确子序列 → 当前切片内唯一跨文件匹配”的顺序定位；只有唯一匹配才自动修复，多个候选保持 `ambiguous` 并返回候选位置，不会静默猜测。锚定后会重新核对源码引文、符号范围和主位置覆盖，并记录原始/锚定位置与匹配方式，供持久化、报告和排障使用。**信任分级**：工具信号 > 过 HardGate 的 Agent 发现 > 沙箱验证结论。
 
 #### 运行时协调
 

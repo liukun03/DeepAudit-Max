@@ -36,6 +36,9 @@ class AuditToolContext:
     # Registry construction is synchronous and must never start a sandbox probe.
     taint_backend_ready: bool | None = None
     in_scope_files: set[str] | None = None
+    # Small, explicit file set used for unique cross-file snippet relocation.
+    # Keep this bounded by the caller; ``None`` disables cross-file anchoring.
+    anchor_scope_files: tuple[str, ...] | None = None
 
     tool_timeout_seconds: float | None = None
     # Notified after a candidate finding is committed by HardGate.

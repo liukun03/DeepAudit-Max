@@ -92,6 +92,7 @@ def build_json_report(
                 "is_verified": bool(f.is_verified),
                 "verification_tier": f.verification_tier,
                 "hard_gate_passed": f.hard_gate_passed,
+                "anchor": (f.finding_metadata or {}).get("anchor", {}),
                 "critic_verdict": f.critic_verdict,
                 "critic_confidence": f.critic_confidence,
                 "critic_reasoning": f.critic_reasoning,

@@ -833,6 +833,7 @@ async def sync_pipeline_state(
                     "author_agent_id": cand.author_agent_id,
                     "verification_status": cand.verification_status,
                     "hard_gate_errors": list(cand.hard_gate_errors),
+                    "anchor": cand.anchor,
                 }
             )
             if is_verified and row.verified_at is None:
@@ -1084,6 +1085,7 @@ async def _state_from_tables(db, task: AgentTask) -> dict:
             "hard_gate_errors": meta.get("hard_gate_errors", []),
             "poc_script": f.poc_code,
             "reproduction_steps": f.poc_steps or [],
+            "anchor": meta.get("anchor", {}),
         }
     for n in await rows(AuditBlackboardNote):
         if n.note_type == "defense":

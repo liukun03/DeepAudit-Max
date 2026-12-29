@@ -844,6 +844,9 @@ class AuditOrchestrator:
             taint_backend_ready=self.taint_ready,
             event_bus=self.bus,
             in_scope_files=self.in_scope_files,
+            anchor_scope_files=(
+                tuple(slice_.target_files) if slice_ and slice_.target_files else None
+            ),
             on_finding_committed=(
                 self._notify_finding_committed if role == ModelRole.HUNTER else None
             ),

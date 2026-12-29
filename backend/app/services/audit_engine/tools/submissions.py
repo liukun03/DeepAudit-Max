@@ -27,6 +27,19 @@ class ArchitecturePlan(ToolArgs):
     summary: NonEmpty
 
 
+class EvidenceInput(BaseModel):
+    """Model-supplied evidence step without server-side anchor review metadata."""
+
+    step: int
+    role: Literal["source", "propagator", "sanitizer_bypass", "sink"]
+    file_path: str
+    line_start: int
+    line_end: int
+    symbol: str | None = None
+    code_snippet: str
+    explanation: str
+
+
 class FindingInput(BaseModel):
     """Candidate fields a Hunter may originate. Review, gate and verification
     fields live on the server-side CandidateFinding record only."""
@@ -44,12 +57,12 @@ class FindingInput(BaseModel):
     line_end: int | None = None
     symbol_name: str | None = None
     summary: str = ""
-    evidence_chain: list[EvidenceStep] = Field(min_length=1)
+    evidence_chain: list[EvidenceInput] = Field(min_length=1)
     attack_preconditions: str | list[str] = Field(default_factory=list)
 
     @field_validator("evidence_chain")
     @classmethod
-    def unique_steps(cls, steps: list[EvidenceStep]) -> list[EvidenceStep]:
+    def unique_steps(cls, steps: list[EvidenceInput]) -> list[EvidenceInput]:
         if len({s.step for s in steps}) != len(steps):
             raise ValueError("Each evidence step needs a distinct step number")
         return steps
@@ -266,15 +279,16 @@ class SubmitArtifactTool(AuditTool[Submission]):
         return _submitted(args.artifact_type, payload.model_dump(exclude_unset=True))
 
     async def _candidate(self, payload: FindingInput) -> ToolExecutionResult:
-        if payload.file_path is not None and not self.ctx.includes_file(payload.file_path):
-            return ToolExecutionResult.failure(
-                "outside_scope", "Choose a primary location in the task's file scope."
-            )
-        finding = CandidateFinding(
-            **payload.model_dump(include=_CANDIDATE_FIELDS), author_agent_id=self.ctx.agent_id
-        )
+        candidate_data = payload.model_dump(include=_CANDIDATE_FIELDS)
+        candidate_data["evidence_chain"] = [
+            EvidenceStep(**step.model_dump(), anchor={}) for step in payload.evidence_chain
+        ]
+        finding = CandidateFinding(**candidate_data, author_agent_id=self.ctx.agent_id)
         passed, errors, repairs = await asyncio.to_thread(
-            self.ctx.hard_gate.validate_aligned, finding
+            self.ctx.hard_gate.validate_aligned,
+            finding,
+            anchor=True,
+            allowed_files=self.ctx.anchor_scope_files,
         )
         if not passed:
             return ToolExecutionResult.failure(
@@ -282,6 +296,18 @@ class SubmitArtifactTool(AuditTool[Submission]):
                 "Read the cited lines with read_code, correct the listed evidence and resubmit.",
                 finding_id=finding.finding_id,
                 errors=errors,
+                anchor=finding.anchor,
+                anchor_steps=[
+                    {"step": step.step, **step.anchor}
+                    for step in finding.evidence_chain
+                    if step.anchor and step.anchor.get("status") != "unchanged"
+                ],
+            )
+        if finding.file_path is not None and not self.ctx.includes_file(finding.file_path):
+            return ToolExecutionResult.failure(
+                "outside_scope",
+                "Choose a primary location in the task's file scope.",
+                anchor=finding.anchor,
             )
         for step in finding.evidence_chain:
             if step.step in repairs:
@@ -296,6 +322,7 @@ class SubmitArtifactTool(AuditTool[Submission]):
                         "hard_gate_passed",
                         "hard_gate_errors",
                         "fingerprint",
+                        "anchor",
                     }
                 )
                 if existing.critic_verdict is not None:

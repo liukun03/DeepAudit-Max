@@ -291,6 +291,7 @@ class AgentFindingResponse(BaseModel):
     original_severity: str | None = None
     evidence_chain: list[dict[str, Any]] | None = None
     hard_gate_passed: bool | None = None
+    anchor: dict[str, Any] | None = None
     critic_verdict: str | None = None
     critic_confidence: float | None = None
     critic_reasoning: str | None = None
@@ -721,6 +722,9 @@ def _serialize_finding(finding: AgentFinding) -> AgentFindingResponse:
         original_severity=finding.original_severity,
         evidence_chain=raw_chain if isinstance(raw_chain, list) else None,
         hard_gate_passed=finding.hard_gate_passed,
+        anchor=finding.finding_metadata.get("anchor")
+        if isinstance(finding.finding_metadata, dict)
+        else None,
         critic_verdict=finding.critic_verdict,
         critic_confidence=finding.critic_confidence,
         critic_reasoning=finding.critic_reasoning,

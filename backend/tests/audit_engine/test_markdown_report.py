@@ -327,6 +327,21 @@ def test_json_report_preserves_task_note_metadata():
     assert report_without_note["report_metadata"]["task_note"] is None
 
 
+def test_json_report_exposes_anchor_metadata():
+    anchor = {
+        "status": "anchored",
+        "method": "file_exact",
+        "claimed_file_path": "src/api.py",
+        "claimed_line_start": 2,
+        "claimed_line_end": 2,
+    }
+    finding = _finding(finding_metadata={"anchor": anchor})
+
+    report = build_json_report(_task(), "Example", [finding])
+
+    assert report["findings"][0]["anchor"] == anchor
+
+
 def test_markdown_and_json_report_options_apply_consistently():
     finding = _finding(
         title="SQL injection",

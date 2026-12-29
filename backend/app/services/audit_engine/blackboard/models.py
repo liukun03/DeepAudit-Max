@@ -12,6 +12,7 @@ class EvidenceStep(BaseModel):
     symbol: str | None = None
     code_snippet: str
     explanation: str
+    anchor: dict[str, Any] = Field(default_factory=dict)
 
 
 class DefensePrimitive(BaseModel):
@@ -120,3 +121,4 @@ class CandidateFinding(BaseModel):
     poc_output: str | None = None
     reproduction_steps: list[str] = Field(default_factory=list)
     fingerprint: str | None = None
+    anchor: dict[str, Any] = Field(default_factory=dict)
