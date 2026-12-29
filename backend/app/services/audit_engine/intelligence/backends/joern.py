@@ -158,7 +158,9 @@ def _parse_output(output: str, result: TaintBackendResult) -> None:
         raise ValueError("Incomplete Joern JSON output (missing sentinel)") from exc
     skipped = 0
     for line in lines[start + 1 : stop]:
-        if not line:
+        # Joern writes progress and INFO messages to stdout. Only JSON objects
+        # are flow records; diagnostics must not be reported as malformed flows.
+        if not line.startswith("{"):
             continue
         try:
             row = json.loads(line)

@@ -322,7 +322,18 @@ async def test_joern_analysis_and_interactive_queries_use_cached_cpg():
     }
     record = json.dumps(row, ensure_ascii=False)
     box.joern = executed(
-        stdout="\n".join([record, START, record, "broken", json.dumps(external), END, record])
+        stdout="\n".join(
+            [
+                record,
+                START,
+                "[INFO ] Attempting to determine flows from empty list of sources.",
+                record,
+                "{broken",
+                json.dumps(external),
+                END,
+                record,
+            ]
+        )
     )
     result = await backend.run_taint_analysis(
         box.protocol,
@@ -332,6 +343,7 @@ async def test_joern_analysis_and_interactive_queries_use_cached_cpg():
     )
     assert result.built and result.available and not result.errors
     assert "2 malformed" in result.warnings[0]
+    assert "Attempting to determine flows" not in result.warnings[0]
     assert b"project-store" in box.read(".joern/query.sc")
     (path,) = result.flows
     assert isinstance(path, TaintFlowPath)
