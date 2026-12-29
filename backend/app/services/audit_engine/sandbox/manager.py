@@ -232,7 +232,7 @@ class PersistentSandbox:
             working_dir="/workspace",
             tmpfs={
                 "/work": "rw,nosuid,nodev,mode=0700,uid=1000,gid=1000",
-                "/tmp": "rw,nosuid,nodev,mode=1777",
+                "/tmp": "rw,nosuid,nodev,exec,mode=1777",
                 "/home/sandbox": "rw,nosuid,nodev,mode=0700,uid=1000,gid=1000",
             },
         )
