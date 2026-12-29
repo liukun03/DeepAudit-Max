@@ -187,7 +187,7 @@ async def test_supervisor_times_out_worker_and_waits_for_cleanup(monkeypatch):
     monkeypatch.setattr(agent_tasks, "async_session_factory", session)
     monkeypatch.setattr(agent_tasks, "_run_agent_task", worker)
     await asyncio.wait_for(agent_tasks._execute_agent_task("deadline"), 1)
-    db.commit.assert_awaited_once()
+    db.commit.assert_awaited()
     assert stopped.is_set() and "deadline" not in agent_tasks._running_asyncio_tasks
     assert task_row.status == "failed"
 

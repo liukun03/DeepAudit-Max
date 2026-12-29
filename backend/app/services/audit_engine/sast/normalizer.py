@@ -230,6 +230,7 @@ def normalize_osv(report) -> list[SastSignal]:
                 worst_severity,
                 worst_cwe,
             )
+            advisory_ids = sorted({entry[0] for entry in entries})
             identity = json.dumps(
                 [
                     signal.tool_name,
@@ -237,6 +238,7 @@ def normalize_osv(report) -> list[SastSignal]:
                     dep.get("ecosystem"),
                     dep["name"],
                     dep.get("version", ""),
+                    advisory_ids,
                 ],
                 ensure_ascii=False,
             )

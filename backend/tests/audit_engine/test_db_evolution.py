@@ -4,11 +4,13 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
-from alembic import command, context
 from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.util import CommandError
+from sqlalchemy.orm import Session
+
+from alembic import command, context
 from app.models import (
     AgentEvent,
     AgentFinding,
@@ -23,7 +25,6 @@ from app.models import (
     EngineMode,
     VerificationTier,
 )
-from sqlalchemy.orm import Session
 
 V1 = "009_encrypt_embedding_keys"
 V2 = "010_audit_v2_evolution"
@@ -72,10 +73,12 @@ def add_current_agent_columns(engine):
         )
         conn.exec_driver_sql("ALTER TABLE agent_tasks ADD COLUMN rule_set_id VARCHAR(36)")
         conn.exec_driver_sql("ALTER TABLE agent_tasks ADD COLUMN prompt_template_id VARCHAR(36)")
+        conn.exec_driver_sql("ALTER TABLE agent_findings ADD COLUMN translations JSON")
 
 
 def drop_current_agent_columns(engine):
     with engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE agent_findings DROP COLUMN translations")
         conn.exec_driver_sql("ALTER TABLE agent_tasks DROP COLUMN prompt_template_id")
         conn.exec_driver_sql("ALTER TABLE agent_tasks DROP COLUMN rule_set_id")
         conn.exec_driver_sql("ALTER TABLE agent_tasks DROP COLUMN analysis_mode")
