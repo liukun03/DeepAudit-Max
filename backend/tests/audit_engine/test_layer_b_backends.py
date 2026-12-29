@@ -2,10 +2,12 @@ import asyncio
 import base64
 import json
 from pathlib import PurePosixPath
+from types import SimpleNamespace
 from unittest.mock import create_autospec
 
 import pytest
 import yaml
+
 from app.services.audit_engine.blackboard.models import CustomTaintSpec, SastSignal
 from app.services.audit_engine.intelligence.backends import (
     CodeQLBackend,
@@ -16,6 +18,7 @@ from app.services.audit_engine.intelligence.backends import (
     compile_mad_extension_pack,
     create_taint_backend,
 )
+from app.services.audit_engine.intelligence.backends.codeql import _codeql_resource_settings
 from app.services.audit_engine.sandbox import ExecResult, SandboxProtocol
 
 START = "__QZAUDIT_JOERN_JSON_START__"
@@ -423,6 +426,7 @@ def test_mad_pack_tuple_schemas(language, pack, owner, prefix):
     files = compile_mad_extension_pack(spec)
     assert set(files) == {"qlpack.yml", "models.yml"}
     manifest = yaml.safe_load(files["qlpack.yml"])
+    assert manifest["library"] is True
     assert manifest["extensionTargets"] == {f"codeql/{pack}-all": "*"}
     assert manifest["dataExtensions"] == ["models.yml"]
     groups = {}
@@ -469,6 +473,47 @@ def test_generic_model_keeps_valid_languages_when_an_owner_is_required_elsewhere
     assert extension["data"] == [["builtins", "Member[input].ReturnValue", "remote"]]
 
 
+def test_codeql_resource_settings_follow_sandbox_limits():
+    assert _codeql_resource_settings(SimpleNamespace(spec=SimpleNamespace(memory_limit="6g", cpu_limit=6.0))) == (
+        6144,
+        4608,
+        6,
+    )
+    assert _codeql_resource_settings(SimpleNamespace(spec=SimpleNamespace(memory_limit="1024m", cpu_limit=0.5))) == (
+        1024,
+        768,
+        1,
+    )
+    assert _codeql_resource_settings(SimpleNamespace(spec=SimpleNamespace(memory_limit="4g", cpu_limit=16.0))) == (
+        4096,
+        3072,
+        8,
+    )
+    assert _codeql_resource_settings(object()) == (1024, 768, 2)
+
+
+class _SpecSandbox:
+    def __init__(self, inner, memory_limit: str, cpu_limit: float = 2.0):
+        self._inner = inner
+        self.spec = SimpleNamespace(memory_limit=memory_limit, cpu_limit=cpu_limit)
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+
+async def test_codeql_warns_when_sandbox_memory_is_small():
+    box = Sandbox()
+    box.reports["python"] = sarif()
+    wrapped = _SpecSandbox(box.protocol, "1024m", 2.0)
+    backend = CodeQLBackend()
+    assert (await backend.build(wrapped, ["python"])).built
+    result = await backend.run_taint_analysis(wrapped)
+    assert result.built and not result.errors
+    assert any("1024 MB" in warning for warning in result.warnings)
+    analyze = box.commands(["codeql", "database", "analyze"])[-1]
+    assert "--ram=768" in analyze and "--threads=2" in analyze
+
+
 async def test_codeql_create_routes_deduplicates_and_recovers_supported_languages():
     box = Sandbox()
     box.create_errors.update(
@@ -502,6 +547,7 @@ async def test_codeql_create_routes_deduplicates_and_recovers_supported_language
     creates = box.commands(["codeql", "database", "create"])
     assert len(creates) == 8
     assert len([cmd for cmd in creates if "--build-mode=none" in cmd]) == 4
+    assert all("--ram=768" in cmd and "--threads=2" in cmd for cmd in creates)
     (fallback,) = [c for c in box.protocol.exec.call_args_list if c.kwargs.get("env")]
     assert fallback.args[0][3].endswith("/db_go") and "--build-mode=none" not in fallback.args[0]
     assert fallback.kwargs["env"]["CODEQL_EXTRACTOR_GO_BUILD_TRACING"] == "off"
@@ -553,6 +599,7 @@ async def test_codeql_multi_database_analysis_pack_activation_and_cached_queries
     assert yaml.safe_load(box.read(".codeql/mad_pack/models.yml"))["extensions"]
     commands = box.commands(["codeql", "database", "analyze"])
     for cmd in commands:
+        assert "--ram=768" in cmd and "--threads=2" in cmd
         assert cmd[cmd.index("--additional-packs") + 1] == "/work/.codeql/mad_pack"
         assert cmd[cmd.index("--model-packs") + 1] == manifest["name"]
         assert "--rerun" in cmd

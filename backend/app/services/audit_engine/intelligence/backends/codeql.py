@@ -30,6 +30,45 @@ _DATABASES = ".codeql/databases.json"
 _SARIF = ".codeql/results.sarif"
 _EMPTY_REPORT = '{"version":"2.1.0","runs":[]}'
 _COMPILED = {"cpp", "csharp", "java-kotlin", "go"}
+_MEMORY_LIMIT = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([kmgt]?)b?\s*$", re.I)
+_MEMORY_UNITS_MB = {"": 1.0 / (1024 * 1024), "k": 1.0 / 1024, "m": 1.0, "g": 1024.0, "t": 1024.0 * 1024.0}
+_MAX_CODEQL_THREADS = 8
+
+
+def _memory_limit_mb(sandbox: SandboxProtocol) -> int:
+    """Read the container memory limit in MiB, falling back to the API default."""
+    spec = getattr(sandbox, "spec", None)
+    raw = getattr(spec, "memory_limit", None) if spec is not None else None
+    if not isinstance(raw, str):
+        return 1024
+    match = _MEMORY_LIMIT.fullmatch(raw)
+    if match is None:
+        return 1024
+    value = float(match.group(1)) * _MEMORY_UNITS_MB[match.group(2).lower()]
+    return max(1, int(value))
+
+
+def _codeql_resource_settings(sandbox: SandboxProtocol) -> tuple[int, int, int]:
+    """Return (sandbox_memory_mb, codeql_ram_mb, threads) for this sandbox.
+
+    CodeQL's CLI otherwise picks a small default heap. On real JavaScript and
+    Java databases that leads to either OOM after a few seconds or a slow,
+    timeout-prone analysis. Reserve roughly a quarter of the task container for
+    the OS, extractor, and other processes, and use the sandbox CPU budget for
+    CodeQL threads.
+    """
+    memory_mb = _memory_limit_mb(sandbox)
+    ram_mb = int(memory_mb * 0.75)
+    ram_mb = min(max(256, ram_mb), max(256, memory_mb - 256))
+    spec = getattr(sandbox, "spec", None)
+    try:
+        cpu_limit = float(getattr(spec, "cpu_limit", 2.0) if spec is not None else 2.0)
+    except (TypeError, ValueError):
+        cpu_limit = 2.0
+    if not 0 < cpu_limit < 10**6:
+        cpu_limit = 2.0
+    threads = max(1, min(_MAX_CODEQL_THREADS, int(cpu_limit)))
+    return memory_mb, ram_mb, threads
 
 
 def _indexed(entry: dict, table: list) -> dict:
@@ -143,7 +182,7 @@ class CodeQLBackend(TaintBackend):
         self,
         sandbox: SandboxProtocol,
         languages: list[str],
-        timeout: float = 300.0,
+        timeout: float = 600.0,
     ) -> TaintBackendResult:
         async def create(result: TaintBackendResult) -> None:
             await sandbox.write_work_file(_DATABASES, "[]")
@@ -158,6 +197,8 @@ class CodeQLBackend(TaintBackend):
                 result.warnings.append("No supported CodeQL database languages were detected.")
             if "kotlin" in names:
                 result.warnings.append("CodeQL no-build Java extraction excludes Kotlin source.")
+            _, ram_mb, threads = _codeql_resource_settings(sandbox)
+            resource_flags = [f"--ram={ram_mb}", f"--threads={threads}"]
             ready = []
             for lang in ids:
                 cmd = [
@@ -168,6 +209,7 @@ class CodeQLBackend(TaintBackend):
                     f"--language={lang}",
                     "--source-root=/workspace",
                     "--overwrite",
+                    *resource_flags,
                 ]
                 options = ["--build-mode=none"] if lang in _COMPILED else []
                 run = await sandbox.exec(cmd + options, workdir=_ROOT, timeout=timeout)
@@ -220,7 +262,7 @@ class CodeQLBackend(TaintBackend):
         self,
         sandbox: SandboxProtocol,
         spec: ProjectTaintSpec | None = None,
-        timeout: float = 180.0,
+        timeout: float = 900.0,
     ) -> TaintBackendResult:
         async def analyze(result: TaintBackendResult) -> None:
             try:
@@ -235,13 +277,26 @@ class CodeQLBackend(TaintBackend):
             ):
                 raise ValueError("Invalid CodeQL database manifest")
             result.built = True
+            memory_mb, ram_mb, threads = _codeql_resource_settings(sandbox)
+            if getattr(sandbox, "spec", None) is not None and memory_mb < 4096:
+                result.warnings.append(
+                    f"CodeQL sandbox memory is {memory_mb} MB (heap {ram_mb} MB). "
+                    "Medium or large JavaScript/TypeScript and Java databases "
+                    "typically need at least 6144 MB sandbox memory."
+                )
             await sandbox.write_work_file(_SARIF, _EMPTY_REPORT)
-            flags = []
+            flags = [f"--ram={ram_mb}", f"--threads={threads}"]
             if spec is not None:
                 files = compile_mad_extension_pack(spec, databases, warnings=result.warnings)
                 for name, content in files.items():
                     await sandbox.write_work_file(f".codeql/mad_pack/{name}", content)
-                flags = ["--additional-packs", f"{_ROOT}/mad_pack", "--model-packs", MODEL_PACK]
+                flags = [
+                    *flags,
+                    "--additional-packs",
+                    f"{_ROOT}/mad_pack",
+                    "--model-packs",
+                    MODEL_PACK,
+                ]
             runs = []
             try:
                 for lang in databases:

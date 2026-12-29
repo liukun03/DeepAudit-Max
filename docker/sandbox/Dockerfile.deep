@@ -64,6 +64,9 @@ rm /tmp/codeql.tar.gz
 ln -s /opt/codeql/codeql /usr/local/bin/codeql
 SH
 
+# CodeQL ships precompiled query caches as 0600 root, but tasks run as uid 1000.
+RUN chmod -R a+rX /opt/codeql
+
 USER sandbox
 WORKDIR /workspace
 CMD ["sleep", "infinity"]
