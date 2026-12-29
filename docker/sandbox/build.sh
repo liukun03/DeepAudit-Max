@@ -66,6 +66,9 @@ build_profile() {
     local name=$1 image="qzaudit/sandbox-$1:latest" dockerfile="Dockerfile.$1" target
     local check='python3 --version; node --version; opengrep --version'
     local args=(--load --platform "$platforms")
+    if [[ -n ${DOWNLOAD_PROXY:-} ]]; then
+        args+=(--build-arg "DOWNLOAD_PROXY=${DOWNLOAD_PROXY}")
+    fi
     case "$name" in
         base)
             check='python3 --version; node --version; opengrep --version; cppcheck --version; flawfinder --version; test "$(find /opt/rules/semgrep/java/deepaudit -type f -name "*.yaml" | wc -l)" -eq 19; python3 -c "import flask, fastapi, django, aiohttp, bs4, lxml, yaml, sqlalchemy, sqlparse, cryptography, passlib, bcrypt, jose, paramiko, pytest_asyncio"'

@@ -1,22 +1,43 @@
 # syntax=docker/dockerfile:1
 ARG BASE_IMAGE=qzaudit/sandbox-base:latest
 
-# Share the 2 GB upstream ZIP across targets and resume interrupted downloads.
+# Share each platform's release ZIP across targets and resume interrupted downloads.
 FROM --platform=$BUILDPLATFORM alpine:3.23 AS joern-release
+ARG TARGETARCH
+ARG DOWNLOAD_PROXY=""
 RUN apk add --no-cache aria2 ca-certificates
-RUN --mount=type=cache,id=deepaudit-joern-v4.0.583,target=/downloads,sharing=locked \
-    aria2c --dir=/downloads --out=joern-cli.zip --continue=true --auto-file-renaming=false \
+RUN --mount=type=cache,id=deepaudit-joern-v4.0.721,target=/downloads,sharing=locked <<'SH'
+    set -eu
+    case "$TARGETARCH" in
+        amd64)
+            asset=joern-cli-linux-x86_64.zip
+            sha=19ee9fe283469fafac55e2103b2956fdd9076fe2584155a59c45889435a9df77df480fdb16d54413875d32e7de42ddec9197ba6b547454da0bb094a3d8796cb5
+            ;;
+        arm64)
+            asset=joern-cli-linux-arm64.zip
+            sha=5a8ad0243066da51437c0683a91c414daae89578a4cd367ba019f345cccd138554d157fb4031bf8f8bf511d5be8411c0111c29b03741c27125ed215170d15684
+            ;;
+        *)
+            echo "Unsupported TARGETARCH: $TARGETARCH" >&2
+            exit 1
+            ;;
+    esac
+    proxy_args=""
+    if [ -n "$DOWNLOAD_PROXY" ]; then proxy_args="--all-proxy=$DOWNLOAD_PROXY"; fi
+    aria2c --dir=/downloads --out="$asset" --continue=true --auto-file-renaming=false \
         --split=8 --max-connection-per-server=8 --max-tries=5 --retry-wait=3 \
         --show-console-readout=false --summary-interval=60 \
-        --checksum=sha-256=74e072163b7f1fc1a371a265ca6f1a94a54507eb20bb831babb288d40f4d278e \
-        https://github.com/joernio/joern/releases/download/v4.0.583/joern-cli.zip \
-    && mv /downloads/joern-cli.zip /joern-cli.zip
+        --checksum=sha-512="$sha" \
+        $proxy_args \
+        "https://github.com/joernio/joern/releases/download/v4.0.721/$asset"
+    mv "/downloads/$asset" /joern-cli.zip
+SH
 
 FROM ${BASE_IMAGE}
 ARG TARGETARCH
 USER root
 
-# Joern v4.0.583 specifies JDK 21. Azul provides a headless OpenJDK 21 for Bookworm.
+# Joern v4.0.721 specifies JDK 21. Azul provides a headless OpenJDK 21 for Bookworm.
 RUN <<'SH'
 set -eu
 curl -fsSL --retry 3 https://repos.azul.com/azul-repo.key -o /etc/apt/keyrings/azul.asc
@@ -28,17 +49,10 @@ apt-get clean
 rm -rf /var/lib/apt/lists/*
 SH
 
-# Keep each frontend's native parser for this platform and share identical JARs.
-RUN --mount=from=joern-release,source=/joern-cli.zip,target=/tmp/joern-cli.zip <<'SH'
-set -eu
-case "$TARGETARCH" in
-    amd64) other_linux='*-linux-arm*' ;;
-    arm64) other_linux='*-linux' ;;
-    *) echo "Unsupported TARGETARCH: $TARGETARCH" >&2; exit 1 ;;
-esac
-unzip -q /tmp/joern-cli.zip -d /opt/joern -x '*/bin/astgen/*-mac*' '*/bin/astgen/*.exe' "*/bin/astgen/$other_linux"
-hardlink --ignore-time --respect-name --include '\.jar$' /opt/joern/joern-cli
-SH
+# The platform archive ships this target's native parsers; hardlink identical JARs.
+RUN --mount=from=joern-release,source=/joern-cli.zip,target=/tmp/joern-cli.zip \
+    unzip -q /tmp/joern-cli.zip -d /opt/joern \
+    && hardlink --ignore-time --respect-name --include '\.jar$' /opt/joern/joern-cli
 ENV PATH="/opt/joern/joern-cli:${PATH}"
 
 # GitHub's CodeQL CLI terms cover qualifying open-source analysis and academic
