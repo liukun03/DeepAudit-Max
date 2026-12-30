@@ -112,12 +112,14 @@ if [ -f "backend/pyproject.toml" ]; then
     rm -f backend/pyproject.toml.bak
 fi
 
-# 更新 README.md 中的版本徽章
-print_info "更新 README.md 版本徽章..."
-if [ -f "README.md" ]; then
-    sed -i.bak "s/version-[0-9]*\.[0-9]*\.[0-9]*/version-$NEW_VERSION/" README.md
-    rm -f README.md.bak
-fi
+# 更新各语言 README 中的版本徽章
+print_info "更新各语言 README 版本徽章..."
+for readme in README.md README_EN.md README_CN.md README_JA.md; do
+    if [ -f "$readme" ]; then
+        sed -i.bak "s/version-[0-9]*\.[0-9]*\.[0-9]*/version-$NEW_VERSION/" "$readme"
+        rm -f "$readme.bak"
+    fi
+done
 
 # 更新 docker-compose.yml 中的版本注释
 print_info "更新 docker-compose.yml 版本注释..."
@@ -131,7 +133,7 @@ print_info "提交版本更改..."
 git add frontend/package.json
 git add frontend/pnpm-lock.yaml 2>/dev/null || true
 git add backend/pyproject.toml 2>/dev/null || true
-git add README.md 2>/dev/null || true
+git add README.md README_EN.md README_CN.md README_JA.md 2>/dev/null || true
 git add docker-compose.yml 2>/dev/null || true
 git commit -m "chore: bump version to v$NEW_VERSION" || true
 

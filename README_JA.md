@@ -1,5 +1,7 @@
 # DeepAudit（二次開発・機能強化版）
 
+[简体中文](README.md) | [English](README_EN.md) | **日本語**
+
 [![Version](https://img.shields.io/badge/version-5.0.0-blue.svg)](https://github.com/liukun03/DeepAudit/releases)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776ab.svg)](https://www.python.org/)
