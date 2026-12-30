@@ -82,11 +82,11 @@ docs = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/lintsinghua/DeepAudit"
-Documentation = "https://github.com/lintsinghua/DeepAudit/tree/master/docs"
-Repository = "https://github.com/lintsinghua/DeepAudit"
-Issues = "https://github.com/lintsinghua/DeepAudit/issues"
-Changelog = "https://github.com/lintsinghua/DeepAudit/blob/master/CHANGELOG.md"
+Homepage = "https://github.com/liukun03/DeepAudit-Max"
+Documentation = "https://github.com/liukun03/DeepAudit-Max/tree/master/docs"
+Repository = "https://github.com/liukun03/DeepAudit-Max"
+Issues = "https://github.com/liukun03/DeepAudit-Max/issues"
+Changelog = "https://github.com/liukun03/DeepAudit-Max/blob/master/CHANGELOG.md"
 
 [build-system]
 requires = ["hatchling"]

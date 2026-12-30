@@ -1,4 +1,4 @@
-# DeepAudit v5.0.0 配置说明
+# DeepAudit-Max v5.0.0 配置说明
 
 源码部署将后端配置放在 `backend/.env`。新实例可从 `backend/env.example` 复制模板。生产 Compose 通过其 `backend.environment` 中声明的变量向容器传值。任务的审计范围、并发和预算则在创建任务时设置。
 

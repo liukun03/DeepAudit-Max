@@ -2,17 +2,17 @@
 
 [简体中文](README.md) | **English** | [日本語](README_JA.md)
 
-[![Version](https://img.shields.io/badge/version-5.0.0-blue.svg)](https://github.com/liukun03/DeepAudit/releases)
+[![Version](https://img.shields.io/badge/version-5.0.0-blue.svg)](https://github.com/liukun03/DeepAudit-Max/releases)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776ab.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.100%2B-009688.svg)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-18-61dafb.svg)](https://reactjs.org/)
 
-**DeepAudit-Max** is the **Max-enhanced fork** of [lintsinghua/DeepAudit](https://github.com/lintsinghua/DeepAudit), maintained at [liukun03/DeepAudit](https://github.com/liukun03/DeepAudit), currently at version **5.0.0**.
+**DeepAudit-Max** is the **Max-enhanced fork** of [lintsinghua/DeepAudit](https://github.com/lintsinghua/DeepAudit), maintained at [liukun03/DeepAudit-Max](https://github.com/liukun03/DeepAudit-Max), currently at version **5.0.0**.
 
 The original project already provides deterministic code indexing, the six-phase multi-agent audit engine, HardGate validation, Joern/CodeQL engines, Docker sandboxes, and baseline reporting. DeepAudit-Max does not reimplement those foundations. It focuses on the gaps that matter in production: **durable task execution, multi-user controls, model governance, observability, reliable reporting, and maintainable operations**.
 
-> This README focuses on what DeepAudit-Max adds, changes, and fixes relative to the upstream project. The complete code and commit-by-commit history are available at [commits/master](https://github.com/liukun03/DeepAudit/commits/master/).
+> This README focuses on what DeepAudit-Max adds, changes, and fixes relative to the upstream project. The complete code and commit-by-commit history are available at [commits/master](https://github.com/liukun03/DeepAudit-Max/commits/master/).
 >
 > To preserve upgrade compatibility, the `deepaudit` package name, database name, Docker image repository, environment variable prefixes, and API paths remain unchanged. DeepAudit-Max is the public project name of this fork.
 
@@ -209,22 +209,22 @@ Implementation: `docker/sandbox/`, `docker-compose.prod.yml`, `docker-compose.pr
 
 | Change | Key commits |
 | --- | --- |
-| Queue-mode Worker, lifecycle, file scan | [`d073f08`](https://github.com/liukun03/DeepAudit/commit/d073f08) |
-| Queued instant analysis and persistence | [`bf56da2`](https://github.com/liukun03/DeepAudit/commit/bf56da2) |
-| Multi-profile LLM configuration | [`d92c6d4`](https://github.com/liukun03/DeepAudit/commit/d92c6d4) |
-| Default models, discovery, history scope | [`e1f4506`](https://github.com/liukun03/DeepAudit/commit/e1f4506) |
-| Registration approval and employee-ID usernames | [`b8e74c0`](https://github.com/liukun03/DeepAudit/commit/b8e74c0) |
-| Unified log center and retention | [`4c1c6ce`](https://github.com/liukun03/DeepAudit/commit/4c1c6ce) |
-| Runtime Monitor and container controls | [`8ef4dcd`](https://github.com/liukun03/DeepAudit/commit/8ef4dcd) |
-| Server-side reporting and background jobs | [`45f9455`](https://github.com/liukun03/DeepAudit/commit/45f9455) [`3471b48`](https://github.com/liukun03/DeepAudit/commit/3471b48) |
-| Standard-engine token/efficiency optimization and cache | [`1ee0e61`](https://github.com/liukun03/DeepAudit/commit/1ee0e61) |
-| Architect slice split and triage diagnostics | [`7b7197b`](https://github.com/liukun03/DeepAudit/commit/7b7197b) |
-| HardGate source-snippet anchoring | [`8b02b1d`](https://github.com/liukun03/DeepAudit/commit/8b02b1d) |
-| Java security rule pack | [`6a10b22`](https://github.com/liukun03/DeepAudit/commit/6a10b22) |
-| VulnGym evaluation harness | [`cb8de22`](https://github.com/liukun03/DeepAudit/commit/cb8de22) |
-| ACR images, branding, light-mode UI screenshots | [`8bf5d20`](https://github.com/liukun03/DeepAudit/commit/8bf5d20) [`fdb2cee`](https://github.com/liukun03/DeepAudit/commit/fdb2cee) |
+| Queue-mode Worker, lifecycle, file scan | [`d073f08`](https://github.com/liukun03/DeepAudit-Max/commit/d073f08) |
+| Queued instant analysis and persistence | [`bf56da2`](https://github.com/liukun03/DeepAudit-Max/commit/bf56da2) |
+| Multi-profile LLM configuration | [`d92c6d4`](https://github.com/liukun03/DeepAudit-Max/commit/d92c6d4) |
+| Default models, discovery, history scope | [`e1f4506`](https://github.com/liukun03/DeepAudit-Max/commit/e1f4506) |
+| Registration approval and employee-ID usernames | [`b8e74c0`](https://github.com/liukun03/DeepAudit-Max/commit/b8e74c0) |
+| Unified log center and retention | [`4c1c6ce`](https://github.com/liukun03/DeepAudit-Max/commit/4c1c6ce) |
+| Runtime Monitor and container controls | [`8ef4dcd`](https://github.com/liukun03/DeepAudit-Max/commit/8ef4dcd) |
+| Server-side reporting and background jobs | [`45f9455`](https://github.com/liukun03/DeepAudit-Max/commit/45f9455) [`3471b48`](https://github.com/liukun03/DeepAudit-Max/commit/3471b48) |
+| Standard-engine token/efficiency optimization and cache | [`1ee0e61`](https://github.com/liukun03/DeepAudit-Max/commit/1ee0e61) |
+| Architect slice split and triage diagnostics | [`7b7197b`](https://github.com/liukun03/DeepAudit-Max/commit/7b7197b) |
+| HardGate source-snippet anchoring | [`8b02b1d`](https://github.com/liukun03/DeepAudit-Max/commit/8b02b1d) |
+| Java security rule pack | [`6a10b22`](https://github.com/liukun03/DeepAudit-Max/commit/6a10b22) |
+| VulnGym evaluation harness | [`cb8de22`](https://github.com/liukun03/DeepAudit-Max/commit/cb8de22) |
+| ACR images, branding, light-mode UI screenshots | [`8bf5d20`](https://github.com/liukun03/DeepAudit-Max/commit/8bf5d20) [`fdb2cee`](https://github.com/liukun03/DeepAudit-Max/commit/fdb2cee) |
 
-For the complete history, see [commits/master](https://github.com/liukun03/DeepAudit/commits/master/).
+For the complete history, see [commits/master](https://github.com/liukun03/DeepAudit-Max/commits/master/).
 
 ---
 
@@ -377,7 +377,7 @@ docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:deep-5.
 Set `SECRET_KEY`, administrator bootstrap variables, and LLM configuration before starting:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit/master/docker-compose.prod.yml -o docker-compose.prod.yml
+curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit-Max/master/docker-compose.prod.yml -o docker-compose.prod.yml
 docker compose -f docker-compose.prod.yml up -d
 ```
 
@@ -386,8 +386,8 @@ Both `docker-compose.prod.yml` and `docker-compose.prod.cn.yml` default to the A
 ### Source Development
 
 ```bash
-git clone https://github.com/liukun03/DeepAudit.git
-cd DeepAudit
+git clone https://github.com/liukun03/DeepAudit-Max.git
+cd DeepAudit-Max
 cp backend/env.example backend/.env
 
 docker compose up -d db redis

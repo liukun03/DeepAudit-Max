@@ -1,4 +1,4 @@
-# DeepAudit 分析引擎总览
+# DeepAudit-Max 分析引擎总览
 
 > 适用版本：当前仓库实现。本文面向需要全面了解项目分析引擎现状的读者，覆盖三个引擎模式（standard / deep_joern / deep_codeql）的架构、协作机制、部署与许可约束。
 

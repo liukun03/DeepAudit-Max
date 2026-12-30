@@ -1,4 +1,4 @@
-# DeepAudit v5.0.0 Agent 审计引擎
+# DeepAudit-Max v5.0.0 Agent 审计引擎
 
 `backend/app/services/audit_engine/` 是生产审计引擎。它的数据库标识是 `v2`。`pipeline.py` 定义输入、覆盖率和结果契约，`run_standalone_audit` 可脱离数据库运行。API worker 在 `persistence.py` 中接入数据库、事件流和检查点。[引擎入口](../backend/app/services/audit_engine/pipeline.py)
 

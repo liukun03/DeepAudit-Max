@@ -2,17 +2,17 @@
 
 [简体中文](README.md) | [English](README_EN.md) | **日本語**
 
-[![Version](https://img.shields.io/badge/version-5.0.0-blue.svg)](https://github.com/liukun03/DeepAudit/releases)
+[![Version](https://img.shields.io/badge/version-5.0.0-blue.svg)](https://github.com/liukun03/DeepAudit-Max/releases)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776ab.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.100%2B-009688.svg)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-18-61dafb.svg)](https://reactjs.org/)
 
-**DeepAudit-Max** は [lintsinghua/DeepAudit](https://github.com/lintsinghua/DeepAudit) の **Max 強化版フォーク**であり、[liukun03/DeepAudit](https://github.com/liukun03/DeepAudit) で管理されています。現在のバージョンは **5.0.0** です。
+**DeepAudit-Max** は [lintsinghua/DeepAudit](https://github.com/lintsinghua/DeepAudit) の **Max 強化版フォーク**であり、[liukun03/DeepAudit-Max](https://github.com/liukun03/DeepAudit-Max) で管理されています。現在のバージョンは **5.0.0** です。
 
 原プロジェクトには、決定論的コード索引、6 段階マルチエージェント監査、HardGate、Joern/CodeQL、Docker サンドボックス、基本レポート機能がすでにあります。DeepAudit-Max はそれらを再実装せず、**本番運用・マルチユーザー・タスク信頼性・モデルガバナンス・監視・障害調査**の不足部分を強化しています。
 
-> この README では、DeepAudit-Max が原プロジェクトから何を追加・変更・修正したかに焦点を当てます。コードと個別コミットは [commits/master](https://github.com/liukun03/DeepAudit/commits/master/) で確認できます。
+> この README では、DeepAudit-Max が原プロジェクトから何を追加・変更・修正したかに焦点を当てます。コードと個別コミットは [commits/master](https://github.com/liukun03/DeepAudit-Max/commits/master/) で確認できます。
 >
 > アップグレード互換性のため、`deepaudit` パッケージ名、DB 名、Docker イメージリポジトリ名、環境変数プレフィックス、API パスは原プロジェクトのまま維持しています。DeepAudit-Max は本フォークの対外的なプロジェクト名です。
 
@@ -209,22 +209,22 @@
 
 | 変更 | 主要コミット |
 | --- | --- |
-| キューモード Worker、ライフサイクル、ファイルスキャン | [`d073f08`](https://github.com/liukun03/DeepAudit/commit/d073f08) |
-| 即時分析のキューと永続化 | [`bf56da2`](https://github.com/liukun03/DeepAudit/commit/bf56da2) |
-| 複数 LLM 設定 Profile | [`d92c6d4`](https://github.com/liukun03/DeepAudit/commit/d92c6d4) |
-| 既定モデル、モデル検出、履歴範囲 | [`e1f4506`](https://github.com/liukun03/DeepAudit/commit/e1f4506) |
-| 登録承認と工号式ユーザー名 | [`b8e74c0`](https://github.com/liukun03/DeepAudit/commit/b8e74c0) |
-| 統合ログセンターと保持期間 | [`4c1c6ce`](https://github.com/liukun03/DeepAudit/commit/4c1c6ce) |
-| Runtime Monitor とコンテナ制御 | [`8ef4dcd`](https://github.com/liukun03/DeepAudit/commit/8ef4dcd) |
-| サーバー側レポートと非同期出力 | [`45f9455`](https://github.com/liukun03/DeepAudit/commit/45f9455) [`3471b48`](https://github.com/liukun03/DeepAudit/commit/3471b48) |
-| 標準エンジンの Token/効率最適化とキャッシュ | [`1ee0e61`](https://github.com/liukun03/DeepAudit/commit/1ee0e61) |
-| Architect スライス分割とトリアージ診断 | [`7b7197b`](https://github.com/liukun03/DeepAudit/commit/7b7197b) |
-| HardGate ソーススニペットアンカー | [`8b02b1d`](https://github.com/liukun03/DeepAudit/commit/8b02b1d) |
-| Java セキュリティルールパック | [`6a10b22`](https://github.com/liukun03/DeepAudit/commit/6a10b22) |
-| VulnGym 評価ハーネス | [`cb8de22`](https://github.com/liukun03/DeepAudit/commit/cb8de22) |
-| ACR イメージ、ブランド統一、ライトモード UI 画像 | [`8bf5d20`](https://github.com/liukun03/DeepAudit/commit/8bf5d20) [`fdb2cee`](https://github.com/liukun03/DeepAudit/commit/fdb2cee) |
+| キューモード Worker、ライフサイクル、ファイルスキャン | [`d073f08`](https://github.com/liukun03/DeepAudit-Max/commit/d073f08) |
+| 即時分析のキューと永続化 | [`bf56da2`](https://github.com/liukun03/DeepAudit-Max/commit/bf56da2) |
+| 複数 LLM 設定 Profile | [`d92c6d4`](https://github.com/liukun03/DeepAudit-Max/commit/d92c6d4) |
+| 既定モデル、モデル検出、履歴範囲 | [`e1f4506`](https://github.com/liukun03/DeepAudit-Max/commit/e1f4506) |
+| 登録承認と工号式ユーザー名 | [`b8e74c0`](https://github.com/liukun03/DeepAudit-Max/commit/b8e74c0) |
+| 統合ログセンターと保持期間 | [`4c1c6ce`](https://github.com/liukun03/DeepAudit-Max/commit/4c1c6ce) |
+| Runtime Monitor とコンテナ制御 | [`8ef4dcd`](https://github.com/liukun03/DeepAudit-Max/commit/8ef4dcd) |
+| サーバー側レポートと非同期出力 | [`45f9455`](https://github.com/liukun03/DeepAudit-Max/commit/45f9455) [`3471b48`](https://github.com/liukun03/DeepAudit-Max/commit/3471b48) |
+| 標準エンジンの Token/効率最適化とキャッシュ | [`1ee0e61`](https://github.com/liukun03/DeepAudit-Max/commit/1ee0e61) |
+| Architect スライス分割とトリアージ診断 | [`7b7197b`](https://github.com/liukun03/DeepAudit-Max/commit/7b7197b) |
+| HardGate ソーススニペットアンカー | [`8b02b1d`](https://github.com/liukun03/DeepAudit-Max/commit/8b02b1d) |
+| Java セキュリティルールパック | [`6a10b22`](https://github.com/liukun03/DeepAudit-Max/commit/6a10b22) |
+| VulnGym 評価ハーネス | [`cb8de22`](https://github.com/liukun03/DeepAudit-Max/commit/cb8de22) |
+| ACR イメージ、ブランド統一、ライトモード UI 画像 | [`8bf5d20`](https://github.com/liukun03/DeepAudit-Max/commit/8bf5d20) [`fdb2cee`](https://github.com/liukun03/DeepAudit-Max/commit/fdb2cee) |
 
-完全な履歴は [commits/master](https://github.com/liukun03/DeepAudit/commits/master/) を参照してください。
+完全な履歴は [commits/master](https://github.com/liukun03/DeepAudit-Max/commits/master/) を参照してください。
 
 ---
 
@@ -377,7 +377,7 @@ docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:deep-5.
 起動前に `SECRET_KEY`、管理者初期化変数、LLM 設定を設定してください：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit/master/docker-compose.prod.yml -o docker-compose.prod.yml
+curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit-Max/master/docker-compose.prod.yml -o docker-compose.prod.yml
 docker compose -f docker-compose.prod.yml up -d
 ```
 
@@ -386,8 +386,8 @@ docker compose -f docker-compose.prod.yml up -d
 ### ソース開発
 
 ```bash
-git clone https://github.com/liukun03/DeepAudit.git
-cd DeepAudit
+git clone https://github.com/liukun03/DeepAudit-Max.git
+cd DeepAudit-Max
 cp backend/env.example backend/.env
 
 docker compose up -d db redis

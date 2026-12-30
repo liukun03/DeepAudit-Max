@@ -2,19 +2,19 @@
 
 **简体中文** | [English](README_EN.md) | [日本語](README_JA.md)
 
-[![Version](https://img.shields.io/badge/version-5.0.0-blue.svg)](https://github.com/liukun03/DeepAudit/releases)
+[![Version](https://img.shields.io/badge/version-5.0.0-blue.svg)](https://github.com/liukun03/DeepAudit-Max/releases)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776ab.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.100%2B-009688.svg)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-18-61dafb.svg)](https://reactjs.org/)
 
-**DeepAudit-Max** 是基于 [lintsinghua/DeepAudit](https://github.com/lintsinghua/DeepAudit) 的 **Max 增强版二次开发项目**，维护仓库为 [liukun03/DeepAudit](https://github.com/liukun03/DeepAudit)，当前版本 **5.0.0**。
+**DeepAudit-Max** 是基于 [lintsinghua/DeepAudit](https://github.com/lintsinghua/DeepAudit) 的 **Max 增强版二次开发项目**，维护仓库为 [liukun03/DeepAudit-Max](https://github.com/liukun03/DeepAudit-Max)，当前版本 **5.0.0**。
 
 原项目已经提供了确定性代码索引、六阶段 Multi-Agent 审计、HardGate、Joern/CodeQL、Docker 沙箱和基础报告能力。DeepAudit-Max 不重复建设这些基础能力，重点补齐它在**生产部署、多用户、任务可靠性、模型治理、审计可观测性和运维排障**上的差距。
 
 原计划是基于原项目进行二开，持续迭代供公司内部使用，后计划还是采购商业产品（公司给预算了……），所以把项目开源出来。短时间内，迭代了较多功能，所以架构设计上可能存在不合理的地方，来不及解决。项目整体来讲确实还存在很多优化、提升的地方……
 
-> 本文档只介绍 DeepAudit-Max 相对原项目新增了什么、改变了什么、修复了什么。完整代码和逐次提交可在 [commits/master](https://github.com/liukun03/DeepAudit/commits/master/) 查看。
+> 本文档只介绍 DeepAudit-Max 相对原项目新增了什么、改变了什么、修复了什么。完整代码和逐次提交可在 [commits/master](https://github.com/liukun03/DeepAudit-Max/commits/master/) 查看。
 >
 > 为保持升级兼容，`deepaudit` 包名、数据库名、Docker 镜像仓库名、环境变量前缀和 API 路径继续沿用原项目；DeepAudit-Max 是本仓库的对外项目名称。
 
@@ -211,22 +211,22 @@
 
 | 改动 | 关键提交 |
 | --- | --- |
-| 队列模式 Worker、任务生命周期、文件扫描 | [`d073f08`](https://github.com/liukun03/DeepAudit/commit/d073f08) |
-| 即时分析队列与持久化 | [`bf56da2`](https://github.com/liukun03/DeepAudit/commit/bf56da2) |
-| 多 LLM 配置 Profile | [`d92c6d4`](https://github.com/liukun03/DeepAudit/commit/d92c6d4) |
-| 默认模型、模型发现与历史范围 | [`e1f4506`](https://github.com/liukun03/DeepAudit/commit/e1f4506) |
-| 注册审批与工号式用户名 | [`b8e74c0`](https://github.com/liukun03/DeepAudit/commit/b8e74c0) |
-| 统一日志中心与保留期 | [`4c1c6ce`](https://github.com/liukun03/DeepAudit/commit/4c1c6ce) |
-| Runtime Monitor 与容器控制 | [`8ef4dcd`](https://github.com/liukun03/DeepAudit/commit/8ef4dcd) |
-| 服务端报告重建与异步导出 | [`45f9455`](https://github.com/liukun03/DeepAudit/commit/45f9455) [`3471b48`](https://github.com/liukun03/DeepAudit/commit/3471b48) |
-| 标准引擎 Token/效率优化与缓存 | [`1ee0e61`](https://github.com/liukun03/DeepAudit/commit/1ee0e61) |
-| Architect 切片拆分与分诊诊断 | [`7b7197b`](https://github.com/liukun03/DeepAudit/commit/7b7197b) |
-| HardGate 源码片段锚定 | [`8b02b1d`](https://github.com/liukun03/DeepAudit/commit/8b02b1d) |
-| Java 安全规则包 | [`6a10b22`](https://github.com/liukun03/DeepAudit/commit/6a10b22) |
-| VulnGym 评测入口 | [`cb8de22`](https://github.com/liukun03/DeepAudit/commit/cb8de22) |
-| ACR 镜像、品牌统一和浅色界面截图 | [`8bf5d20`](https://github.com/liukun03/DeepAudit/commit/8bf5d20) [`fdb2cee`](https://github.com/liukun03/DeepAudit/commit/fdb2cee) |
+| 队列模式 Worker、任务生命周期、文件扫描 | [`d073f08`](https://github.com/liukun03/DeepAudit-Max/commit/d073f08) |
+| 即时分析队列与持久化 | [`bf56da2`](https://github.com/liukun03/DeepAudit-Max/commit/bf56da2) |
+| 多 LLM 配置 Profile | [`d92c6d4`](https://github.com/liukun03/DeepAudit-Max/commit/d92c6d4) |
+| 默认模型、模型发现与历史范围 | [`e1f4506`](https://github.com/liukun03/DeepAudit-Max/commit/e1f4506) |
+| 注册审批与工号式用户名 | [`b8e74c0`](https://github.com/liukun03/DeepAudit-Max/commit/b8e74c0) |
+| 统一日志中心与保留期 | [`4c1c6ce`](https://github.com/liukun03/DeepAudit-Max/commit/4c1c6ce) |
+| Runtime Monitor 与容器控制 | [`8ef4dcd`](https://github.com/liukun03/DeepAudit-Max/commit/8ef4dcd) |
+| 服务端报告重建与异步导出 | [`45f9455`](https://github.com/liukun03/DeepAudit-Max/commit/45f9455) [`3471b48`](https://github.com/liukun03/DeepAudit-Max/commit/3471b48) |
+| 标准引擎 Token/效率优化与缓存 | [`1ee0e61`](https://github.com/liukun03/DeepAudit-Max/commit/1ee0e61) |
+| Architect 切片拆分与分诊诊断 | [`7b7197b`](https://github.com/liukun03/DeepAudit-Max/commit/7b7197b) |
+| HardGate 源码片段锚定 | [`8b02b1d`](https://github.com/liukun03/DeepAudit-Max/commit/8b02b1d) |
+| Java 安全规则包 | [`6a10b22`](https://github.com/liukun03/DeepAudit-Max/commit/6a10b22) |
+| VulnGym 评测入口 | [`cb8de22`](https://github.com/liukun03/DeepAudit-Max/commit/cb8de22) |
+| ACR 镜像、品牌统一和浅色界面截图 | [`8bf5d20`](https://github.com/liukun03/DeepAudit-Max/commit/8bf5d20) [`fdb2cee`](https://github.com/liukun03/DeepAudit-Max/commit/fdb2cee) |
 
-完整历史请查看 [commits/master](https://github.com/liukun03/DeepAudit/commits/master/)。
+完整历史请查看 [commits/master](https://github.com/liukun03/DeepAudit-Max/commits/master/)。
 
 ---
 
@@ -379,7 +379,7 @@ docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:deep-5.
 启动生产清单前先设置 `SECRET_KEY`、管理员初始化变量和 LLM 配置：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit/master/docker-compose.prod.yml -o docker-compose.prod.yml
+curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit-Max/master/docker-compose.prod.yml -o docker-compose.prod.yml
 docker compose -f docker-compose.prod.yml up -d
 ```
 
@@ -388,8 +388,8 @@ docker compose -f docker-compose.prod.yml up -d
 ### 源码开发与构建
 
 ```bash
-git clone https://github.com/liukun03/DeepAudit.git
-cd DeepAudit
+git clone https://github.com/liukun03/DeepAudit-Max.git
+cd DeepAudit-Max
 cp backend/env.example backend/.env
 
 # 启动基础设施

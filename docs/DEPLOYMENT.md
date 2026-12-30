@@ -1,4 +1,4 @@
-# DeepAudit v5.0.0 部署指南
+# DeepAudit-Max v5.0.0 部署指南
 
 生产 Compose 使用阿里云 ACR 预构建的 **linux/amd64** 镜像，源码 Compose 在本机构建前后端和基础沙箱。两种方式都使用 PostgreSQL 15 和 Redis 7，并会在 API 启动前执行 Alembic 迁移。
 
@@ -46,7 +46,7 @@ registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:5.0.0
 获取生产清单并启动：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit/master/docker-compose.prod.yml -o docker-compose.prod.yml
+curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit-Max/master/docker-compose.prod.yml -o docker-compose.prod.yml
 docker compose -f docker-compose.prod.yml up -d
 docker compose -f docker-compose.prod.yml ps -a
 ```
@@ -54,7 +54,7 @@ docker compose -f docker-compose.prod.yml ps -a
 `docker-compose.prod.cn.yml` 保留为原来的国内部署入口，当前同样使用阿里云 ACR 镜像：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit/master/docker-compose.prod.cn.yml -o docker-compose.prod.cn.yml
+curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit-Max/master/docker-compose.prod.cn.yml -o docker-compose.prod.cn.yml
 docker compose -f docker-compose.prod.cn.yml up -d
 ```
 
@@ -63,8 +63,8 @@ docker compose -f docker-compose.prod.cn.yml up -d
 ## 从源码部署
 
 ```bash
-git clone --branch master https://github.com/liukun03/DeepAudit.git
-cd DeepAudit
+git clone --branch master https://github.com/liukun03/DeepAudit-Max.git
+cd DeepAudit-Max
 cp backend/env.example backend/.env
 ```
 
