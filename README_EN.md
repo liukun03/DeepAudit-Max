@@ -48,7 +48,7 @@ This fork mainly improves production readiness: reliable queueing and recovery, 
 
 ## Web UI and Task Detail Enhancements
 
-> All screenshots below come from the real **DEEPAUDIT v5.0.0** frontend in this repository (using local demo data), not design mockups. The UI supports English/Chinese switching, light/dark/system themes, a collapsible desktop sidebar, and a mobile drawer.
+> All screenshots below are taken in **light mode** from the real **DEEPAUDIT v5.0.0** frontend in this repository (using local demo data), not design mockups. The UI supports English/Chinese switching, light/dark/system themes, a collapsible desktop sidebar, and a mobile drawer.
 
 ### Overview, Projects, and Task Entry
 
