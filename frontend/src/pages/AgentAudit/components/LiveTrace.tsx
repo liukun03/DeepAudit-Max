@@ -70,7 +70,7 @@ function TraceToolbar({ taskId, connection, view, total, active, agent, fileScan
     setExporting(true);
     try {
       const blob = await exportAgentEvents(taskId, format, fileScan ? undefined : agent || undefined);
-      downloadBlob(blob, `qzaudit-activity-log-${taskId.slice(0, 8)}.${format === "json" ? "json" : "md"}`);
+      downloadBlob(blob, `deepaudit-activity-log-${taskId.slice(0, 8)}.${format === "json" ? "json" : "md"}`);
     } catch {
       toast.error(translate("agent:couldNotExportLog"));
     } finally {

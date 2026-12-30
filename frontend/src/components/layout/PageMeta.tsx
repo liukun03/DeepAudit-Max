@@ -32,7 +32,7 @@ export default function PageMeta({
 }: PageMetaProps) {
   const { t } = useTranslation();
   const pageTitle = titleKey ? t(titleKey) : title;
-  const fullTitle = pageTitle && pageTitle !== "QZAUDIT" ? `${pageTitle} - QZAUDIT` : "QZAUDIT";
+  const fullTitle = pageTitle && pageTitle !== "DEEPAUDIT" ? `${pageTitle} - DEEPAUDIT` : "DEEPAUDIT";
   description ??= t("common:aiPoweredCodeAuditingForSecurityPerformanceAndCode");
   keywords ??= t("common:codeAuditCodeQualityAiAnalysisSecurityTestingPerformance");
 
@@ -49,7 +49,7 @@ export default function PageMeta({
       <meta property="og:image" content={image} />
       <meta property="og:url" content={url} />
       <meta property="og:type" content="website" />
-      <meta property="og:site_name" content="QZAUDIT" />
+      <meta property="og:site_name" content="DEEPAUDIT" />
 
       {/* Twitter Card */}
       <meta name="twitter:card" content="summary_large_image" />
@@ -59,7 +59,7 @@ export default function PageMeta({
 
       {/* 其他 */}
       <meta name="robots" content="index, follow" />
-      <meta name="author" content="QZAUDIT" />
+      <meta name="author" content="DEEPAUDIT" />
       <link rel="canonical" href={url} />
     </Helmet>
   );

@@ -106,7 +106,7 @@ def test_markdown_report_has_readable_structure_and_escaped_cells():
 
     markdown = build_markdown_report(task, "示例 | 项目\n仓库", findings)
 
-    assert markdown.startswith("# QZAUDIT 安全审计报告 — 示例 | 项目 仓库\n")
+    assert markdown.startswith("# DEEPAUDIT 安全审计报告 — 示例 | 项目 仓库\n")
     sections = (
         "## 报告信息",
         "## 执行摘要",
@@ -156,7 +156,7 @@ def test_markdown_report_uses_english_labels():
         locale="en-US",
     )
 
-    assert markdown.startswith("# QZAUDIT Security Audit Report — Payments API\n")
+    assert markdown.startswith("# DEEPAUDIT Security Audit Report — Payments API\n")
     for heading in (
         "## Report Information",
         "## Execution Summary",
@@ -197,7 +197,7 @@ def test_file_scan_markdown_report_uses_scan_language_without_agent_review():
         ],
     )
 
-    assert markdown.startswith("# QZAUDIT 快速扫描报告 — Small Change\n")
+    assert markdown.startswith("# DEEPAUDIT 快速扫描报告 — Small Change\n")
     assert "| 扫描模式 | 快速扫描 / 全仓快速扫描 |" in markdown
     assert "| 扫描文件 | 2 / 3 |" in markdown
     assert "| 扫描发现数 | 1 |" in markdown
@@ -232,7 +232,7 @@ def test_file_scan_markdown_report_uses_english_scan_labels():
         locale="en-US",
     )
 
-    assert markdown.startswith("# QZAUDIT Quick Scan Report — Payments API\n")
+    assert markdown.startswith("# DEEPAUDIT Quick Scan Report — Payments API\n")
     assert "| Scan Mode | Quick Scan / Quick Repository Scan |" in markdown
     assert "| Scanned Files | 2 / 3 |" in markdown
     assert "| Scan Findings | 1 |" in markdown
@@ -459,7 +459,7 @@ def test_file_scan_html_report_uses_scan_language_without_agent_review():
         ],
     )
 
-    assert "<h1>QZAUDIT 快速扫描报告 — Small Change</h1>" in html
+    assert "<h1>DEEPAUDIT 快速扫描报告 — Small Change</h1>" in html
     assert "扫描模式" in html and "快速扫描 / 全仓快速扫描" in html
     assert "扫描文件" in html and "2 / 3" in html
     assert "扫描发现数" in html

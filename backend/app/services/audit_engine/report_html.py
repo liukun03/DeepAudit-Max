@@ -83,9 +83,9 @@ def build_html_report(
     parts: list[str] = [
         "<!DOCTYPE html>",
         f'<html lang="{_cell(t.lang)}"><head><meta charset="utf-8">',
-        f"<title>QZAUDIT {escape(title)} — {escape(str(project or ''))}</title>",
+        f"<title>DEEPAUDIT {escape(title)} — {escape(str(project or ''))}</title>",
         f"<style>{_STYLE}</style></head><body>",
-        f"<h1>QZAUDIT {escape(title)} — {escape(str(project or ''))}</h1>",
+        f"<h1>DEEPAUDIT {escape(title)} — {escape(str(project or ''))}</h1>",
     ]
 
     if metadata:

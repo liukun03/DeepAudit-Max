@@ -143,7 +143,7 @@ async def stream_activity_log(
             yield '{"metadata": ' + json.dumps(metadata, ensure_ascii=False) + ', "events": ['
         else:
             yield (
-                "# QZAUDIT Activity Log\n\n"
+                "# DEEPAUDIT Activity Log\n\n"
                 f"- Task ID: {_log_inline(metadata['task_id'])}\n"
                 f"- Status: {_log_inline(metadata['task_status'])}\n"
                 f"- Exported at: {_log_inline(metadata['exported_at'])}\n"

@@ -503,7 +503,7 @@ export default function Projects() {
               <div className="w-3 h-3 rounded-full bg-green-500/80" />
             </div>
             <span className="ml-2 font-mono text-xs text-muted-foreground tracking-wider">
-              new_project@qzaudit
+              new_project@deepaudit
             </span>
           </div>
 
@@ -1377,7 +1377,7 @@ export default function Projects() {
               <div className="w-3 h-3 rounded-full bg-green-500/80" />
             </div>
             <span className="ml-2 font-mono text-xs text-muted-foreground tracking-wider">
-              edit_project@qzaudit
+              edit_project@deepaudit
             </span>
           </div>
 
@@ -1635,7 +1635,7 @@ export default function Projects() {
               <div className="w-3 h-3 rounded-full bg-green-500/80" />
             </div>
             <span className="ml-2 font-mono text-xs text-rose-600 dark:text-rose-400 tracking-wider">
-              confirm_delete@qzaudit
+              confirm_delete@deepaudit
             </span>
           </div>
 

@@ -22,7 +22,7 @@ All notable changes to this project will be documented in this file.
 - Added explicit task-run outcomes, content-addressed context artifacts, 64-bit Worker instance identifiers, unique project memberships, and incremental persistence improvements for events, checkpoints, and blackboard updates.
 - Reorganized system and personal settings, defaulted the frontend to system appearance, compacted management and history views, and replaced pixel fonts with Inter and JetBrains Mono.
 - Project names are trimmed and limited to 100 characters in create/edit forms and API validation, with repository projects requiring a non-empty repository URL.
-- Standardized QZAUDIT sandbox image naming and runtime identities.
+- Standardized DEEPAUDIT sandbox image naming and runtime identities.
 
 ### Fixed
 

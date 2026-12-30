@@ -14,8 +14,8 @@ services:
     image: postgres:15-alpine
     restart: unless-stopped
     labels:
-      qzaudit.managed: "true"
-      qzaudit.service: "postgresql"
+      deepaudit.managed: "true"
+      deepaudit.service: "postgresql"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     environment:
@@ -56,7 +56,7 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - REDIS_PASSWORD=${REDIS_PASSWORD:-}
       - AGENT_ENABLED=true
-      - SANDBOX_IMAGE=qzaudit/sandbox-base:latest  # v2 轻量基础沙箱镜像（扩展档位可用 docker/sandbox/build.sh 按需构建）
+      - SANDBOX_IMAGE=deepaudit/sandbox-base:latest  # v2 轻量基础沙箱镜像（扩展档位可用 docker/sandbox/build.sh 按需构建）
       # 禁用代理设置，防止容器内无法连接外部 API
       - HTTP_PROXY=
       - HTTPS_PROXY=
@@ -118,8 +118,8 @@ services:
     image: redis:7-alpine
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:-}"]
     labels:
-      qzaudit.managed: "true"
-      qzaudit.service: "redis"
+      deepaudit.managed: "true"
+      deepaudit.service: "redis"
     environment:
       REDISCLI_AUTH: "${REDIS_PASSWORD:-}"
     restart: unless-stopped
@@ -141,7 +141,7 @@ services:
     build:
       context: ./docker/sandbox
       dockerfile: Dockerfile.base
-    image: qzaudit/sandbox-base:latest
+    image: deepaudit/sandbox-base:latest
     restart: "no"
     command: echo "Sandbox base image built successfully"
 

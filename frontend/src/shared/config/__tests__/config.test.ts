@@ -32,8 +32,8 @@ describe("shared/config and constants", () => {
 
 		it("should use default values when env vars are not set", async () => {
 			const { env } = await import("@/shared/config/env");
-			// Defaults: APP_ID = "qzaudit", API_BASE_URL = "/api/v1"
-			expect(env.APP_ID).toBe("qzaudit");
+			// Defaults: APP_ID = "deepaudit", API_BASE_URL = "/api/v1"
+			expect(env.APP_ID).toBe("deepaudit");
 			expect(env.API_BASE_URL).toBe("/api/v1");
 		});
 	});

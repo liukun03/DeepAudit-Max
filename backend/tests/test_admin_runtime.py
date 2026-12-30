@@ -36,12 +36,12 @@ class FakeContainer:
         stats: dict[str, Any] | None = None,
         stats_sequence: list[dict[str, Any]] | None = None,
         stats_error: Exception | None = None,
-        image: str = "qzaudit/sandbox:latest",
+        image: str = "deepaudit/sandbox:latest",
         health_status: str | None = None,
     ):
         started_at = "2026-05-10T10:00:00.123456789Z" if status == "running" else None
         self.id = container_id
-        self.name = f"qzaudit-{container_id}"
+        self.name = f"deepaudit-{container_id}"
         self.status = status
         self.labels = labels
         state: dict[str, Any] = {
@@ -136,9 +136,9 @@ def test_container_collection_is_managed_only_and_isolates_stat_failures(monkeyp
     managed = FakeContainer(
         "managed",
         labels={
-            "qzaudit.managed": "true",
-            "qzaudit.task_id": "task-1",
-            "qzaudit.run_id": "run-1",
+            "deepaudit.managed": "true",
+            "deepaudit.task_id": "task-1",
+            "deepaudit.run_id": "run-1",
         },
         stats_sequence=[
             {
@@ -169,18 +169,18 @@ def test_container_collection_is_managed_only_and_isolates_stat_failures(monkeyp
     )
     broken = FakeContainer(
         "broken",
-        labels={"qzaudit.managed": "true"},
+        labels={"deepaudit.managed": "true"},
         stats_error=RuntimeError("stats unavailable"),
     )
     unmanaged = FakeContainer(
         "unmanaged",
-        labels={"qzaudit.managed": "false"},
+        labels={"deepaudit.managed": "false"},
     )
     service = FakeContainer(
         "service",
         labels={
-            "qzaudit.managed": "true",
-            "qzaudit.service": "redis",
+            "deepaudit.managed": "true",
+            "deepaudit.service": "redis",
         },
     )
     client = FakeDockerClient([managed, broken, unmanaged, service])
@@ -197,7 +197,7 @@ def test_container_collection_is_managed_only_and_isolates_stat_failures(monkeyp
     assert client.containers.list_calls == [
         {
             "all": True,
-            "filters": {"label": "qzaudit.managed=true"},
+            "filters": {"label": "deepaudit.managed=true"},
         }
     ]
     assert managed.calls == []
@@ -219,12 +219,12 @@ def test_container_collection_is_managed_only_and_isolates_stat_failures(monkeyp
     assert client.closed is True
 
 
-def test_service_collection_is_qzaudit_only_and_reports_health(monkeypatch):
+def test_service_collection_is_deepaudit_only_and_reports_health(monkeypatch):
     healthy_redis = FakeContainer(
         "redis-service",
         labels={
-            "qzaudit.managed": "true",
-            "qzaudit.service": "redis",
+            "deepaudit.managed": "true",
+            "deepaudit.service": "redis",
         },
         image="redis:7-alpine",
         health_status="healthy",
@@ -232,8 +232,8 @@ def test_service_collection_is_qzaudit_only_and_reports_health(monkeypatch):
     unhealthy_postgres = FakeContainer(
         "postgres-service",
         labels={
-            "qzaudit.managed": "true",
-            "qzaudit.service": "postgresql",
+            "deepaudit.managed": "true",
+            "deepaudit.service": "postgresql",
         },
         image="postgres:15-alpine",
         health_status="unhealthy",
@@ -241,18 +241,18 @@ def test_service_collection_is_qzaudit_only_and_reports_health(monkeypatch):
     stopped_worker = FakeContainer(
         "worker-service",
         labels={
-            "qzaudit.managed": "true",
-            "qzaudit.service": "worker",
+            "deepaudit.managed": "true",
+            "deepaudit.service": "worker",
         },
         status="exited",
     )
     sandbox = FakeContainer(
         "sandbox",
-        labels={"qzaudit.managed": "true"},
+        labels={"deepaudit.managed": "true"},
     )
     unmanaged = FakeContainer(
         "unmanaged",
-        labels={"qzaudit.managed": "false", "qzaudit.service": "other"},
+        labels={"deepaudit.managed": "false", "deepaudit.service": "other"},
     )
     client = FakeDockerClient(
         [healthy_redis, unhealthy_postgres, stopped_worker, sandbox, unmanaged]
@@ -283,7 +283,7 @@ def test_service_collection_is_qzaudit_only_and_reports_health(monkeypatch):
     assert client.containers.list_calls == [
         {
             "all": True,
-            "filters": {"label": "qzaudit.managed=true"},
+            "filters": {"label": "deepaudit.managed=true"},
         }
     ]
     assert client.closed is True
@@ -688,9 +688,9 @@ async def test_runtime_snapshot_enriches_sandbox_ownership(
             container = FakeContainer(
                 "managed",
                 labels={
-                    "qzaudit.managed": "true",
-                    "qzaudit.task_id": "task-1",
-                    "qzaudit.run_id": "run-1",
+                    "deepaudit.managed": "true",
+                    "deepaudit.task_id": "task-1",
+                    "deepaudit.run_id": "run-1",
                 },
                 status="exited",
             )
@@ -820,9 +820,9 @@ async def test_admin_can_start_and_stop_managed_sandbox(
     container = FakeContainer(
         "managed",
         labels={
-            "qzaudit.managed": "true",
-            "qzaudit.task_id": "task-1",
-            "qzaudit.run_id": "run-1",
+            "deepaudit.managed": "true",
+            "deepaudit.task_id": "task-1",
+            "deepaudit.run_id": "run-1",
         },
         status=initial_status,
     )
@@ -850,8 +850,8 @@ async def test_admin_can_restart_managed_service_container(
     container = FakeContainer(
         "redis-service",
         labels={
-            "qzaudit.managed": "true",
-            "qzaudit.service": "redis",
+            "deepaudit.managed": "true",
+            "deepaudit.service": "redis",
             "com.docker.compose.service": "redis",
         },
         image="redis:7-alpine",
@@ -878,7 +878,7 @@ async def test_container_control_rejects_unmanaged_container_without_touching_it
 ):
     container = FakeContainer(
         "unmanaged",
-        labels={"qzaudit.managed": "false"},
+        labels={"deepaudit.managed": "false"},
     )
     client = FakeDockerClient([container])
     monkeypatch.setattr(runtime_monitor.docker, "from_env", lambda: client)
@@ -897,8 +897,8 @@ async def test_container_control_rejects_unmanaged_service_without_touching_it(
     container = FakeContainer(
         "unmanaged-service",
         labels={
-            "qzaudit.managed": "false",
-            "qzaudit.service": "redis",
+            "deepaudit.managed": "false",
+            "deepaudit.service": "redis",
         },
     )
     client = FakeDockerClient([container])
@@ -930,7 +930,7 @@ async def test_container_control_maps_expected_failures(
 
     failing = FakeContainer(
         "failing",
-        labels={"qzaudit.managed": "true"},
+        labels={"deepaudit.managed": "true"},
         status="running",
     )
     failing.stop = lambda: (_ for _ in ()).throw(

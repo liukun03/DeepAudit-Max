@@ -21,7 +21,7 @@ DeepAudit 自带 19 条 Java 高风险规则，源码位于 `docker/sandbox/rule
 
 ```bash
 bash docker/sandbox/build.sh base
-docker run --rm --network none qzaudit/sandbox-base:latest sh -ec 'semgrep --version && opengrep --version && bandit --version && gitleaks version && osv-scanner --version && ast-grep --version && rg --version && cppcheck --version && flawfinder --version'
+docker run --rm --network none deepaudit/sandbox-base:latest sh -ec 'semgrep --version && opengrep --version && bandit --version && gitleaks version && osv-scanner --version && ast-grep --version && rg --version && cppcheck --version && flawfinder --version'
 ```
 
 Java / Kotlin / Go 项目按需执行 `bash docker/sandbox/build.sh jvm-go`。C / C++ / Rust 项目使用 `bash docker/sandbox/build.sh native`。构建时下载依赖与规则，实际任务使用本地镜像。[镜像路由表](DEPLOYMENT.md#模块化沙箱镜像)、[扫描器实现](../backend/app/services/audit_engine/sast/runner.py)
@@ -35,7 +35,7 @@ Java / Kotlin / Go 项目按需执行 `bash docker/sandbox/build.sh jvm-go`。C 
 | `deep_joern` | `bash docker/sandbox/build.sh deep` | Joern 在深度镜像内构建 CPG 并查询跨文件数据流，项目采用 Apache-2.0。[Joern 许可证](https://github.com/joernio/joern/blob/master/LICENSE) |
 | `deep_codeql` | `bash docker/sandbox/build.sh deep --with-codeql` | 显式加入 CodeQL CLI 和查询包。CLI 使用单独条款，适用于符合条件的开源项目及学术研究，商业私有仓库需相应授权。[CodeQL CLI 条款](https://github.com/github/codeql-cli-binaries/blob/main/LICENSE.md) |
 
-两种深度模式使用同一本地标签 `qzaudit/sandbox-deep:latest`。需要同时使用时，构建带 `--with-codeql` 的版本即可。
+两种深度模式使用同一本地标签 `deepaudit/sandbox-deep:latest`。需要同时使用时，构建带 `--with-codeql` 的版本即可。
 
 ## 核对实际覆盖
 

@@ -7,14 +7,14 @@ usage() {
     cat <<EOF
 Usage: ${0##*/} [base|jvm-go|native|deep|all|legacy] [options]
 
-  base          Build qzaudit/sandbox-base:latest (default).
+  base          Build deepaudit/sandbox-base:latest (default).
   jvm-go        Build the Java and Go tools.
   native        Build the C/C++ and Rust tools.
   deep          Build Joern for Layer B analysis.
   all           Build base and all three extensions.
-  legacy        Build the original Dockerfile as qzaudit/sandbox:latest.
+  legacy        Build the original Dockerfile as deepaudit/sandbox:latest.
 
-  --tag-legacy  Also tag base as qzaudit/sandbox:latest (base or all).
+  --tag-legacy  Also tag base as deepaudit/sandbox:latest (base or all).
   --with-codeql Include the separately licensed CodeQL bundle (deep or all).
   --platform    Target linux/amd64, linux/arm64, or a comma-separated list.
   -h, --help    Show this help.
@@ -63,7 +63,7 @@ platforms=${platforms:-$(docker version --format '{{.Server.Os}}/{{.Server.Arch}
 IFS=, read -r -a targets <<< "$platforms"
 
 build_profile() {
-    local name=$1 image="qzaudit/sandbox-$1:latest" dockerfile="Dockerfile.$1" target
+    local name=$1 image="deepaudit/sandbox-$1:latest" dockerfile="Dockerfile.$1" target
     local check='python3 --version; node --version; opengrep --version'
     local args=(--load --platform "$platforms")
     if [[ -n ${DOWNLOAD_PROXY:-} ]]; then
@@ -73,11 +73,11 @@ build_profile() {
         base)
             check='python3 --version; node --version; opengrep --version; cppcheck --version; flawfinder --version; test "$(find /opt/rules/semgrep/java/deepaudit -type f -name "*.yaml" | wc -l)" -eq 19; python3 -c "import flask, fastapi, django, aiohttp, bs4, lxml, yaml, sqlalchemy, sqlparse, cryptography, passlib, bcrypt, jose, paramiko, pytest_asyncio"'
             if [[ $tag_legacy == true ]]; then
-                args+=(-t qzaudit/sandbox:latest)
+                args+=(-t deepaudit/sandbox:latest)
             fi
             ;;
         legacy)
-            image=qzaudit/sandbox:latest
+            image=deepaudit/sandbox:latest
             dockerfile=Dockerfile ;;
         jvm-go)
             check='java -version; /opt/jdk/8/bin/java -version; /opt/jdk/21/bin/java -version; mvn --version; gradle --version; go version; gopls version; gosec -version; jdtls --help >/dev/null; test "$(find /opt/rules/semgrep/java/deepaudit -type f -name "*.yaml" | wc -l)" -eq 19' ;;
@@ -106,7 +106,7 @@ case "$profile" in
     base|legacy) build_profile "$profile" ;;
     *)
         for target in "${targets[@]}"; do
-            if ! docker image inspect --platform "$target" qzaudit/sandbox-base:latest >/dev/null 2>&1; then
+            if ! docker image inspect --platform "$target" deepaudit/sandbox-base:latest >/dev/null 2>&1; then
                 build_profile base
                 break
             fi

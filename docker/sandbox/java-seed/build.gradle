@@ -2,7 +2,7 @@ plugins {
     id 'java'
 }
 
-group = 'qzaudit.seed'
+group = 'deepaudit.seed'
 version = '1.0.0'
 
 repositories {

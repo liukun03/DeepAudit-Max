@@ -18,7 +18,7 @@
 
 > **核对注（Layer A）**：版本属实（`requirements.txt:247,255`）。但 **ripgrep 不在宿主**：`code_search(mode="rg")` 通过 `sandbox.exec(["rg", ...])` 在沙箱镜像内执行，`rg` 由 `Dockerfile.base:21` 安装，PCRE2 二次兜底也在同一沙箱（`intelligence/search.py:201-232`）。LSP 进程同样经 `docker exec`（`intelligence/lsp_bridge.py:290-307`）。
 
-**Layer B：沙箱内离线扫描器（`qzaudit/sandbox-base` 镜像）**
+**Layer B：沙箱内离线扫描器（`deepaudit/sandbox-base` 镜像）**
 
 | 组件 | 版本 | 用途 |
 |---|---|---|
@@ -229,11 +229,11 @@ standard 模式最大的问题不是哪个组件选错了，而是**根本没有
 - 离线 DB 核验：`/opt/osv-db/osv-scalibr` 包含 8 个生态 `all.zip`（约 311MB）；`osv-db` Dockerfile 阶段实际构建（NuGet 子集）通过
 - Docker 集成测试：`tests/audit_engine/test_search_lsp_sast.py` + `tests/audit_engine/test_sandbox.py` **71 collected / 全量 `tests/audit_engine` 412 passed**（新增 Opengrep baseline、OSV v2 离线 DB、Flawfinder/Cppcheck C++ baseline 用例）
 - 默认引擎：`SAST_ENGINE=opengrep`（可通过环境变量回退 `semgrep`），旧镜像缺 Opengrep 二进制时自动回退并记录 `tools_skipped`；`SAST_INTERFILE` 默认开启（设为 `false` 可关闭）。
-- 备注：本机 Docker Desktop 守护进程直连 registry 仍无法通过其内置代理拉取镜像（需修复 Docker Desktop 网络后 `bash docker/sandbox/build.sh base` 才可独立复现）；现有 `qzaudit/sandbox-base:latest` 已用上述预加载方式重建，并叠加校验一致的 Opengrep 2.2.0、OSV-Scanner 2.8.1、离线 DB、cppcheck/flawfinder 完成验证。
+- 备注：本机 Docker Desktop 守护进程直连 registry 仍无法通过其内置代理拉取镜像（需修复 Docker Desktop 网络后 `bash docker/sandbox/build.sh base` 才可独立复现）；现有 `deepaudit/sandbox-base:latest` 已用上述预加载方式重建，并叠加校验一致的 Opengrep 2.2.0、OSV-Scanner 2.8.1、离线 DB、cppcheck/flawfinder 完成验证。
 
 ## 六、P0 真实 LLM 端到端沙箱冒烟（2026-12-26）
 
-环境：真实 `qzaudit/sandbox-base:latest` + `AuditPipelineConfig(audit_profile=standard, engine_mode=standard, max_concurrency=2)` + 真实 LLM（原生 tool calling）。
+环境：真实 `deepaudit/sandbox-base:latest` + `AuditPipelineConfig(audit_profile=standard, engine_mode=standard, max_concurrency=2)` + 真实 LLM（原生 tool calling）。
 
 | 仓库 | 基线结果 | 流水线结果 | 用量/耗时 |
 |---|---|---|---|

@@ -78,7 +78,7 @@ it("downloads backend-rendered HTML reports with the selected export options", a
     const params = (config?.params ?? {}) as Record<string, unknown>;
     calls.push({ url, params });
     if (params.format === "html") return { data: safeHtml };
-    return { data: "# QZAUDIT 安全审计报告\n\nbody" };
+    return { data: "# DEEPAUDIT 安全审计报告\n\nbody" };
   });
   const download = vi.fn((_blob: Blob) => "blob:report");
   vi.stubGlobal("URL", class extends URL {

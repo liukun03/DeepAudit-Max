@@ -22,7 +22,7 @@
 - **事件与检查点。** `agent_events` 为 SSE 重连提供历史，`agent_tree_nodes` 保存执行树，`agent_checkpoints` 保存恢复状态；运行事件通过批量 journal 合并提交，并在检查点/终态转换前刷新以保证顺序与 fencing。检查点中的大型上下文 artifact 会按内容哈希外置到 `agent_context_artifacts`，状态 JSON 仅保留引用，恢复时自动回填。持久化层将阶段快照、写操作的黑板差量和节点进度衔接起来。恢复时重建任务所需的临时索引，复用已提交的切片和裁决。[持久化实现](../backend/app/services/audit_engine/persistence.py)
 - **报告导出。** `/api/v1/agent-tasks/{task_id}/report` 与 `/export` 支持 Markdown / JSON / HTML / PDF 与统一导出选项（代码片段、修复建议、元数据、紧凑模式）；HTML 报告由后端基于规范 JSON 报告生成并转义不可信内容，各格式共用同一套字段过滤与数据装配规则。前端报告导出对话框直接请求后端生成的各格式内容，不再在浏览器内二次渲染或过滤报告。  
 - **文件级快速扫描。** 快速扫描创建 `AgentTask(analysis_mode=file_scan)`，由轻量 `FastScanRunner` 逐文件执行单次 LLM 分析，支持规则集（`rule_set_id`）与提示词模板（`prompt_template_id`），不做跨文件多 Agent 编排；每个文件对应一条 `AuditSlice`，结果写入统一 `AgentFinding`、事件流与报告体系。Agent 审计仍使用六阶段引擎。  
-- **管理员观测。** `GET /api/v1/admin/runtime/queue` 返回队列深度、按任务类型状态、最老排队时长、租约持有者和运行中 job；`/api/v1/admin/runtime` 快照也包含队列数据，RuntimeMonitor 概览页显示任务队列卡片。Worker 容器带 `qzaudit.managed`/`qzaudit.service=worker` 标签，可在 RuntimeMonitor 的服务列表中查看容器状态。
+- **管理员观测。** `GET /api/v1/admin/runtime/queue` 返回队列深度、按任务类型状态、最老排队时长、租约持有者和运行中 job；`/api/v1/admin/runtime` 快照也包含队列数据，RuntimeMonitor 概览页显示任务队列卡片。Worker 容器带 `deepaudit.managed`/`deepaudit.service=worker` 标签，可在 RuntimeMonitor 的服务列表中查看容器状态。
 - **持久化优化与保留。** 黑板增量写入的 checkpoint 会依据 `blackboard_delta` 只更新发生变化的 slice/signal/finding 行，未变化的行跳过重写；终态任务的事件/检查点可通过保留天数配置由 Worker 周期清理（默认关闭）。
 - **部署服务。** Compose 生产清单启动 API、Worker、PostgreSQL、Redis 和一次性迁移作业。API 容器只创建任务、入队和提供 SSE/报告；Worker 容器消费 `task_jobs` 并管理沙箱与工作区。PostgreSQL 保存任务、队列租约、事件历史和恢复状态；Redis 只承担实时事件广播和取消信号（不是任务事实源）；Worker 周期性从数据库刷新模型地址白名单。本地开发默认 `TASK_EXECUTION_MODE=embedded`，仍可在 API 进程内执行任务。
 

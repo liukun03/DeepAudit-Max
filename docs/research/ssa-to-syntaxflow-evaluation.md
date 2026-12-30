@@ -500,7 +500,7 @@ IRify Schema 的顶层包括 `Rules[]`、`Risks{}`、`File[]`；`Risks` 的每�
 
 ### 11.1 测试环境与语料
 
-- 引擎：`qzaudit/sandbox-base:latest` 内的 Opengrep 2.2.0，启用 `--enable-interfile`；基准环境为当前镜像已有 118 个 Java 规则文件和 5.1 MB 全语言 semgrep-rules。
+- 引擎：`deepaudit/sandbox-base:latest` 内的 Opengrep 2.2.0，启用 `--enable-interfile`；基准环境为当前镜像已有 118 个 Java 规则文件和 5.1 MB 全语言 semgrep-rules。
 - 测试组：`JoyChou93/java-sec-code`（Java 80 个源文件，README 明确列出 CommandInject、Fastjson、Log4j、SQLI、SSTI、XStream、XXE、Shiro、QLExpress、RMI 等漏洞样例；本轮扫描 100 个文件）。
 - 安全对照组：
   - `spring-projects/spring-petclinic`（50 个 Java 源文件，扫描 113 个文件）；
@@ -580,11 +580,11 @@ IRify Schema 的顶层包括 `Rules[]`、`Risks{}`、`File[]`；`Risks` 的每�
 - 规则包：`docker/sandbox/rules/semgrep/java/deepaudit/`，当前共 19 个 Java YAML 规则文件（第一批 9 个，第二批新增 10 个，详见第十二节）。
 - 镜像构建：`Dockerfile.base` 在复制上游 semgrep-rules 后执行 `COPY rules/semgrep/ /opt/rules/semgrep/`，把本地规则覆盖到 `/opt/rules/semgrep/java/deepaudit/`。
 - 构建验收：`Dockerfile.base` 的离线构建检查同时验证当前规则数（19 条）存在，并分别用 Opengrep 与 Semgrep 对 MyBatis `${}` 样例确认可加载、可命中；`build.sh base` 和 `jvm-go` 也检查规则数。
-- Java 运行时：Java/Kotlin/Go 任务仍由 `jvm-go` profile 路由；`Dockerfile.jvm-go` 从 `qzaudit/sandbox-base:latest` 继承，因此规则文件自动进入 `jvm-go`，不需要修改 DTO、路由或 `BaselineSastRunner`。
+- Java 运行时：Java/Kotlin/Go 任务仍由 `jvm-go` profile 路由；`Dockerfile.jvm-go` 从 `deepaudit/sandbox-base:latest` 继承，因此规则文件自动进入 `jvm-go`，不需要修改 DTO、路由或 `BaselineSastRunner`。
 - 发布顺序：先构建/发布 base，再以其 digest 或最新 base 构建/发布 jvm-go；两个镜像标签需要成对更新。
 - 回归测试：`backend/tests/test_java_rule_pack.py` 校验 19 条规则的 ID、语言、严重级别、CWE/技术元数据及 base → jvm-go 的继承关系。
 - 缓存失效：标准引擎基线缓存版本 `CACHE_VERSION` 从 1 提升到 2，避免已有项目继续命中旧的基线扫描结果而看不到新增规则。
-- 本地构建实测：第一批重建后，`qzaudit/sandbox-base:latest` 和 `qzaudit/sandbox-jvm-go:latest` 均含当时 9 条规则，`SandboxImageRouter` 对 Java 选择 `jvm-go`，实际 `BaselineSastRunner` 返回 7 条 `deepaudit-java-*` 信号。Opengrep 总告警从 96 到 103，Semgrep fallback 同样命中 7 条新增规则；PetClinic、Gson、golden Java 对照均保持 0 新增。第二批落地后规则数扩展到 19，最终镜像验证见第十二节。
+- 本地构建实测：第一批重建后，`deepaudit/sandbox-base:latest` 和 `deepaudit/sandbox-jvm-go:latest` 均含当时 9 条规则，`SandboxImageRouter` 对 Java 选择 `jvm-go`，实际 `BaselineSastRunner` 返回 7 条 `deepaudit-java-*` 信号。Opengrep 总告警从 96 到 103，Semgrep fallback 同样命中 7 条新增规则；PetClinic、Gson、golden Java 对照均保持 0 新增。第二批落地后规则数扩展到 19，最终镜像验证见第十二节。
 
 ---
 
@@ -614,7 +614,7 @@ IRify Schema 的顶层包括 `Rules[]`、`Risks{}`、`File[]`；`Risks` 的每�
 - **安全仓库验证**：规则包在 `spring-petclinic`（113 文件）、`google/gson`（167 文件）、`golden_v1/java_spring_cmdi_chain`（3 文件）、`apache/shiro`（787 个非测试 Java 文件）、`spring-mvc-showcase`（42 文件）上新增命中均为 0，未观察到新的误报。
 - **真实漏洞仓库**：`java-sec-code` 上第一批规则仍稳定命中 7 条目标信号；第二批规则没有在该仓库中强行制造命中，说明规则选择不是按样本硬凑。新增规则的覆盖证据主要来自各自正反例和无误报控制组，后续应在含对应写法的内部 Java 仓库继续观察。
 - **缓存**：由于确定性规则内容更新，基线缓存版本已提升到 2；已有项目不会继续复用规则更新前的基线结果。
-- **最终镜像**：已重建 `qzaudit/sandbox-base:latest` 与 `qzaudit/sandbox-jvm-go:latest`，两者均含 19 条规则；通过 `jvm-go` 直接扫描 `java-sec-code` 得到 103 条总结果、其中 7 条 `deepaudit-java-*`，PetClinic/Gson/golden/Shiro/Spring MVC showcase 的 `deepaudit-java-*` 命中均为 0。
+- **最终镜像**：已重建 `deepaudit/sandbox-base:latest` 与 `deepaudit/sandbox-jvm-go:latest`，两者均含 19 条规则；通过 `jvm-go` 直接扫描 `java-sec-code` 得到 103 条总结果、其中 7 条 `deepaudit-java-*`，PetClinic/Gson/golden/Shiro/Spring MVC showcase 的 `deepaudit-java-*` 命中均为 0。
 
 ### 12.3 第二批落地结论
 

@@ -11,7 +11,7 @@ OptionalTopP = Annotated[
 
 
 class Settings(BaseSettings):
-    PROJECT_NAME: str = "QZAUDIT"
+    PROJECT_NAME: str = "DEEPAUDIT"
     API_V1_STR: str = "/api/v1"
 
     # SECURITY
@@ -207,7 +207,7 @@ class Settings(BaseSettings):
     USD_TO_CNY_RATE: float = Field(default=7.2, gt=0)  # 美元成本折算人民币汇率
 
     # 沙箱配置（必须）
-    SANDBOX_IMAGE: str = "qzaudit/sandbox-base:latest"  # 沙箱 Docker 镜像
+    SANDBOX_IMAGE: str = "deepaudit/sandbox-base:latest"  # 沙箱 Docker 镜像
     # 标准档基线 SAST 引擎：默认 opengrep（跨文件 taint）；如需回退设置 SAST_ENGINE=semgrep
     SAST_ENGINE: Literal["semgrep", "opengrep"] = "opengrep"
     # 仅 Opengrep 生效：默认启用 interfile: true 规则的跨文件污点分析；设为 false 可关闭

@@ -295,7 +295,7 @@ class SandboxExecTool(AuditTool[SandboxExecArgs]):
                 launch,
                 workdir=workdir,
                 timeout=min(args.timeout, 15.0),
-                env={**env, "QZAUDIT_KEEP_CHILDREN": "1"},
+                env={**env, "DEEPAUDIT_KEEP_CHILDREN": "1"},
             )
             lines = [line.strip() for line in res.stdout.splitlines() if line.strip()]
             pid = int(lines[-1]) if lines and lines[-1].isdigit() else None

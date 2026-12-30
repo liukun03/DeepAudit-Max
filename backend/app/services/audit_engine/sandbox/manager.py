@@ -207,12 +207,12 @@ class PersistentSandbox:
             mounts.append(source_mount)
 
         # A cancelled run can still be tearing down its container when a peer resumes.
-        key = spec.labels.get("qzaudit.run_id") or spec.task_id
+        key = spec.labels.get("deepaudit.run_id") or spec.task_id
         task_key = hashlib.sha256(key.encode()).hexdigest()[:32]
         container = self._container = client.containers.create(
             spec.image,
             ["sleep", "infinity"],
-            name=f"qzaudit-task-{task_key}",
+            name=f"deepaudit-task-{task_key}",
             detach=True,
             init=True,
             network_mode=spec.network_mode,
@@ -225,8 +225,8 @@ class PersistentSandbox:
             read_only=spec.read_only_root,
             labels={
                 **spec.labels,
-                "qzaudit.managed": "true",
-                "qzaudit.task_id": spec.task_id,
+                "deepaudit.managed": "true",
+                "deepaudit.task_id": spec.task_id,
             },
             mounts=mounts,
             working_dir="/workspace",
@@ -474,12 +474,12 @@ async def cleanup_orphaned_containers(
             now = datetime.now(UTC)
             removed = 0
             for container in engine.containers.list(
-                all=True, filters={"label": "qzaudit.managed=true"}
+                all=True, filters={"label": "deepaudit.managed=true"}
             ):
                 labels = getattr(container, "labels", None) or {}
-                if labels.get("qzaudit.managed") != "true" or labels.get("qzaudit.service"):
+                if labels.get("deepaudit.managed") != "true" or labels.get("deepaudit.service"):
                     continue
-                if labels.get("qzaudit.task_id") in active_task_ids:
+                if labels.get("deepaudit.task_id") in active_task_ids:
                     continue
                 created = datetime.fromisoformat(container.attrs["Created"])
                 if (now - created).total_seconds() >= max_age_seconds:
@@ -522,7 +522,7 @@ class LocalProcessSandbox:
                 if self._root != root:
                     raise RuntimeError("This task already has a different workspace")
                 return
-            temp = tempfile.TemporaryDirectory(prefix="qzaudit-test-")
+            temp = tempfile.TemporaryDirectory(prefix="deepaudit-test-")
             base = Path(temp.name)
 
             def prepare() -> None:

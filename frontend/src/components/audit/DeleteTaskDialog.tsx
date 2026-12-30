@@ -44,7 +44,7 @@ export function DeleteTaskDialog({
             <div className="w-3 h-3 rounded-full bg-green-500/80" />
           </div>
           <span className="ml-2 font-mono text-xs text-rose-600 dark:text-rose-400 tracking-wider">
-            confirm_delete@qzaudit
+            confirm_delete@deepaudit
           </span>
         </div>
         <AlertDialogHeader className="p-6">

@@ -260,7 +260,7 @@ CPG 前端：C/C++（NEWC）、Java（JAVASRC）、Kotlin、JavaScript/TypeScrip
 ### 3.4 许可与部署
 
 - **许可证：Apache-2.0**，任何使用场景（含商业私有代码）无限制
-- 沙箱镜像：`qzaudit/sandbox-deep:latest`，**有预构建镜像**，可 `docker save/load` 离线导入
+- 沙箱镜像：`deepaudit/sandbox-deep:latest`，**有预构建镜像**，可 `docker save/load` 离线导入
 - 资源：建议沙箱内存 ≥4GB；CPG 构建是前置耗时步骤，任务内可复用（`cpg.bin` + 完整性标记）
 
 ### 3.5 优点与局限

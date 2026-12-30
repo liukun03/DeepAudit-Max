@@ -53,7 +53,7 @@ export default {
       "unhealthyServices": "异常服务",
       "runningSandboxes": "运行中沙箱",
       "stoppedSandboxes": "已停止沙箱",
-      "managedScope": "仅统计由 QzAudit 管理的容器",
+      "managedScope": "仅统计由 DeepAudit 管理的容器",
       "error": "Docker 连接错误"
     },
     "queue": {

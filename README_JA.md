@@ -1,487 +1,764 @@
-# DeepAudit - 誰もが持てる AI 監査チーム、脆弱性発見を身近に 🦸‍♂️
+# DeepAudit（二次開発・機能強化版）
 
-<div style="width: 100%; max-width: 600px; margin: 0 auto;">
-  <img src="frontend/public/images/logo.png" alt="DeepAudit Logo" style="width: 100%; height: auto; display: block; margin: 0 auto;">
-</div>
-
-<div align="center">
-
-[![Version](https://img.shields.io/badge/version-5.0.0-blue.svg)](https://github.com/lintsinghua/DeepAudit/releases)
-[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
+[![Version](https://img.shields.io/badge/version-5.0.0-blue.svg)](https://github.com/liukun03/DeepAudit/releases)
+[![License](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+[![Python](https://img.shields.io/badge/Python-3.11%2B-3776ab.svg)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.100%2B-009688.svg)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-18-61dafb.svg)](https://reactjs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.7-3178c6.svg)](https://www.typescriptlang.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-009688.svg)](https://fastapi.tiangolo.com/)
-[![Python](https://img.shields.io/badge/Python-3.11+-3776ab.svg)](https://www.python.org/)
 
-[![Stars](https://img.shields.io/github/stars/lintsinghua/DeepAudit?style=social)](https://github.com/lintsinghua/DeepAudit/stargazers)
-[![Forks](https://img.shields.io/github/forks/lintsinghua/DeepAudit?style=social)](https://github.com/lintsinghua/DeepAudit/network/members)
+本リポジトリは [lintsinghua/DeepAudit](https://github.com/lintsinghua/DeepAudit) の二次開発版であり、現在は [liukun03/DeepAudit](https://github.com/liukun03/DeepAudit) で管理されています。原プロジェクトの決定論的コード解析、6 段階マルチエージェント監査、HardGate 検証、Docker サンドボックスによる検証を維持しつつ、タスクスケジューリング、ファイル単位スキャン、モデル管理、マルチユーザー権限、実行監視、監査ログ、レポート出力、監査エンジンの信頼性を重点的に強化しています。現在のバージョンは **5.0.0** です。
 
-<a href="https://trendshift.io/repositories/15634" target="_blank"><img src="https://trendshift.io/api/badge/repositories/15634" alt="lintsinghua%2FDeepAudit | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
-
-<p align="center">
-  <a href="README.md">English</a> | <a href="README_CN.md">简体中文</a> | <strong>日本語</strong>
-</p>
-
-</div>
-
-<div align="center">
-  <img src="docs/assets/DeepAudit.gif" alt="DeepAudit Demo" width="90%">
-</div>
-
-## 📰 News
-
-> [!IMPORTANT]
-> **2026-11-30｜[DeepAudit v4.0.0 正式リリース](https://github.com/lintsinghua/DeepAudit/releases/tag/v4.0.0) — 基盤アーキテクチャを全面刷新**
-
-詳細：[ベンチマーク評価](#-ベンチマーク評価)
-
-| OWASP 総合スコア | 再現率 (TPR) | 偽陽性率 (FPR) | 適合率 (Precision) | F1 スコア | 満点 CWE カテゴリ | 実稼働時間 / 費用 |
-| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **93.0%** | **93.0%** *(132/142)* | **0.0%** *(0/132)* | **100.0%** | **96.4%** | **8 / 11 カテゴリ 100%** | **35m 49s · ~US$2.44** |
-
-- **基盤アーキテクチャの全面刷新（RAG から決定論的コード解析へ）**：従来のチャンク分割 RAG / ChromaDB / LangChain パイプラインを全面廃止し、**2 層の決定論的コード解析**（Tree-sitter AST・SQLite FTS5・コールグラフ・オンデマンド LSP・オフライン SAST、オプションで Joern CPG / CodeQL）と**6 段階の対抗型マルチエージェントエンジン**（`Baseline → Architect → Parallel Hunt → Critic → Verifier → Report`）へ一新。**HardGate ソース検証**、**Shared Blackboard**、増分チェックポイントからの再開、4 形式レポート出力を統合しました。
-- **バイリンガル UI と拡張 LLM エコシステム**：英語 / 中国語の UI をワンクリックで切り替え可能。20 社の主要プロバイダーおよび SSRF 保護付き OpenAI 互換カスタム中継エンドポイントに対応しました。
-- **既定ブランチの変更**：`v4.0.0` より既定ブランチを `master` に移行し、すべてのデプロイ手順を更新しました（詳細は [v4.0.0 Release Notes](https://github.com/lintsinghua/DeepAudit/releases/tag/v4.0.0) を参照）。
+> 原プロジェクトのアーキテクチャ、基本機能、コミュニティへの貢献は原作者および貢献者に帰属します。本リポジトリは **AGPL-3.0** を継続して採用しています。本 README では、本フォークで追加・強化・修正した内容のみを説明します。
 
 ---
 
-## 📸 画面プレビュー
+## 目次
 
-<div align="center">
+- [プロジェクトの位置付け](#プロジェクトの位置付け)
+- [Web UI とタスク詳細の改善](#web-ui-とタスク詳細の改善)
+- [本フォークで追加した機能](#本フォークで追加した機能)
+- [強化した機能](#強化した機能)
+- [修正した不具合](#修正した不具合)
+- [システム構成](#システム構成)
+- [クイックスタート](#クイックスタート)
+- [主要な設定](#主要な設定)
+- [テストと検証](#テストと検証)
+- [アップグレード時の注意](#アップグレード時の注意)
+- [ドキュメント](#ドキュメント)
+- [ライセンスと謝辞](#ライセンスと謝辞)
 
-### 🤖 Agent 監査エントリー
+---
 
-<img src="docs/assets/README-show/Agent审计入口（首页）.png" alt="Agent監査エントリー" width="90%">
+## プロジェクトの位置付け
 
-*ホームページから Multi-Agent ディープ監査へすばやくアクセス*
+DeepAudit は Git リポジトリおよび ZIP プロジェクト向けの AI セキュリティ監査プラットフォームです。
 
-</div>
+- Tree-sitter、SQLite FTS5、コールグラフ、オンデマンド LSP、オフライン SAST による決定論的コード索引を構築します。
+- `Baseline → Architect → Parallel Hunt → Critic → Verifier → Report` の 6 段階マルチエージェント監査を実行します。
+- `standard`、`deep_joern`、`deep_codeql` の 3 種類の監査エンジンをサポートします。
+- 隔離された Docker サンドボックスで SAST や検証スクリプトを実行します。
+- エージェントによる詳細監査、ファイル単位の軽量スキャン、即時コード分析を提供します。
+- Markdown、JSON、HTML、PDF 形式のレポートをサーバー側で生成します。
+
+本フォークは、本番運用で必要となる信頼性の高いタスクキューと復旧、複数ユーザー向けのモデル・権限分離、実行監視とトラブルシューティング、レポートとログの保存、深層エンジンの安定化、そしてモデルが生成した根拠の行番号ずれを自動補正する機能を追加しています。
+
+---
+
+## Web UI とタスク詳細の改善
+
+> 以下のスクリーンショットはすべて、本リポジトリの **DEEPAUDIT v5.0.0** の実際の画面（ローカルのデモデータ）です。デザインモックではありません。UI は中国語/英語切替、ライト/ダーク/システムテーマ、デスクトップの折りたたみサイドバー、モバイル用ドロワーに対応しています。
+
+### 全体概要、プロジェクト、タスク入口
 
 <table>
 <tr>
-<td width="50%" align="center">
-<strong>監査フローログ</strong><br/><br/>
-<img src="docs/assets/README-show/审计流日志.png" alt="監査フローログ" width="95%"><br/>
-<em>Agent の思考と実行プロセスをリアルタイムで確認</em>
+<td width="50%" valign="top">
+<img src="docs/assets/README-show/dashboard.png" alt="DEEPAUDIT ダッシュボード" width="100%"><br>
+<b>スマートダッシュボード</b><br>
+プロジェクト数、監査タスク、未処理リスク、平均品質スコアを上部に集約し、コード品質推移、リスク重大度分布、プロジェクトリスク概要、クイック操作、システム状態を一画面で確認できます。
 </td>
-<td width="50%" align="center">
-<strong>スマートダッシュボード</strong><br/><br/>
-<img src="docs/assets/README-show/仪表盘.png" alt="ダッシュボード" width="95%"><br/>
-<em>プロジェクトのセキュリティ状況を一目で把握</em>
+<td width="50%" valign="top">
+<img src="docs/assets/README-show/agent-tasks.png" alt="DEEPAUDIT 統合タスク一覧" width="100%"><br>
+<b>統合タスク一覧</b><br>
+Agent 詳細監査とファイル単位の高速スキャンを 1 つの一覧に統合しました。タスク/プロジェクト検索と「すべて/実行中/完了/失敗」フィルタを備え、作成者、タスク種別、状態、品質/進捗、重大度別件数、作成日時を横断比較できます。
 </td>
 </tr>
 <tr>
-<td width="50%" align="center">
-<strong>即時分析</strong><br/><br/>
-<img src="docs/assets/README-show/即时分析.png" alt="即時分析" width="95%"><br/>
-<em>コード貼り付け / ファイルアップロードで、数秒で結果を取得</em>
+<td valign="top">
+<img src="docs/assets/README-show/projects.png" alt="DEEPAUDIT プロジェクト管理" width="100%"><br>
+<b>プロジェクトワークスペース</b><br>
+リポジトリと ZIP プロジェクトの件数を上部に表示し、すべて/自分のプロジェクト、取得元フィルタ、検索、カード/リスト表示切替に対応します。カードには所有者、言語/状態タグ、タスク数、検出事項数、平均品質スコア、作成日時、取得元、監査開始ボタンを表示します。
 </td>
-<td width="50%" align="center">
-<strong>プロジェクト管理</strong><br/><br/>
-<img src="docs/assets/README-show/项目管理.png" alt="プロジェクト管理" width="95%"><br/>
-<em>GitHub/GitLab/Gitea からのインポート、複数プロジェクトの協調管理</em>
+<td valign="top">
+<img src="docs/assets/README-show/project-detail.png" alt="DEEPAUDIT プロジェクト詳細" width="100%"><br>
+<b>タブ式プロジェクト詳細</b><br>
+監査タスク数、完了数、検出事項数、平均品質スコアを上部に集約し、概要、監査タスク、問題管理、レポート管理の 4 タブを提供します。最近のアクティビティ、メンバー、プロジェクト設定、ZIP/Git 情報、監査開始操作も同じ画面にまとめています。
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/assets/README-show/agent-audit.png" alt="DEEPAUDIT Agent 監査入口" width="100%"><br>
+<b>Agent 監査エントリー</b><br>
+v5.0.0 のターミナル風ホーム画面です。システムバージョン、6 段階エンジン状態、対話型コマンドを表示しつつ、Agent 監査の新規作成と過去の監査一覧への入口を明確に提供します。
+</td>
+<td valign="top">
+<img src="docs/assets/README-show/instant-analysis.png" alt="DEEPAUDIT 即時分析" width="100%"><br>
+<b>即時分析ワークベンチ</b><br>
+左右 2 ペイン構成です。左側で言語、プロンプトテンプレート、モデル設定を選び、コード貼り付けまたはファイルアップロードを実行します。右側で全体/自分の履歴、キュー状態、実行状態、分析結果、レポート、終了済みレコードの保護された削除を確認できます。
 </td>
 </tr>
 </table>
 
-<div align="center">
-
-### 📊 プロフェッショナルレポート
-
-<img src="docs/assets/README-show/审计报告示例.png" alt="監査レポート" width="90%">
-
-*Agent 監査レポートは Markdown / JSON / HTML / PDF をサポート（図はファイル単位スキャンモードであり、Agent モードのレポートではありません）*
-
-</div>
-
----
-
-## 🏆 CVE 脆弱性の発見実績
-
-<div align="center">
-
-### **DeepAudit（クローズドソース版）で発見した脆弱性のうち、OpenClaw の 6 件を含む 55 件に CVE 番号が付与されました 🦞**
-### **17 の著名なオープンソースプロジェクトが対象**
-
-</div>
-
-#### OpenClaw 🦞 脆弱性発掘の成果
-
-DeepAudit の内部テスト版は [OpenClaw](https://github.com/openclaw/openclaw) プロジェクトに対して深度セキュリティ監査を実施し、**6 件のセキュリティ脆弱性**を発見しました。いずれも公式に確認され、セキュリティアドバイザリ（GHSA）が公開されています。コマンドインジェクション、署名検証バイパス、リモートコード実行、認証情報漏洩、リソース枯渇、機密情報漏洩など複数の High レベル脆弱性を含みます。
-
-| CVE 番号 | GHSA 番号 | プロジェクト | 人気度 | 脆弱性タイプ | CVSS |
-|:---|:---|:---|:---:|:---|:----:|
-| [CVE-2026-32974](https://nvd.nist.gov/vuln/detail/CVE-2026-32974) | [GHSA-g353-mgv3-8pcj](https://github.com/advisories/GHSA-g353-mgv3-8pcj) | OpenClaw | [![Stars](https://img.shields.io/github/stars/openclaw/openclaw?style=social)](https://github.com/openclaw/openclaw/stargazers) | Signature Verification Bypass | 8.6 |
-| [CVE-2026-32920](https://nvd.nist.gov/vuln/detail/CVE-2026-32920) | [GHSA-99qw-6mr3-36qr](https://github.com/advisories/GHSA-99qw-6mr3-36qr) | OpenClaw | [![Stars](https://img.shields.io/github/stars/openclaw/openclaw?style=social)](https://github.com/openclaw/openclaw/stargazers) | Code Execution | 8.4 |
-| [CVE-2026-33575](https://nvd.nist.gov/vuln/detail/CVE-2026-33575) | [GHSA-7h7g-x2px-94hj](https://github.com/advisories/GHSA-7h7g-x2px-94hj) | OpenClaw | [![Stars](https://img.shields.io/github/stars/openclaw/openclaw?style=social)](https://github.com/openclaw/openclaw/stargazers) | Credential Exposure | 7.5 |
-| [CVE-2026-32917](https://nvd.nist.gov/vuln/detail/CVE-2026-32917) | [GHSA-g2f6-pwvx-r275](https://github.com/openclaw/openclaw/security/advisories/GHSA-g2f6-pwvx-r275) | OpenClaw | [![Stars](https://img.shields.io/github/stars/openclaw/openclaw?style=social)](https://github.com/openclaw/openclaw/stargazers) | Command Injection | 9.8 |
-| [CVE-2026-32980](https://nvd.nist.gov/vuln/detail/CVE-2026-32980) | [GHSA-jq3f-vjww-8rq7](https://github.com/openclaw/openclaw/security/advisories/GHSA-jq3f-vjww-8rq7) | OpenClaw | [![Stars](https://img.shields.io/github/stars/openclaw/openclaw?style=social)](https://github.com/openclaw/openclaw/stargazers) | Resource Exhaustion | 7.5 |
-| [CVE-2026-32982](https://nvd.nist.gov/vuln/detail/CVE-2026-32982) | [GHSA-xwcj-hwhf-h378](https://github.com/openclaw/openclaw/security/advisories/GHSA-xwcj-hwhf-h378) | OpenClaw | [![Stars](https://img.shields.io/github/stars/openclaw/openclaw?style=social)](https://github.com/openclaw/openclaw/stargazers) | Information Disclosure | 7.5 |
-
-| CVE 番号 | プロジェクト | 人気度 | 脆弱性タイプ | CVSS |
-|:---|:---|:---:|:---|:----:|
-| [CVE-2026-1884](https://nvd.nist.gov/vuln/detail/cve-2026-1884) | Zentao PMS | [![Stars](https://img.shields.io/github/stars/easysoft/zentaopms?style=social)](https://github.com/easysoft/zentaopms/stargazers) | SSRF | 5.1 |
-| [CVE-2025-13789](https://nvd.nist.gov/vuln/detail/CVE-2025-13789) | Zentao PMS | [![Stars](https://img.shields.io/github/stars/easysoft/zentaopms?style=social)](https://github.com/easysoft/zentaopms/stargazers) | SSRF | 5.3 |
-| [CVE-2025-13787](https://nvd.nist.gov/vuln/detail/CVE-2025-13787) | Zentao PMS | [![Stars](https://img.shields.io/github/stars/easysoft/zentaopms?style=social)](https://github.com/easysoft/zentaopms/stargazers) | Privilege Escalation | 9.1 |
-| [CVE-2025-64428](https://nvd.nist.gov/vuln/detail/CVE-2025-64428) | Dataease | [![Stars](https://img.shields.io/github/stars/dataease/dataease?style=social)](https://github.com/dataease/dataease/stargazers) | JNDI Injection | 9.8 |
-| [CVE-2025-13246](https://nvd.nist.gov/vuln/detail/CVE-2025-13246) | Modulithshop | [![Stars](https://img.shields.io/github/stars/shsuishang/modulithshop?style=social)](https://github.com/shsuishang/modulithshop/stargazers) | SQL Injection | 6.3 |
-| [CVE-2025-64163](https://nvd.nist.gov/vuln/detail/CVE-2025-64163) | Dataease | [![Stars](https://img.shields.io/github/stars/dataease/dataease?style=social)](https://github.com/dataease/dataease/stargazers) | SSRF | 9.8 |
-| [CVE-2025-64164](https://nvd.nist.gov/vuln/detail/CVE-2025-64164) | Dataease | [![Stars](https://img.shields.io/github/stars/dataease/dataease?style=social)](https://github.com/dataease/dataease/stargazers) | JNDI Injection | 9.8 |
-| [CVE-2025-11581](https://nvd.nist.gov/vuln/detail/CVE-2025-11581) | PowerJob | [![Stars](https://img.shields.io/github/stars/PowerJob/PowerJob?style=social)](https://github.com/PowerJob/PowerJob/stargazers) | Privilege Escalation | 7.5 |
-| [CVE-2025-11580](https://nvd.nist.gov/vuln/detail/CVE-2025-11580) | PowerJob | [![Stars](https://img.shields.io/github/stars/PowerJob/PowerJob?style=social)](https://github.com/PowerJob/PowerJob/stargazers) | Privilege Escalation | 5.3 |
-| [CVE-2025-10771](https://nvd.nist.gov/vuln/detail/CVE-2025-10771) | Jimureport | [![Stars](https://img.shields.io/github/stars/jeecgboot/JimuReport?style=social)](https://github.com/jeecgboot/JimuReport/stargazers) | Deserialization | 9.8 |
-| [CVE-2025-10770](https://nvd.nist.gov/vuln/detail/CVE-2025-10770) | Jimureport | [![Stars](https://img.shields.io/github/stars/jeecgboot/JimuReport?style=social)](https://github.com/jeecgboot/JimuReport/stargazers) | Deserialization | 6.5 |
-| [CVE-2025-10769](https://nvd.nist.gov/vuln/detail/CVE-2025-10769) | H2o-3 | [![Stars](https://img.shields.io/github/stars/h2oai/h2o-3?style=social)](https://github.com/h2oai/h2o-3/stargazers) | Deserialization | 9.8 |
-| [CVE-2025-10768](https://nvd.nist.gov/vuln/detail/CVE-2025-10768) | H2o-3 | [![Stars](https://img.shields.io/github/stars/h2oai/h2o-3?style=social)](https://github.com/h2oai/h2o-3/stargazers) | Deserialization | 9.8 |
-| [CVE-2025-58045](https://nvd.nist.gov/vuln/detail/CVE-2025-58045) | Dataease | [![Stars](https://img.shields.io/github/stars/dataease/dataease?style=social)](https://github.com/dataease/dataease/stargazers) | JNDI Injection | 9.8 |
-| [CVE-2025-10423](https://nvd.nist.gov/vuln/detail/CVE-2025-10423) | Newbee-mall | [![Stars](https://img.shields.io/github/stars/newbee-ltd/newbee-mall?style=social)](https://github.com/newbee-ltd/newbee-mall/stargazers) | Guessable Captcha | 3.7 |
-| [CVE-2025-10422](https://nvd.nist.gov/vuln/detail/CVE-2025-10422) | Newbee-mall | [![Stars](https://img.shields.io/github/stars/newbee-ltd/newbee-mall?style=social)](https://github.com/newbee-ltd/newbee-mall/stargazers) | Privilege Escalation | 4.3 |
-| [CVE-2025-9835](https://nvd.nist.gov/vuln/detail/CVE-2025-9835) | Mall | [![Stars](https://img.shields.io/github/stars/macrozheng/mall?style=social)](https://github.com/macrozheng/mall/stargazers) | Privilege Escalation | 4.3 |
-| [CVE-2025-9737](https://nvd.nist.gov/vuln/detail/CVE-2025-9737) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9736](https://nvd.nist.gov/vuln/detail/CVE-2025-9736) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9735](https://nvd.nist.gov/vuln/detail/CVE-2025-9735) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9734](https://nvd.nist.gov/vuln/detail/CVE-2025-9734) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9719](https://nvd.nist.gov/vuln/detail/CVE-2025-9719) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9718](https://nvd.nist.gov/vuln/detail/CVE-2025-9718) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9717](https://nvd.nist.gov/vuln/detail/CVE-2025-9717) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9716](https://nvd.nist.gov/vuln/detail/CVE-2025-9716) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9715](https://nvd.nist.gov/vuln/detail/CVE-2025-9715) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9683](https://nvd.nist.gov/vuln/detail/CVE-2025-9683) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9682](https://nvd.nist.gov/vuln/detail/CVE-2025-9682) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9681](https://nvd.nist.gov/vuln/detail/CVE-2025-9681) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9680](https://nvd.nist.gov/vuln/detail/CVE-2025-9680) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9659](https://nvd.nist.gov/vuln/detail/CVE-2025-9659) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9658](https://nvd.nist.gov/vuln/detail/CVE-2025-9658) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9657](https://nvd.nist.gov/vuln/detail/CVE-2025-9657) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9655](https://nvd.nist.gov/vuln/detail/CVE-2025-9655) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9646](https://nvd.nist.gov/vuln/detail/CVE-2025-9646) | O2oa | [![Stars](https://img.shields.io/github/stars/o2oa/o2oa?style=social)](https://github.com/o2oa/o2oa/stargazers) | XSS | 5.4 |
-| [CVE-2025-9602](https://nvd.nist.gov/vuln/detail/CVE-2025-9602) | RockOA | [![Stars](https://img.shields.io/github/stars/rainrocka/xinhu?style=social)](https://github.com/rainrocka/xinhu/stargazers) | Database Backdoor | 6.5 |
-| [CVE-2025-9514](https://nvd.nist.gov/vuln/detail/CVE-2025-9514) | Mall | [![Stars](https://img.shields.io/github/stars/macrozheng/mall?style=social)](https://github.com/macrozheng/mall/stargazers) | Privilege Escalation | 3.7 |
-| [CVE-2025-9264](https://nvd.nist.gov/vuln/detail/CVE-2025-9264) | Xxl-job | [![Stars](https://img.shields.io/github/stars/xuxueli/xxl-job?style=social)](https://github.com/xuxueli/xxl-job/stargazers) | Privilege Escalation | 5.4 |
-| [CVE-2025-9263](https://nvd.nist.gov/vuln/detail/CVE-2025-9263) | Xxl-job | [![Stars](https://img.shields.io/github/stars/xuxueli/xxl-job?style=social)](https://github.com/xuxueli/xxl-job/stargazers) | Privilege Escalation | 4.3 |
-| [CVE-2025-9241](https://nvd.nist.gov/vuln/detail/CVE-2025-9241) | Eladmin | [![Stars](https://img.shields.io/github/stars/elunez/eladmin?style=social)](https://github.com/elunez/eladmin/stargazers) | CSV/XLSX Injection | 7.5 |
-| [CVE-2025-9240](https://nvd.nist.gov/vuln/detail/CVE-2025-9240) | Eladmin | [![Stars](https://img.shields.io/github/stars/elunez/eladmin?style=social)](https://github.com/elunez/eladmin/stargazers) | Sensitive Information Disclosure | 4.3 |
-| [CVE-2025-9239](https://nvd.nist.gov/vuln/detail/CVE-2025-9239) | Eladmin | [![Stars](https://img.shields.io/github/stars/elunez/eladmin?style=social)](https://github.com/elunez/eladmin/stargazers) | Hardcoded Credentials | 3.7 |
-| [CVE-2025-8974](https://nvd.nist.gov/vuln/detail/CVE-2025-8974) | Litemall | [![Stars](https://img.shields.io/github/stars/linlinjava/litemall?style=social)](https://github.com/linlinjava/litemall/stargazers) | Hardcoded Credentials | 9.8 |
-| [CVE-2025-8852](https://nvd.nist.gov/vuln/detail/CVE-2025-8852) | Wukong CRM | [![Stars](https://img.shields.io/github/stars/WuKongOpenSource/WukongCRM-11.0-JAVA?style=social)](https://github.com/WuKongOpenSource/WukongCRM-11.0-JAVA/stargazers) | Sensitive Information Disclosure | 4.3 |
-| [CVE-2025-8840](https://nvd.nist.gov/vuln/detail/CVE-2025-8840) | Jsherp | [![Stars](https://img.shields.io/github/stars/jishenghua/jshERP?style=social)](https://github.com/jishenghua/jshERP/stargazers) | Privilege Escalation | 5.4 |
-| [CVE-2025-8839](https://nvd.nist.gov/vuln/detail/CVE-2025-8839) | Jsherp | [![Stars](https://img.shields.io/github/stars/jishenghua/jshERP?style=social)](https://github.com/jishenghua/jshERP/stargazers) | Privilege Escalation | 8.8 |
-| [CVE-2025-8764](https://nvd.nist.gov/vuln/detail/CVE-2025-8764) | Litemall | [![Stars](https://img.shields.io/github/stars/linlinjava/litemall?style=social)](https://github.com/linlinjava/litemall/stargazers) | XSS | 5.4 |
-| [CVE-2025-8753](https://nvd.nist.gov/vuln/detail/CVE-2025-8753) | Litemall | [![Stars](https://img.shields.io/github/stars/linlinjava/litemall?style=social)](https://github.com/linlinjava/litemall/stargazers) | Arbitrary File Deletion | 5.4 |
-| [CVE-2025-8708](https://nvd.nist.gov/vuln/detail/CVE-2025-8708) | White-Jotter | [![Stars](https://img.shields.io/github/stars/Antabot/White-Jotter?style=social)](https://github.com/Antabot/White-Jotter/stargazers) | Deserialization | 7.5 |
-
-[完全な CVE リストを見る](CVEList.md)
-
-> *上記の脆弱性は、DeepAudit チームメンバーの [@lintsinghua](https://github.com/lintsinghua) および [@ez-lbz](https://github.com/ez-lbz) が DeepAudit を用いて発見したものです。*
->
-> DeepAudit を使用して脆弱性を発見された方は、ぜひ [Issue #135](https://github.com/lintsinghua/DeepAudit/issues/135) にてフィードバックをお寄せください。
-
----
-
-## 📊 ベンチマーク評価
-
-**OWASP BenchmarkJava v1.2 — 274 ケース（OWASP スコア：93.0% · TPR：93.0% · FPR：0.0% · 適合率：100.0% · F1：96.4% · 8/11 カテゴリ 100.0%）**
-
-| カテゴリ | CWE | TP | FN | FP | TN | TPR | FPR | スコア |
-| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `ldapi` | CWE-90 | 3 | 0 | 0 | 3 | 100.0% | 0.0% | **100.0%** |
-| `pathtraver` | CWE-22 | 13 | 0 | 0 | 13 | 100.0% | 0.0% | **100.0%** |
-| `securecookie` | CWE-614 | 4 | 0 | 0 | 3 | 100.0% | 0.0% | **100.0%** |
-| `sqli` | CWE-89 | 27 | 0 | 0 | 23 | 100.0% | 0.0% | **100.0%** |
-| `trustbound` | CWE-501 | 8 | 0 | 0 | 4 | 100.0% | 0.0% | **100.0%** |
-| `weakrand` | CWE-330 | 22 | 0 | 0 | 27 | 100.0% | 0.0% | **100.0%** |
-| `xpathi` | CWE-643 | 1 | 0 | 0 | 2 | 100.0% | 0.0% | **100.0%** |
-| `xss` | CWE-79 | 25 | 0 | 0 | 21 | 100.0% | 0.0% | **100.0%** |
-| `cmdi` | CWE-78 | 12 | 1 | 0 | 13 | 92.3% | 0.0% | **92.3%** |
-| `crypto` | CWE-327 | 10 | 3 | 0 | 12 | 76.9% | 0.0% | **76.9%** |
-| `hash` | CWE-328 | 7 | 6 | 0 | 11 | 53.8% | 0.0% | **53.8%** |
-| **全体（マクロ / マイクロ）** | | **132** | **10** | **0** | **132** | **93.0%** | **0.0%** | **93.0%** |
-
-> **標本と採点。** OWASP BenchmarkJava v1.2 の 2,740 ケースから Hamilton 最大剰余法により 10%（274 ケース、`seed=42`、陽性 142・陰性 132）を層化抽出しました。監査入力からは正解の `.xml` メタデータ、`expectedresults-1.2.csv`、webapp ヒントを除外し、`helpers/` と `pom.xml` を保持しています。カテゴリ別スコアは `TPR − FPR`、総合スコアは 11 カテゴリの等重み平均（Macro Youden's J）、その他は全ケース集計です。[OWASP Benchmark](https://owasp.org/www-project-benchmark/)
->
-> **実測条件。** v4.0.0 を `standard` エンジン、`max_concurrency=12`、Critic と Verifier を有効にしてエンドツーエンド実行。35/35 スライス、207/207 件の SAST シグナル、313/313 サブエージェントを 35m 49s で完走しました。使用量は 48.2M トークン、プロンプトキャッシュヒット率 82.8%、OpenRouter 経由の `deepseek/deepseek-v4.1-flash-1017` で費用は約 US$2.44 です。
-
----
-
-## ⚡ プロジェクト概要と主要機能
-
-**DeepAudit v4.0.0** は静的スキャンの警告を、根拠となるファイル・シンボル・ファイル横断コールパスへ結び付けます。リポジトリまたは ZIP を取り込むと決定論的インデックスを構築し、リスクに応じてスライスを配分、すべての候補を独立レビュー・検証して根拠チェーン・修正提案・カバレッジ・実使用量付きレポートを出力します。
-
-| 主要機能 | v4.0.0 の実現方式 | モード |
-| :--- | :--- | :--- |
-| **決定論的コード解析** | Tree-sitter AST、SQLite FTS5、コールグラフ、オンデマンド LSP ナビゲーション、オプションで Joern CPG / CodeQL データフロー解析 | Agent |
-| **6 段階対抗型 Multi-Agent + HardGate** | HardGate がソース引用を厳密検証し、Critic と Verifier が Shared Blackboard 上で独立レビュー・検証 | Agent |
-| **リポジトリ全体集約スキャンとチェックポイント** | リスク別に関連ファイルを集約、対象/除外範囲指定とスライス単位の永続チェックポイントによる自動再試行・再開 | Agent |
-| **4 形式レポート出力** | 根拠チェーン、最小修正 diff、カバレッジ、コストを含む Markdown / JSON / HTML / PDF エクスポート | Agent |
-| **プロジェクト管理** | GitHub / GitLab / Gitea インポート、ZIP アップロード、10 以上の言語に対応 | 共通 |
-| **即時分析とファイル単位スキャン** | コードスニペットの秒速診断および小規模コード向けファイル単位スキャン | 共通 |
-| **5 次元検出と What-Why-How** | バグ / セキュリティ / 性能 / スタイル / 保守性の 5 軸で箇所特定・原因解説・修正提案を提示 | 共通 |
-| **監査ルールとプロンプトテンプレート** | OWASP Top 10 内蔵＋カスタムルール、バイリンガル対応プロンプトのビジュアル管理 | 共通 |
-| **ランタイム設定とバイリンガル UI** | 再起動不要で 20 以上の LLM プロバイダー・カスタム中継・ローカル Ollama を設定可能。英語 / 中国語 UI 対応 | 共通 |
-
----
-
-## 🏗️ システムアーキテクチャ
-
-### 全体アーキテクチャ図
-
-<div align="center">
-<img src="docs/assets/README-show/架构图.png" alt="DeepAudit v4.0.0 アーキテクチャ図" width="90%">
-</div>
-
-### 🔄 監査ワークフロー
-
-| フェーズ | 入力・処理・出力 |
-| :--- | :--- |
-| 1. **Baseline** | CodeIndex が Tree-sitter と SQLite FTS5 で AST・シンボル索引・コールグラフを構築。Docker サンドボックスが言語別にオフライン SAST（Semgrep、Bandit、Gitleaks、OSV-Scanner、Gosec、Cppcheck、PHPStan）を実行し、任意で Joern CPG / CodeQL を併用。 |
-| 2. **Architect** | 外部エントリポイントと認証・検証などの防御機構を特定し、テイント仕様を記録してファイル横断コールチェーン沿いの優先スライスを設計。 |
-| 3. **Parallel Hunt** | リスク別にスライスを集約し、対象範囲の関連ファイルと SAST シグナルを 100% カバー。並列 Hunter が `submit_candidate_finding` と `complete_slice` で根拠を提出、HardGate が検証しカスタムルールで亜種を探索。 |
-| 4. **Critic** | 独立したコンテキストで候補を再審査し、誤検知を除外して深刻度を校正。同一ファイル内の候補は逐次審査して相互重複除外を防止。 |
-| 5. **Verifier** | 独立してサンドボックス回帰テスト（Tier B）またはファイル横断の静的根拠チェーン検証（Tier C）を実行し、修正ガイドと最小修正 diff を出力。 |
-| 6. **Report** | セキュリティスコア、スライスカバレッジ、コストを集計し、Markdown / JSON / HTML（エスケープ済み） / PDF（WeasyPrint）で出力。 |
-
-### 🛡️ 対応する脆弱性タイプ
+### タスク詳細ワークベンチ
 
 <table>
 <tr>
-<td>
-
-| 脆弱性タイプ | 説明 |
-|---------|------|
-| `sql_injection` | SQL インジェクション |
-| `xss` | クロスサイトスクリプティング |
-| `command_injection` | コマンドインジェクション |
-| `path_traversal` | パストラバーサル |
-| `ssrf` | サーバーサイドリクエストフォージェリ |
-| `xxe` | XML 外部実体参照インジェクション |
-
+<td width="50%" valign="top">
+<img src="docs/assets/README-show/audit-trace.png" alt="DEEPAUDIT タスク詳細のリアルタイム実行ストリーム" width="100%"><br>
+<b>リアルタイム実行ストリームと履歴再生</b><br>
+思考、ツール呼び出し、Agent 出力、検証、情報などの種別ごとに色分けし、タイムスタンプを表示します。履歴再生、イベント総数、Agent フィルタ、自動スクロール、実行ログ出力を備え、右側では実行ツリーと監査スライスを切り替えられます。
 </td>
-<td>
-
-| 脆弱性タイプ | 説明 |
-|---------|------|
-| `insecure_deserialization` | 安全でないデシリアライゼーション |
-| `hardcoded_secret` | ハードコードされた機密情報 |
-| `weak_crypto` | 弱い暗号アルゴリズム |
-| `authentication_bypass` | 認証バイパス |
-| `authorization_bypass` | 認可バイパス |
-| `idor` | 安全でない直接オブジェクト参照 |
-
+<td width="50%" valign="top">
+<img src="docs/assets/README-show/audit-findings.png" alt="DEEPAUDIT 検出事項と証拠チェーン" width="100%"><br>
+<b>検出事項と証拠チェーン</b><br>
+検証済み、静的確認済み、保留、Critic による却下件数を上部に表示し、重大度、脆弱性種別、処置状態、キーワードで絞り込めます。各 Finding は CWE、ファイル/行、PoC 復現状態、証拠チェーン、修正提案、最小修正 diff、翻訳、手動トリアージを展開できます。
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/assets/README-show/audit-surface.png" alt="DEEPAUDIT 攻撃面と共有ブラックボード" width="100%"><br>
+<b>攻撃面と共有ブラックボード</b><br>
+言語分布、エントリーポイント数、防御策数、解析警告、リポジトリ統計、グローバル防御策、関数サマリーを表示し、Architect とマルチエージェント共有コンテキストの内容をレビュー担当者へ可視化します。
+</td>
+<td valign="top">
+<img src="docs/assets/README-show/audit-sast.png" alt="DEEPAUDIT SAST シグナルプール" width="100%"><br>
+<b>SAST シグナルプール</b><br>
+OpenGrep/Semgrep、OSV-Scanner、Bandit などのツール別に静的解析アラートをグループ化し、ツールと処置状態で絞り込めます。重大度、ルール ID、説明、ファイル/行、手動確認/重複/誤検知の状態を表示します。
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/assets/README-show/audit-report.png" alt="DEEPAUDIT レポート出力" width="100%"><br>
+<b>複数形式のレポート出力</b><br>
+検出事項総数、高リスク件数、検証済み件数、品質スコアを集約し、Markdown、JSON、HTML、PDF の切替、中国語/英語レポート言語、出力オプション、プレビュー、検索、コピー、ダウンロードに対応します。
+</td>
+<td valign="top" align="center">
+<img src="docs/assets/README-show/mobile-audit-trace.png" alt="DEEPAUDIT モバイル版タスク詳細" width="44%"><br>
+<b>モバイルレスポンシブ対応</b><br>
+狭い画面ではサイドバーがドロワーに変わり、状態と操作ボタンが折り返されます。右側の実行ツリーはメインワークベンチの下へ移動し、ログ、フィルタ、証拠ビューをスマートフォン幅でも操作できます。
 </td>
 </tr>
 </table>
 
-### 📂 プロジェクトコード構造
+### 設定、監視、運用 UI
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/assets/README-show/audit-config.png" alt="DEEPAUDIT 監査ルールとプロンプト" width="100%"><br>
+<b>監査ルールとプロンプトの統合画面</b><br>
+監査ルールセットとプロンプトテンプレートを 1 ページの 2 タブに統合しました。ルールセットはシステム/カスタム区分、言語、ルール種別、有効件数、デフォルト指定、インポート、新規作成、エクスポートを表示します。
+</td>
+<td width="50%" valign="top">
+<img src="docs/assets/README-show/audit-prompts.png" alt="DEEPAUDIT プロンプトテンプレート管理" width="100%"><br>
+<b>プロンプトテンプレート管理</b><br>
+カード上で用途説明、システム/カスタムラベル、有効スイッチ、プロンプト概要を確認し、表示、テスト、コピー、デフォルト設定、新規作成、無効化を直接実行できます。
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/assets/README-show/runtime-monitor.png" alt="DEEPAUDIT 実行監視" width="100%"><br>
+<b>実行監視</b><br>
+管理者専用画面で 15 秒ごとに自動更新します。エンジンバージョンと対応モード、Docker/コンテナ/サービス状態、キュー深度、Worker リース、実行中タスク、データベース健全性、リソース推移を確認できます。
+</td>
+<td valign="top">
+<img src="docs/assets/README-show/log-center.png" alt="DEEPAUDIT ログセンター" width="100%"><br>
+<b>統合ログセンター</b><br>
+操作、認証、タスク、モデル呼び出し、サンドボックス、システム、セキュリティログを集約し、総数、24 時間以内、異常件数、アクティブユーザー数、カテゴリ/レベル、検索/時間/モジュール、ページネーション、エクスポートを提供します。
+</td>
+</tr>
+<tr>
+<td valign="top">
+<img src="docs/assets/README-show/system-settings.png" alt="DEEPAUDIT システム設定" width="100%"><br>
+<b>管理者向けシステム設定</b><br>
+モデルと翻訳、分析とエンジン、実行とリソース、アクセス制御をまとめました。公開/非公開プロファイル、モデル検出、接続テスト、推論強度、カスタムヘッダー、マスクされたシークレットに対応します。
+</td>
+<td valign="top">
+<img src="docs/assets/README-show/personal-settings.png" alt="DEEPAUDIT 個人設定" width="100%"><br>
+<b>個人設定</b><br>
+個人設定をシステム設定から明確に分離しました。ユーザーはモデル、分析設定、GitHub/GitLab/Gitea/Bitbucket/Gitblit 認証情報、SSH キー、個人データを他ユーザーへ影響させることなく管理できます。
+</td>
+</tr>
+</table>
+
+### Web UI の機能レイアウト改善
+
+- **統合された折りたたみ可能なサイドバー**：Agent 監査、ダッシュボード、プロジェクト、タスク一覧、即時分析、監査ルールとプロンプト、個人設定、システム設定、ログセンター、実行監視、ユーザー管理、ごみ箱を同じサイドバーへ統合しました。管理者専用ルートは一般ユーザーに表示せず、現在ページを強調し、デスクトップではアイコン幅へ折りたたみ、モバイルではドロワーになります。
+- **サイドバー下部の常設コントロール**：ライト/ダーク/システムテーマ、中国語/EN 切替、アカウント管理、現在のバージョン、オンライン状態をサイドバー下部に固定し、メイン領域を占有しないようにしました。
+- **共通ページヘッダー**：各ページを「アイコン + タイトル + 説明 + 右側の主要操作」に統一し、プロジェクト作成、タスク作成、監査開始、ログ出力、更新などの位置を揃えました。
+- **ダッシュボードの情報階層**：主要件数と平均品質スコアを最優先し、その下に品質推移とリスク分布、次にプロジェクトリスク概要、クイック操作、システム状態を配置しました。
+- **プロジェクトワークスペースの強化**：プロジェクト一覧に件数概要、検索/取得元フィルタ、カード/リスト切替を追加しました。詳細画面は概要、タスク、問題、レポートの 4 タブに整理し、メンバー、最近の活動、設定、取得元情報を統合しました。
+- **タスク一覧の統一**：Agent 詳細監査とファイル単位スキャンを同じ画面へ統合し、タスク種別、プロジェクト、作成者、状態/進捗、品質スコア、重大度別件数、作成日時を比較して詳細へ遷移できます。
+- **監査ルールとプロンプトの統合**：従来分かれていたルールとプロンプトテンプレートを 1 ページの 2 タブに集約しました。有効化、インポート/エクスポート、新規作成、テストを同じ導線から実行できます。
+- **個人設定とシステム設定の分離**：個人用モデル、分析設定、Git 認証情報、データ管理と、管理者専用の公開プロファイル、エンジン方針、実行リソース、アクセス制御、ユーザー管理、実行監視、ログを明確に分けました。
+- **運用・監査の可視化**：Runtime Monitor とログセンターで、キュー、Worker、コンテナ、DB 健全性、リソース推移、サンドボックス、モデル呼び出し、監査操作を確認でき、コンテナへ入らずに障害調査できます。
+
+### タスク詳細ワークベンチの改善
+
+- **操作中心のヘッダー**：タスク名、実行中/完了/失敗状態、監査モード、エンジン種別、スキャン範囲を表示し、戻る、レポート出力、新規監査を配置します。状態に応じて再開、再スキャン、停止を表示し、エラーは専用バナーで通知します。
+- **4 つのメインタブ**：Agent 監査ではリアルタイム実行ストリーム、検出事項と証拠チェーン、攻撃面と共有ブラックボード、SAST シグナルプールを提供します。ファイル単位スキャンではファイル進捗とファイル別結果へ自動切替し、不要な Agent/SAST パネルを隠します。
+- **リアルタイムログと履歴再生**：SSE 更新、履歴再生、Agent フィルタ、自動スクロール切替、ログフィルタ、ソース/JSON ハイライト、ツール入出力の展開、証拠リンク、JSON/Markdown のアクティビティログ出力に対応します。
+- **実行ツリーと監査スライス**：右側レールで Agent 実行ツリーと監査スライスを切替できます。ツリーは階層、イベント数、検出数を表示し、スライスは状態とカバレッジを表示して選択時にメイン領域と連動します。
+- **統計パネル**：フェーズ完了率、セキュリティスコア、スライスカバレッジ、SAST トリアージ率、Token 使用量、アクティブ時間、Prompt キャッシュヒット率、検出数、重大度分布をバックエンドイベントと同期して表示します。
+- **検出事項と証拠**：重大度、脆弱性種別、処置状態、キーワードで絞り込めます。CWE、ファイル/行、PoC 復現、手動トリアージ、証拠チェーン、攻撃前提条件、修正提案、最小修正 diff、任意翻訳を展開できます。
+- **攻撃面と共有ブラックボード**：言語構成、エントリーポイント、防御策、解析警告、リポジトリ統計、グローバル防御策、関数サマリーを可視化します。
+- **SAST シグナルプール**：ツール別に静的解析シグナルをまとめ、ツール/処置状態で絞り込み、重大度、ルール ID、説明、ファイル/行、手動確認/重複/誤検知状態を表示します。
+- **デスクトップとモバイルのレスポンシブ対応**：デスクトップではメイン領域と右側監査レールを固定ビューポート内で並べ、ログとコードを独立スクロールさせます。モバイルではヘッダーを折り返し、実行ツリーを下へ移動し、ペインを縦積みにして横溢れとレイアウト揺れを防ぎます。
+
+---
+
+## 本フォークで追加した機能
+
+### 1. PostgreSQL 永続タスクキューと独立 Worker
+
+`backend/app/worker.py`、`backend/app/services/task_queue.py`、`task_jobs` モデルを追加しました。
+
+- PostgreSQL を保留中タスク、リース、復旧の唯一の信頼できる情報源として使用します。
+- API とタスク実行を独立した Worker プロセスに分離します。
+- 開発・テスト用の `embedded` モードと本番用の `queue` モードをサポートします。
+- タスク優先度、リース更新、期限切れ復旧、再試行バックオフ、最大試行回数を管理します。
+- 長時間の Agent 監査で即時分析が枯渇しないよう、対話型処理用の容量を予約します。
+- モデルプロファイル別の同時実行スロットを提供します。
+- 終了済みタスク、イベント、チェックポイント、ログの保持期間クリーンアップを実行します。
+- 管理者向けにキュー深度、リース保持者、実行中タスク統計を表示します。
+
+主要な環境変数：
+
+```dotenv
+TASK_EXECUTION_MODE=queue
+WORKER_CONCURRENCY=2
+WORKER_INTERACTIVE_CONCURRENCY=1
+WORKER_LEASE_SECONDS=120
+WORKER_MAX_ATTEMPTS=2
+WORKER_RETRY_BACKOFF_SECONDS=5
+```
+
+### 2. ファイル単位の高速スキャンモード
+
+`analysis_mode=file_scan`（`backend/app/services/audit_engine/fast_scan.py`）を追加しました。
+
+- 深層 Agent 監査と同じ `AgentTask` モデルを使用します。
+- 完全なマルチエージェント編成を使わず、ファイル単位で有界な LLM 分析を実行します。
+- 監査ルールセットとプロンプトテンプレートを指定できます。
+- 検出事項を共通の `AgentFinding`、イベントストリーム、レポートに記録します。
+- 失敗からの復旧、再スキャン、状態照会に対応します。
+- このモードに適用されない深層エンジン設定は自動的に無効化します。
+
+### 3. 即時分析の永続化とキュー処理
+
+`backend/app/services/instant_analysis.py` を追加しました。
+
+- 即時分析を単発リクエストではなくキューで処理します。
+- タスク状態と結果を永続化し、履歴から検索できます。
+- ページネーション、キャンセル、中断タスクの復旧に対応します。
+- 削除できるのは終了済みレコードのみです。
+- サーバー側で即時分析レポートを生成します。
+- 状態、進捗、失敗理由を追跡できます。
+
+### 4. 複数 LLM プロファイル、モデル検出、エンドポイント管理
+
+`backend/app/services/llm/config_profiles.py`、`model_discovery.py`、`reasoning_policy.py` を追加しました。
+
+- 複数の LLM 設定プロファイルを管理できます。
+- プロファイルは非公開設定と管理者管理の公開設定に分かれます。
+- ユーザーごとに既定プロファイルを設定できます。
+- 設定済みプロバイダーから利用可能なモデルを自動検出します。
+- 編集可能なエンドポイント許可リストを提供します。
+- OpenAI 互換 URL の `/v1` 有無や末尾スラッシュを正規化します。
+- 推論強度と履歴上の推論内容の再生ポリシーに対応します。
+- Ollama を OpenAI 互換 API 経由で利用できます。
+- タスクごとに LLM アダプターを分離し、構造化されたエンドポイント診断を返します。
+
+### 5. 管理者向け Runtime Monitor
+
+`backend/app/services/runtime_monitor.py`、`backend/app/api/v1/endpoints/runtime.py`、Runtime Monitor 画面を追加しました。
+
+- キュー深度、待機時間、Worker リース、実行中タスクを表示します。
+- 管理対象サンドボックスとサービスコンテナの状態、リソース使用量、推移を表示します。
+- PostgreSQL の健全性を確認します。
+- DEEPAUDIT が管理するコンテナとそれ以外を区別します。
+- 管理者は管理対象コンテナを操作できます。
+- スナップショット、概要、推移、自動更新を提供します。
+
+### 6. 統合ログセンターと監査ログ
+
+`backend/app/services/log_center.py`、`log_retention.py`、`backend/app/api/v1/endpoints/logs.py`、ログセンター画面を追加しました。
+
+- API、モデル呼び出し、サンドボックス、タスク、認証、管理操作のログを記録します。
+- レベル、モジュール、ユーザー、タスク、時間範囲で絞り込めます。
+- シークレットやトークンをマスクします。
+- 設定変更の前後差分を記録します。
+- エクスポートと保持期間に基づく削除に対応します。
+- リクエスト ID、送信元 IP、User-Agent などのコンテキストを記録します。
+
+### 7. サーバー側レポート、非同期レポートジョブ、Finding 翻訳
+
+`reports.py`、`report_html.py`、`report_jobs.py`、`finding_translation.py`、`report_options.py` を追加しました。
+
+- Markdown、JSON、HTML、PDF レポートをサーバー側で生成します。
+- コード断片、修正提案、メタデータ、コンパクト表示などの共通エクスポート設定を提供します。
+- 非同期レポートジョブにより監査実行をブロックしません。
+- レポートファイル名とブラウザダウンロードを統一します。
+- Finding の翻訳結果をキャッシュします。
+- レポート言語を現在の UI 言語に合わせます。
+- 人民元換算コストとトークン使用量を表示します。
+
+### 8. アカウント、登録承認、RBAC の強化
+
+- ユーザー名／社員番号によるログイン。
+- メールアドレスを任意化。
+- 公開登録の有効／無効と登録承認状態。
+- 管理者が存在しない場合の既定管理者ブートストラップ。
+- 初回ログイン後のパスワード変更強制。
+- 管理者によるパスワードリセットコマンドとコンテナ内コマンド。
+- アカウント無効化・権限降格後のセッション無効化。
+- プロジェクトメンバーの一意性、メンバー検索、候補検索。
+- タスク作成者、所属プロジェクト、システム管理者に基づく可視性制御。
+
+### 9. VulnGym 評価ハーネス
+
+`backend/eval/vulngym.py` とテストを追加しました。
+
+- Tencent VulnGym で各 DeepAudit エンジンモードを評価します。
+- `standard`、`deep_joern`、`deep_codeql` に対応します。
+- advisory、スナップショット、エンジンでフィルタできます。
+- 大規模評価のコストを抑えるため最大スライス数を指定できます。
+- DeepAudit の Finding を VulnGym のエンドポイント指向スキーマへ変換します。
+- 公式 evaluator で advisory recall と entry recall を算出します。
+- JSON と Markdown の評価レポートを出力します。
+
+### 10. Java 向け厳選セキュリティルールパック
+
+`docker/sandbox/rules/semgrep/java/deepaudit/` に以下を検出する Java ルールを追加しました。
+
+- Fastjson による信頼できない入力のパース
+- Freemarker / Velocity の信頼できないテンプレート
+- JDBC のハードコード認証情報
+- Log4j へのユーザー入力出力
+- Multipart の元ファイル名パス処理
+- MyBatis XML・アノテーションの `${}` インジェクション
+- OXM Unmarshaller の信頼できない入力
+- 機密ヘッダーの出力
+- Session 属性名・属性値のインジェクション
+- Shiro のハードコード鍵
+- Spring Controller / ModelAndView のビューインジェクション
+- `System.setProperty` への信頼できない値
+- 信頼できないファイル削除
+- 弱い RSA 鍵長
+- XStream `fromXML` の安全でないデシリアライズ
+
+---
+
+## 強化した機能
+
+### 1. タスクモデルの統一
+
+- すべての監査ワークフローを `AgentTask` に統一しました。
+- 旧 `audit_tasks`、`audit_issues`、旧 API、旧画面を削除しました。
+- `analysis_mode`、`engine_mode`、`audit_profile`、`target_files`、`exclude_patterns`、`token_budget`、`timeout_seconds` を共通化しました。
+- タスク実行ごとに明示的な `outcome` を記録します。
+- コンテキスト成果物を内容ハッシュ参照で外部保存します。
+- イベント、チェックポイント、Blackboard 更新を増分永続化します。
+
+### 2. ソーススニペットアンカーと HardGate の強化
+
+`backend/app/services/audit_engine/blackboard/hard_gate.py` に決定論的ソースアンカーを追加しました。
+
+- 現在のファイルに対する正規化行の完全一致。
+- インデント、空白、コメントを無視し、文字列や演算子は保持する字句トークン部分列の完全一致。
+- 重複スニペットを `symbol_name` で曖昧性解消。
+- 現在のファイルで見つからない場合、スライス対象ファイル内で一意なクロスファイル再配置。
+- 既存の `±3` 行ローカル補正を維持。
+- 候補が複数ある場合は自動推測せず `ambiguous` とする。
+- アンカー後に HardGate の厳密検証を再実行。
+- 元位置とアンカー位置を別々に保存し、診断と統計に利用。
+- 失敗時は候補位置を Hunter に返す。
+- モデルがサーバー側のアンカーメタデータを偽造できないようにする。
+
+### 3. 実行時・コンテキスト・復旧性
+
+- 内容アドレス指定のコンテキスト成果物。
+- 増分イベント Journal。
+- 同じ索引・分析を繰り返さないタスクキャッシュ。
+- 実行時 SSE アダプター。
+- 安定したプロンプト接頭辞、ツール出力の上限、成果物のページ読み込み、履歴圧縮。
+- トークン予算、フェーズ予算、チェックポイント復旧の連携強化。
+- 再開後の Critic / Verifier 状態の整合性向上。
+- Hunter / Critic / Verifier の中断・タイムアウト・エラー分類の改善。
+
+### 4. Joern / CodeQL 深層エンジン
+
+- Joern を v4.0.721 のプラットフォームアーカイブへ更新。
+- ビルド時ダウンロード用の `DOWNLOAD_PROXY` に対応。
+- 明示的な Joern 結果 sentinel により、非 JSON の診断出力を無視。
+- Joern JNI のための実行可能 tmpfs を許可。
+- CodeQL のリソース配分とクエリパック権限を修正。
+- 深層エンジンの失敗箇所と理由を診断しやすく改善。
+- サンドボックスのメモリ、CPU、プロセス数を管理者画面から設定可能に。
+
+### 5. モデルサービスの安全性
+
+- 公開モデルプロファイルは管理者のみ編集可能。
+- 非公開・公開プロファイルを分離。
+- デプロイ単位および管理者編集可能なエンドポイント許可リスト。
+- OpenAI 互換 URL の安全な正規化。
+- Ollama の OpenAI 互換 API 対応。
+- タスクごとの LLM アダプター分離。
+- 構造化されたエンドポイントポリシーエラーとモデルテスト診断。
+- リクエスト、エクスポート、設定ログでのシークレットマスク。
+
+### 6. プロジェクト、タスク、フロントエンド
+
+- ダッシュボード、プロジェクト管理、タスク一覧、Agent ワークベンチ、設定、ルール、プロンプト管理画面を再設計。
+- プロジェクトカードにタスク数、Finding 数、平均品質スコアを表示。
+- タスク・プロジェクトの検索とページネーション。
+- プロジェクト詳細にタスク、Findings、レポート、メンバーなどのタブを追加。
+- 既定テーマをシステム設定にし、Inter と JetBrains Mono を採用。
+- OpenAPI から TypeScript API 型を生成。
+- エラーページ、バックエンドオフライン検出、ログイン自動入力、ダーク／ライトコントラストを改善。
+- 履歴、ログ、レポート出力、設定画面のレイアウトを統一。
+
+### 7. リソースと同時実行の制御
+
+- Worker の総同時実行数と対話型処理用の予約容量。
+- 即時分析、ファイルスキャン、Agent 監査を独立してキュー処理。
+- リソースごとの同時実行スロット。
+- モデルプロファイルごとの同時実行制限。
+- タスク、イベント、チェックポイント、ログの保持期間クリーンアップ。
+- DB 接続プール、ヘルスチェック、Worker リース、終了タイムアウトを設定可能に。
+
+---
+
+## 修正した不具合
+
+### タスクと Worker
+
+- タスク削除時に実行記録、イベント、チェックポイント、コンテキスト成果物が残る問題を修正。
+- 実行中キューに属するタスク削除で Worker リースが壊れる問題を修正。
+- Worker インスタンス ID を 64 ビット化。
+- 期限切れリースや Worker クラッシュ後の復旧に対応。
+- キャンセルしたタスクがバックグラウンドで継続する問題を修正。
+- データベース更新中のスキャナーのキャンセル処理を修正。
+- 即時分析の削除を終了済みレコードに限定。
+- 自動再試行と手動再開の状態競合を修正。
+
+### ZIP、アーカイブ、デプロイ
+
+- ZIP 展開時にシンボリックリンクを追跡する問題を修正。
+- FIFO、デバイス、ソケットなどの特殊エントリを除外。
+- ファイル単位、総展開サイズ、エントリ数、圧縮率の上限を追加。
+- パス検証、重複パス、暗号化、ファイル種別の検査をスキップ処理より先に実行。
+- 展開後に空になる ZIP ワークスペースを正しく拒否。
+- Windows の CRLF で Docker entrypoint が起動しない問題を修正。
+- バックエンドおよび依存サービスのヘルスチェックを追加。
+
+### LLM と API
+
+- OpenAI 互換 Base URL の末尾スラッシュ、`/v1` の不足・重複を修正。
+- Ollama のプロトコル互換性を修正。
+- モデルテストのエラー診断を改善。
+- 一般管理者が公開モデルプロファイルを変更できる問題を修正。
+- 汎用 API キーとプロバイダー固有キーの優先順位を明確化。
+- バックエンドオフライン検出と API エラー表示を改善。
+
+### 認証、RBAC、プロジェクト
+
+- プロジェクトメンバーの重複登録を防止。
+- メンバー検索、候補表示、ロール表示の不整合を修正。
+- タスク可視性をプロジェクトメンバー権限に合わせて修正。
+- ユーザー無効化・権限降格後のセッションを無効化。
+- 管理者によるパスワードリセット後の旧セッションを無効化。
+- 初期管理者、パスワード期限、初回パスワード変更の状態処理を修正。
+- 公開登録、ユーザー名／社員番号ログイン、任意メールの互換性を修正。
+
+### 監査エンジン
+
+- モデルの行番号ずれにより正しい Finding が破棄される問題を修正。
+- 重複スニペットやクロスファイルの根拠が誤ったファイルに紐づく問題を修正。
+- Architect が生成した過大なスライスを信号数・ファイル数制限に従って分割。
+- 信号トリアージの診断情報を改善。
+- カスタムルールの既定値が無視される問題を修正。
+- ルール・プロンプトスナップショットの認可を追加。
+- OSV アドバイザリの正規化時の曖昧性を解消。
+- Joern の JSON 出力間に診断行が混入する問題を修正。
+- 厳密な tmpfs 権限下で Joern JNI がロードできない問題を修正。
+- CodeQL のメモリ・リソースおよびクエリパック権限の問題を修正。
+- 再開、チェックポイント、コンテキスト圧縮の状態不整合を修正。
+
+### レポート、ログ、UI
+
+- WeasyPrint のシステムライブラリがない場合に Headless Browser へフォールバック。
+- レポート設定、ファイル名、出力形式をクライアント間で統一。
+- レポート言語を UI 言語に一致させるよう修正。
+- クライアント側の再レンダリングによるレポート内容のずれを解消。
+- 監査、モデル、サンドボックスのログを統合ログセンターに集約。
+- ダーク／ライトのコントラスト、グラフの切れ、トースト位置、エラー画面の重複リロードを修正。
+- ログインフォームの自動入力後の送信信頼性を改善。
+
+---
+
+## システム構成
+
+<img src="docs/assets/README-show/architecture.svg" alt="DEEPAUDIT v5.0.0 コア監査エンジン構成" width="100%">
+
+*コア監査エンジンの構成です。本番向け PostgreSQL タスクキュー、独立 Worker、Runtime Monitor、ログセンターは下記のデプロイ構成を参照してください。*
+
 
 ```text
-DeepAudit/
-├── backend/app/services/
-│   ├── audit_engine/
-│   │   ├── agents/                  # 役割分担とスライス計画
-│   │   ├── blackboard/              # 共有黒板と HardGate 根拠検証
-│   │   ├── intelligence/            # コード索引、LSP、Layer B
-│   │   ├── runtime/                 # モデル呼び出し、ツールプロトコル、イベント
-│   │   ├── sandbox/                 # タスクコンテナとイメージルーティング
-│   │   ├── sast/                    # オフラインスキャンとシグナル正規化
-│   │   └── tools/                   # 役割別監査ツール
-│   └── llm/                         # 20+ モデルアダプタ、ルーティング、キャッシュ
-├── frontend/src/pages/AgentAudit/   # V3 ターミナルワークベンチ
-├── docker/sandbox/                  # モジュラーサンドボックスイメージ
-└── docs/                            # ユーザー・開発・運用ドキュメント
+React + TypeScript フロントエンド
+        │
+        ▼
+FastAPI API（認証 / プロジェクト / タスク / SSE / レポート / ログ / ランタイム監視）
+        │
+        ├──────────────► Redis（イベント / キャンセル / 実行時通知）
+        │
+        ├──────────────► PostgreSQL（ユーザー / プロジェクト / Finding / タスクキュー / リース / イベント / チェックポイント）
+        │
+        ▼
+Worker プロセス（キュー消費 / リース更新 / 再試行 / 保持期間清掃 / サンドボックス清掃）
+        │
+        ▼
+Audit Engine v2
+  ├─ Layer A：Tree-sitter / FTS5 / コールグラフ / LSP / オフライン SAST
+  ├─ Layer B：Joern CPG / CodeQL（任意）
+  ├─ Multi-Agent：Baseline → Architect → Hunt → Critic → Verifier → Report
+  ├─ HardGate：ソースアンカー + 字句/token 検証 + 根拠チェーン検証
+  └─ Sandbox：Docker 分離 / ネットワーク遮断 / 非 root / リソース制限
+        │
+        ▼
+レポート（Markdown / JSON / HTML / PDF）、Runtime Monitor、ログセンター
 ```
 
-関連ドキュメント：[システムアーキテクチャ](docs/ARCHITECTURE.md) · [エンジン実装](docs/AGENT_AUDIT_ARCHITECTURE.md) · [Agent 監査ガイド](docs/AGENT_AUDIT.md)
+主要モジュール：
+
+| パス | 役割 |
+| --- | --- |
+| `backend/app/worker.py` | Worker エントリ、同時実行スロット、リース更新、清掃ループ |
+| `backend/app/services/task_queue.py` | PostgreSQL キュー、リース、優先度、リソーススロット |
+| `backend/app/services/instant_analysis.py` | 即時分析のキューと永続化 |
+| `backend/app/services/audit_engine/` | 監査エンジン、Agent、ツール、サンドボックス、Blackboard、永続化 |
+| `backend/app/services/audit_engine/fast_scan.py` | ファイル単位高速スキャン |
+| `backend/app/services/llm/` | プロファイル、アダプター、モデル検出、キャッシュ、推論ポリシー |
+| `backend/app/services/runtime_monitor.py` | 実行監視、コンテナとサービスの状態 |
+| `backend/app/services/log_center.py` | 統合ログセンターと監査ログ |
+| `backend/app/services/report_jobs.py` | 非同期レポート生成 |
+| `backend/eval/vulngym.py` | VulnGym 評価ハーネス |
+| `frontend/src/` | React フロントエンド、ワークベンチ、管理画面、監視、レポート UI |
 
 ---
 
-## 🔌 対応 LLM プラットフォーム
+## クイックスタート
 
-<table>
-<tr>
-<td align="center" valign="top" width="33%">
-<strong>国際・アグリゲーター</strong>
-<p>
-OpenAI · Anthropic Claude · Google Gemini<br/>
-xAI · Mistral AI · Azure OpenAI<br/>
-OpenRouter（マルチモデル &amp; Auto Router）<br/>
-SiliconFlow · Groq · Together AI · Fireworks AI
-</p>
-</td>
-<td align="center" valign="top" width="33%">
-<strong>中国プラットフォーム</strong>
-<p>
-DeepSeek（V4-Pro / V4.1-Flash）<br/>
-Tongyi Qwen（Qwen4-Max / Qwen3.8）<br/>
-Zhipu GLM（GLM-5.4 / GLM-5.3）<br/>
-Moonshot Kimi · Baidu Wenxin · MiniMax · Doubao
-</p>
-</td>
-<td align="center" valign="top" width="33%">
-<strong>ローカル &amp; カスタム中継</strong>
-<p>
-<strong>Ollama</strong>（DeepSeek / Qwen / GLM / Llama）<br/>
-<em>ソースコードは完全にオンプレミスで保持</em><br/>
-<strong>OpenAI 互換カスタム中継</strong><br/>
-<em>DNS/IP SSRF 保護付きパブリック HTTPS 対応</em>
-</p>
-</td>
-</tr>
-</table>
+### 必要条件
 
-OpenRouter および主要フラッグシップエンドポイントはネイティブ推論強度とプロンプトキャッシュに対応しています（実測キャッシュヒット率 80%–92%、Java ベンチマーク 82.8%）。詳細は [LLM プラットフォーム設定](docs/LLM_PROVIDERS.md) を参照してください。
+- Python 3.11+
+- [uv](https://docs.astral.sh/uv/)
+- Node.js 20+ と pnpm
+- Docker と Docker Compose
+- PostgreSQL 15（Compose に含まれる）
+- Redis 7（Compose に含まれる）
 
----
+### 方法 1：Alibaba Cloud ACR のビルド済みイメージ（推奨）
 
-## 🚀 クイックスタート
-
-### 方法一：ワンライナー Docker デプロイ（推奨）
-
-ビルド済みイメージを使用し、リポジトリのクローン不要で起動できます。初回起動前に Compose を実行するシェルで以下をエクスポートしてください：
-
-- `BOOTSTRAP_ADMIN_EMAIL` と `BOOTSTRAP_ADMIN_PASSWORD`：未登録メールと 12〜72 UTF-8 バイトの専用パスワード。既存デモアカウントからの移行は [管理者初期化ガイド](docs/DEPLOYMENT.md#初始化管理员) を参照。
-- `SECRET_KEY`：`openssl rand -hex 32` で生成して安全に保管し、毎回同じ値を使用してください。詳細は [署名鍵設定](docs/DEPLOYMENT.md#配置签名密钥)。
-- `LLM_PROVIDER`、`LLM_MODEL`、`LLM_API_KEY`（任意。サインイン後にブラウザ設定からも登録可能）。完全なオフライン SAST には [モジュラーサンドボックスイメージ](docs/DEPLOYMENT.md#模块化沙箱镜像) が必要です。
+ビルド済みイメージを使う場合、Docker と Docker Compose のみが必要です。以下のイメージは **linux/amd64** で、ACR のリポジトリは公開読み取り可能です。
 
 ```bash
-# グローバル版（GHCR）
-curl -fsSL https://raw.githubusercontent.com/lintsinghua/DeepAudit/master/docker-compose.prod.yml | docker compose -f - up -d
-
-# 中国国内高速版（南京大学 GHCR ミラー：ghcr.nju.edu.cn）
-curl -fsSL https://raw.githubusercontent.com/lintsinghua/DeepAudit/master/docker-compose.prod.cn.yml | docker compose -f - up -d
+docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-backend:5.0.0
+docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-frontend:5.0.0
+docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:5.0.0
 ```
 
-<details>
-<summary>中国ミラー詳細・個別イメージ取得・Docker レジストリ高速化（クリックして展開）</summary>
-
-ミラーは [南京大学オープンソースミラーサイト](https://mirrors.nju.edu.cn/) により提供されています。個別取得が必要な場合：
+必要に応じて言語拡張イメージを取得します。
 
 ```bash
-docker pull ghcr.nju.edu.cn/lintsinghua/deepaudit-frontend:latest
-docker pull ghcr.nju.edu.cn/lintsinghua/deepaudit-backend:latest
-docker pull ghcr.nju.edu.cn/lintsinghua/deepaudit-sandbox:latest
+docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:jvm-go-5.0.0
+docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:native-5.0.0
+docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:deep-5.0.0
 ```
 
-Docker レジストリミラーを設定する場合（Linux/macOS は `/etc/docker/daemon.json`、Windows は Docker Desktop → Settings → Docker Engine）：
+`deep-5.0.0` は Joern のみを含みます。CodeQL はライセンスに従ってローカルで `--with-codeql` を付けてビルドしてください。
 
-```json
-{
-  "registry-mirrors": [
-    "https://docker.1ms.run",
-    "https://dockerproxy.com",
-    "https://hub.rat.dev"
-  ]
-}
-```
-
-保存後、Docker サービスを再起動してください（Linux は `sudo systemctl restart docker`、macOS/Windows は Docker Desktop を再起動）。
-
-</details>
-
-> 起動後は **http://localhost:3000** にアクセスしてサインインしてください。
-
-### 方法二：クローンしてデプロイ
-
-カスタム設定や二次開発を行う場合に適しています：
+本番用マニフェストで起動します。
 
 ```bash
-# 1. リポジトリをクローン
-git clone --branch master https://github.com/lintsinghua/DeepAudit.git && cd DeepAudit
+curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit/master/docker-compose.prod.yml -o docker-compose.prod.yml
+# 先に SECRET_KEY、管理者初期化変数、LLM 設定を構成します
+docker compose -f docker-compose.prod.yml up -d
+```
 
-# 2. 環境変数を設定
+`docker-compose.prod.yml` と `docker-compose.prod.cn.yml` は上記の ACR `5.0.0` イメージを参照します。
+
+### 方法 2：ソースをクローンして Docker Compose でビルド
+
+```bash
+git clone https://github.com/liukun03/DeepAudit.git
+cd DeepAudit
 cp backend/env.example backend/.env
-# backend/.env に SECRET_KEY、BOOTSTRAP_ADMIN_*、LLM API キーを設定
-
-# 3. 起動（初回起動時はサンドボックスイメージのビルドに数分かかります）
-docker compose up -d
 ```
 
-### 方法三：ローカルソース開発
+`backend/.env` に少なくとも以下を設定します。
 
-要件：**Python 3.11+**、**Node.js 20+**、**PostgreSQL 15+**、**Docker**（サンドボックス用）。
+```dotenv
+SECRET_KEY=<openssl rand -hex 32 で生成した永続キー>
+LLM_PROVIDER=openai
+LLM_MODEL=<モデル ID>
+LLM_API_KEY=<モデル API キー>
+```
+
+起動：
 
 ```bash
-# 1. データベース等の起動
-docker compose up -d redis db adminer
+docker compose up -d --build
+docker compose ps -a
+```
 
-# 2. バックエンド起動
-cd backend
-cp env.example .env   # SECRET_KEY と BOOTSTRAP_ADMIN_* を設定
-uv sync && source .venv/bin/activate
-alembic upgrade head
-uvicorn app.main:app --reload
+- フロントエンド：`http://localhost:3000`
+- バックエンド API：`http://localhost:8000`
 
-# 3. フロントエンド起動（別ターミナル）
-cd frontend
-cp .env.example .env
-pnpm install && pnpm dev
+ヘルスチェック：
 
-# 4. ベースサンドボックスイメージをビルド（リポジトリルートで実行、言語拡張は任意）
+```bash
+curl http://localhost:8000/health
+curl http://localhost:8000/health/ready
+```
+
+`BOOTSTRAP_ADMIN_EMAIL` と `BOOTSTRAP_ADMIN_PASSWORD` が未設定で、有効な管理者が存在しない場合、初回起動時に次の管理者が作成されます。
+
+- ユーザー名：`admin`
+- 初期パスワード：`Admin@12345678`
+
+初回ログイン後は速やかに変更してください。本番環境では両方のブートストラップ変数を設定し、`PUBLIC_REGISTRATION_ENABLED=false` で公開登録を無効にすることを推奨します。
+
+### 方法 3：ローカルソース開発
+
+1. インフラを起動：
+
+```bash
+docker compose up -d db redis
+```
+
+2. 基本サンドボックスイメージを構築：
+
+```bash
 bash docker/sandbox/build.sh base
 ```
 
----
+3. バックエンドを起動：
 
-## 🦖 ロードマップ
+```bash
+cd backend
+uv sync
+uv run alembic upgrade head
+uv run uvicorn app.main:app --reload
+```
 
-- [x] 決定論的インデックス、オフライン SAST、任意の Layer B（Joern / CodeQL）
-- [x] 6 段階監査、HardGate、共有黒板
-- [x] リポジトリ全体集約スキャン、チェックポイント再開、V3 ワークベンチ、4 形式レポート
-- [x] 英語 / 中国語 UI 完全対応および 20+ LLM プロバイダー / カスタム中継対応
-- [ ] PR 増分監査と CI 統合
-- [ ] 最小修正パッチ付き Auto-Fix PR 生成
-- [ ] 多言語対応ベンチマーク評価スイート
-- [ ] MCP ツール統合
+4. 別ターミナルでフロントエンドを起動：
 
----
+```bash
+cd frontend
+pnpm install
+pnpm dev
+```
 
-## 🤝 コントリビューションとコミュニティ
+### 本番デプロイ
 
-Issue の報告、PR の提出、ドキュメントの改善などあらゆる貢献を歓迎します。詳細は [CONTRIBUTING.md](./CONTRIBUTING.md) をご覧ください。
-
-### 📬 作者への連絡
-
-<div align="center">
-
-**技術的な議論、機能提案、カスタマイズ、コード監査サービスや協業のご相談をお待ちしています。**
-
-| 連絡方法 | 詳細 |
-|:---:|:---:|
-| **メール** | **lintsinghua@qq.com** |
-| **GitHub** | [@lintsinghua](https://github.com/lintsinghua) |
-
-</div>
-
-## 📈 プロジェクトの人気度
-
-<a href="https://star-history.com/#lintsinghua/DeepAudit&Date">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="docs/images/star-history-dark.svg" />
-   <source media="(prefers-color-scheme: light)" srcset="docs/images/star-history-light.svg" />
-   <img alt="Star History Chart" src="docs/images/star-history-light.svg" />
- </picture>
-</a>
-
-## 📄 ライセンス
-
-本プロジェクトは [AGPL-3.0 License](LICENSE) の下でオープンソース化されています。
-
-## 謝辞
-
-- **バックエンドとモデル** — [FastAPI](https://fastapi.tiangolo.com/), [LiteLLM](https://litellm.ai/)
-- **コード解析** — [Tree-sitter](https://tree-sitter.github.io/tree-sitter/), [Semgrep](https://semgrep.dev/), [Bandit](https://bandit.readthedocs.io/), [Gitleaks](https://github.com/gitleaks/gitleaks), [OSV-Scanner](https://google.github.io/osv-scanner/), [ast-grep](https://ast-grep.github.io/), [Joern](https://joern.io/), [CodeQL](https://codeql.github.com/)
-- **レポートとフロントエンド** — [WeasyPrint](https://weasyprint.org/), [React](https://react.dev/), [Vite](https://vite.dev/), [Radix UI](https://www.radix-ui.com/), [TailwindCSS](https://tailwindcss.com/), [shadcn/ui](https://ui.shadcn.com/)
+本番用 Compose は Alibaba Cloud ACR の `deepaudit-backend:5.0.0`、`deepaudit-frontend:5.0.0`、`deepaudit-sandbox:5.0.0`（linux/amd64）を使用し、`db-migrate`、`backend`、`worker`、`frontend` の各サービスを実行します。`backend` は `RUN_MIGRATIONS=false` で起動し、マイグレーションは `db-migrate` が実行します。詳細は [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) を参照してください。
 
 ---
 
-## ⚠️ セキュリティ・法令遵守および免責事項
+## 主要な設定
 
-- **正当な許可範囲での利用**：本プロジェクトはサイバーセキュリティの学術研究・教育・正当な許可を得た環境での評価のみを目的としています。無許可の脆弱性テスト・ペネトレーションテスト・違法利用は厳禁です。
-- **コードプライバシー**：クラウド LLM やカスタム中継を利用する場合、対象コードスニペットは設定されたエンドポイントに送信されます。機密コードにはローカルモデル（Ollama 等）を使用し、データ保護法令を遵守してください。
-- **脆弱性報告の責任**：発見した脆弱性は正当な手順で責任ある報告を行い、違法行為に悪用しないでください。
-- **免責事項**：利用者は自身の行為に対して一切の法的責任を負い、作者は本プロジェクトの利用により生じた直接・間接の損害について責任を負いません。詳細は [DISCLAIMER.md](DISCLAIMER.md) および [SECURITY.md](SECURITY.md) を参照してください。
+テンプレートは `backend/env.example`、完全な説明は [docs/CONFIGURATION.md](docs/CONFIGURATION.md) にあります。
+
+### タスク実行
+
+```dotenv
+TASK_EXECUTION_MODE=queue
+WORKER_CONCURRENCY=2
+WORKER_INTERACTIVE_CONCURRENCY=1
+WORKER_MAX_ATTEMPTS=2
+WORKER_LEASE_SECONDS=120
+WORKER_SHUTDOWN_TIMEOUT_SECONDS=45
+```
+
+### モデル
+
+```dotenv
+LLM_PROVIDER=openrouter
+LLM_MODEL=deepseek/deepseek-v4.1-flash-1017
+LLM_API_KEY=
+OPENROUTER_API_KEY=
+LLM_BASE_URL=https://openrouter.ai/api/v1
+MODEL_ALLOWED_ENDPOINTS=
+LLM_REASONING_EFFORT=high
+```
+
+### コストと保持期間
+
+```dotenv
+USD_TO_CNY_RATE=7.2
+TASK_EVENT_RETENTION_DAYS=0
+TASK_CHECKPOINT_RETENTION_DAYS=0
+TASK_RETENTION_INTERVAL_SECONDS=3600
+```
+
+### サンドボックスリソース
+
+サンドボックスはネットワーク遮断、非 root 実行、Linux capability の全削除、権限昇格禁止に固定されています。メモリ、CPU、プロセス数の上限は管理者画面の「システム設定 → 実行とリソース → サンドボックスリソース制限」で設定し、新しく開始するタスクに反映されます。
 
 ---
 
-<div align="center">
-  <strong>Made by <a href="https://github.com/lintsinghua">lintsinghua</a></strong>
-</div>
+## テストと検証
+
+### バックエンド
+
+```bash
+cd backend
+uv sync
+uv run pytest tests/audit_engine/ tests/test_security_regressions.py -q
+```
+
+### フロントエンド
+
+```bash
+cd frontend
+pnpm install
+pnpm test
+pnpm build
+```
+
+### Lint とフォーマット
+
+```bash
+cd backend
+uv run ruff check app tests
+uv run ruff format --check app tests
+
+cd ../frontend
+pnpm lint
+pnpm type-check
+```
+
+---
+
+## アップグレード時の注意
+
+1. **v5 へアップグレードする前に PostgreSQL とアップロードファイルを必ずバックアップしてください。**
+2. マイグレーション `026_drop_legacy_audit_tables` は旧 `audit_tasks` と `audit_issues` を削除します。旧タスク API と画面は廃止されるため、必要な履歴は事前にエクスポートしてください。
+3. 本番環境では独立した `worker` サービスと一度だけ実行する `db-migrate` ジョブを使用してください。
+4. 既存環境では同じ `SECRET_KEY` を維持してください。変更するとセッションおよび保存済み暗号化認証情報が無効になります。
+5. API、Worker、マイグレーションコンテナは同じデータベース、Redis パスワード、`SECRET_KEY` を使用する必要があります。
+6. サンドボックスイメージ名は `deepaudit/sandbox-*` に統一されました。基礎イメージと言語別拡張イメージを再準備してください。
+7. 旧 v3 Agent タスクは読み取り専用として互換維持されますが、新機能は v2 エンジンのタスクに適用されます。
+
+---
+
+## ドキュメント
+
+- [システム構成](docs/ARCHITECTURE.md)
+- [Agent 監査アーキテクチャ](docs/AGENT_AUDIT_ARCHITECTURE.md)
+- [Agent 監査ガイド](docs/AGENT_AUDIT.md)
+- [分析エンジン概要](docs/ANALYSIS_ENGINE_OVERVIEW.md)
+- [デプロイガイド](docs/DEPLOYMENT.md)
+- [設定](docs/CONFIGURATION.md)
+- [LLM プロバイダー](docs/LLM_PROVIDERS.md)
+- [セキュリティツールとサンドボックス](docs/SECURITY_TOOLS_SETUP.md)
+- [FAQ](docs/FAQ.md)
+
+---
+
+## ライセンスと謝辞
+
+本プロジェクトは [lintsinghua/DeepAudit](https://github.com/lintsinghua/DeepAudit) をベースに継続開発されています。原プロジェクトの著作権および貢献者の権利は保持されます。本リポジトリの追加機能、強化内容、修正、ドキュメントは [AGPL-3.0](LICENSE) の下で公開されています。
+
+DeepAudit は、合法的なセキュリティ研究、コードレビュー、許可されたテストの目的にのみ使用し、原プロジェクトのライセンスと免責事項を遵守してください。

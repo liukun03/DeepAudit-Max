@@ -1039,8 +1039,8 @@ def docker_client():
 async def sandbox(request, docker_client):
     root = GOLDEN / getattr(request, "param", PYTHON)
     task = f"search-lsp-sast-{uuid4().hex}"
-    spec = SandboxSpec(task_id=task, labels={"qzaudit.test_suite": "search_lsp_sast"})
-    filters = {"label": f"qzaudit.task_id={task}"}
+    spec = SandboxSpec(task_id=task, labels={"deepaudit.test_suite": "search_lsp_sast"})
+    filters = {"label": f"deepaudit.task_id={task}"}
     try:
         async with PersistentSandbox(spec, root, client=docker_client) as box:
             (container,) = docker_client.containers.list(filters=filters)
@@ -1138,8 +1138,8 @@ async def test_docker_opengrep_offline_baseline(sandbox):
 async def test_docker_osv_v2_offline_database(docker_client, tmp_path):
     (tmp_path / "requirements.txt").write_text("requests==2.31.0\n", encoding="utf-8")
     task = f"search-lsp-sast-{uuid4().hex}"
-    spec = SandboxSpec(task_id=task, labels={"qzaudit.test_suite": "search_lsp_sast"})
-    filters = {"label": f"qzaudit.task_id={task}"}
+    spec = SandboxSpec(task_id=task, labels={"deepaudit.test_suite": "search_lsp_sast"})
+    filters = {"label": f"deepaudit.task_id={task}"}
     try:
         async with PersistentSandbox(spec, tmp_path, client=docker_client) as box:
             report = await BaselineSastRunner(box, engine="opengrep").run()
@@ -1186,8 +1186,8 @@ async def test_docker_cpp_opengrep_rules(tmp_path, docker_client):
         encoding="utf-8",
     )
     task = f"search-lsp-sast-{uuid4().hex}"
-    spec = SandboxSpec(task_id=task, labels={"qzaudit.test_suite": "search_lsp_sast"})
-    filters = {"label": f"qzaudit.task_id={task}"}
+    spec = SandboxSpec(task_id=task, labels={"deepaudit.test_suite": "search_lsp_sast"})
+    filters = {"label": f"deepaudit.task_id={task}"}
     try:
         async with PersistentSandbox(spec, tmp_path, client=docker_client) as box:
             report = await BaselineSastRunner(box, engine="opengrep").run()

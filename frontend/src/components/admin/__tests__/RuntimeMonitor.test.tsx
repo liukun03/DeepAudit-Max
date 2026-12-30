@@ -161,7 +161,7 @@ it("groups runtime data into operational tabs and exposes status counts", async 
   expect(postgresRow.getByRole("button", { name: "Start" })).toHaveClass("cyber-btn-outline-success");
 
   const runningRow = within(screen.getByText("sandbox-runner-1").closest("tr")!);
-  expect(runningRow.getByText("qzaudit/sandbox:latest")).toBeVisible();
+  expect(runningRow.getByText("deepaudit/sandbox:latest")).toBeVisible();
   expect(runningRow.getByText("Payment API audit")).toBeVisible();
   expect(runningRow.getByText("task-1")).toBeVisible();
   expect(runningRow.getByText("Project")).toBeVisible();

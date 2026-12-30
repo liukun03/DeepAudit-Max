@@ -1,4 +1,4 @@
-"""QZAUDIT Agent v2 core audit engine package."""
+"""DEEPAUDIT Agent v2 core audit engine package."""
 
 __all__ = ["AuditPipelineConfig", "AuditPipelineResult", "run_standalone_audit"]
 

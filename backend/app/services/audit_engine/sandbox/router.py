@@ -34,10 +34,10 @@ class SandboxImageRouter:
             return SandboxImageSelection(SandboxProfile.BASE)
 
         base = SandboxProfile.BASE.image
-        # Match the configured registry (including mirrors) and version. Source
-        # deployments use local tags but can also pull the official extensions.
-        if base in {"deepaudit/sandbox-base:latest", "qzaudit/sandbox-base:latest"}:
-            base = "ghcr.io/lintsinghua/deepaudit-sandbox:latest"
+        # Match the configured registry and version. Source deployments use local
+        # tags but can also pull the published ACR extensions.
+        if base == "deepaudit/sandbox-base:latest":
+            base = "registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:latest"
         repository, _, tag = base.rpartition(":")
         published = None
         if (

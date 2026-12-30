@@ -25,8 +25,8 @@ from .base import (
 )
 
 _CPG = "/work/.joern/cpg.bin"
-_START = "__QZAUDIT_JOERN_JSON_START__"
-_END = "__QZAUDIT_JOERN_JSON_END__"
+_START = "__DEEPAUDIT_JOERN_JSON_START__"
+_END = "__DEEPAUDIT_JOERN_JSON_END__"
 _FRONTENDS = {
     "c": "NEWC",
     "cpp": "NEWC",

@@ -1,4 +1,4 @@
-"""Role-scoped tools for the QZAUDIT agent runtime."""
+"""Role-scoped tools for the DEEPAUDIT agent runtime."""
 
 from .registry import AuditToolContext, build_tools_for_role
 

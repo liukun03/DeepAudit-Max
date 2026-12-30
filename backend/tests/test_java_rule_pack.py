@@ -65,5 +65,5 @@ def test_java_rule_pack_is_bundled_in_base_and_inherited_by_jvm_go() -> None:
     assert "deepaudit-java-mybatis-annotation-dollar" in base_dockerfile
 
     jvm_go_dockerfile = (REPO_ROOT / "docker/sandbox/Dockerfile.jvm-go").read_text(encoding="utf-8")
-    assert "ARG BASE_IMAGE=qzaudit/sandbox-base:latest" in jvm_go_dockerfile
+    assert "ARG BASE_IMAGE=deepaudit/sandbox-base:latest" in jvm_go_dockerfile
     assert "FROM ${BASE_IMAGE}" in jvm_go_dockerfile

@@ -11,10 +11,10 @@
     <relativePath/>
   </parent>
 
-  <groupId>qzaudit.seed</groupId>
+  <groupId>deepaudit.seed</groupId>
   <artifactId>java-dependency-seed</artifactId>
   <version>1.0.0</version>
-  <name>QZAUDIT Java dependency seed</name>
+  <name>DEEPAUDIT Java dependency seed</name>
 
   <properties>
     <java.version>17</java.version>

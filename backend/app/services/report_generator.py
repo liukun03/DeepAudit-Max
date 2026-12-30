@@ -47,7 +47,7 @@ class ReportGenerator:
                     vertical-align: middle;
                 }
                 @top-right {
-                    content: "QZAUDIT Audit Report";
+                    content: "DEEPAUDIT Audit Report";
                     font-size: 8pt;
                     color: #666;
                     font-family: sans-serif;

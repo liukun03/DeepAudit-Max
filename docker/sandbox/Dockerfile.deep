@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-ARG BASE_IMAGE=qzaudit/sandbox-base:latest
+ARG BASE_IMAGE=deepaudit/sandbox-base:latest
 
 # Share each platform's release ZIP across targets and resume interrupted downloads.
 FROM --platform=$BUILDPLATFORM alpine:3.23 AS joern-release
@@ -79,7 +79,8 @@ ln -s /opt/codeql/codeql /usr/local/bin/codeql
 SH
 
 # CodeQL ships precompiled query caches as 0600 root, but tasks run as uid 1000.
-RUN chmod -R a+rX /opt/codeql
+# The public deep image is Joern-only; CodeQL is only present when explicitly built.
+RUN if [ -d /opt/codeql ]; then chmod -R a+rX /opt/codeql; fi
 
 USER sandbox
 WORKDIR /workspace

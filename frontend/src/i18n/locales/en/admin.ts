@@ -53,7 +53,7 @@ export default {
       "unhealthyServices": "Unhealthy services",
       "runningSandboxes": "Running sandboxes",
       "stoppedSandboxes": "Stopped sandboxes",
-      "managedScope": "Only containers managed by QzAudit are counted",
+      "managedScope": "Only containers managed by DeepAudit are counted",
       "error": "Docker connection error"
     },
     "queue": {

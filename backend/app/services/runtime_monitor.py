@@ -62,10 +62,10 @@ _TERMINAL_TASK_STATUSES = frozenset(
         AgentTaskStatus.CANCELLED,
     }
 )
-_MANAGED_LABEL = "qzaudit.managed"
-_SERVICE_NAME_LABEL = "qzaudit.service"
-_TASK_ID_LABEL = "qzaudit.task_id"
-_RUN_ID_LABEL = "qzaudit.run_id"
+_MANAGED_LABEL = "deepaudit.managed"
+_SERVICE_NAME_LABEL = "deepaudit.service"
+_TASK_ID_LABEL = "deepaudit.task_id"
+_RUN_ID_LABEL = "deepaudit.run_id"
 _MANAGED_VALUE = "true"
 _CONTAINER_ACTION_LABELS = {
     "start": "启动",
@@ -510,7 +510,7 @@ def _control_container_sync(container_id: str, action: str) -> dict[str, Any]:
         labels = _container_labels(container)
         kind = _managed_container_kind(labels)
         if kind is None:
-            raise RuntimeControlError(403, "只允许操作 QzAudit 托管的容器")
+            raise RuntimeControlError(403, "只允许操作 DeepAudit 托管的容器")
 
         try:
             if action == "start":

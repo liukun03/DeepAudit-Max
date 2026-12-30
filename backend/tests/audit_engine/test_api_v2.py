@@ -682,7 +682,7 @@ async def test_sync_pipeline_state_workbench_endpoints_and_reports(api_env):
     assert md.status_code == 200 and "跨文件证据链" in md.text and "False positive" not in md.text
     assert "standard / 全仓深扫" in md.text
     english = await client.get(f"/api/v1/agent-tasks/{task_id}/report", params={"locale": "en-US"})
-    assert english.text.startswith("# QZAUDIT Security Audit Report")
+    assert english.text.startswith("# DEEPAUDIT Security Audit Report")
     assert "standard / Full Repository Scan" in english.text
     assert "Cross-File Evidence Chain" in english.text
     assert "跨文件证据链" not in english.text and "False positive" not in english.text
@@ -826,7 +826,7 @@ async def test_file_scan_reports_use_scan_metadata_and_download_names(api_env):
         r'attachment; filename="Demo_Security_Repo_\d{8}-\d{6}_zh-CN\.md"',
         markdown.headers["content-disposition"],
     )
-    assert markdown.text.startswith("# QZAUDIT 快速扫描报告")
+    assert markdown.text.startswith("# DEEPAUDIT 快速扫描报告")
 
     html_report = await client.get(
         f"/api/v1/agent-tasks/{task_id}/report", params={"format": "html"}
@@ -836,7 +836,7 @@ async def test_file_scan_reports_use_scan_metadata_and_download_names(api_env):
         r'attachment; filename="Demo_Security_Repo_\d{8}-\d{6}_zh-CN\.html"',
         html_report.headers["content-disposition"],
     )
-    assert "<h1>QZAUDIT 快速扫描报告" in html_report.text
+    assert "<h1>DEEPAUDIT 快速扫描报告" in html_report.text
 
     with patch(
         "app.services.report_generator.ReportGenerator.generate_agent_report",

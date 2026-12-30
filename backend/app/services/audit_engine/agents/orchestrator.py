@@ -552,7 +552,7 @@ class AuditOrchestrator:
                         memory_limit=f"{self.config.sandbox_memory_limit_mb}m",
                         cpu_limit=self.config.sandbox_cpu_limit,
                         pids_limit=self.config.sandbox_pids_limit,
-                        labels={"qzaudit.run_id": self.config.run_id} if self.config.run_id else {},
+                        labels={"deepaudit.run_id": self.config.run_id} if self.config.run_id else {},
                         exclude_patterns=self.config.exclude_patterns,
                     )
                 )
@@ -1909,7 +1909,7 @@ class AuditOrchestrator:
             raise RuntimeError("An audit orchestrator owns a single task run")
         self.started = True
         self._run_started = monotonic()
-        with TemporaryDirectory(prefix="qzaudit-pipeline-") as temp:
+        with TemporaryDirectory(prefix="deepaudit-pipeline-") as temp:
             scratch = Path(temp)
             self.task_dir = self.config.task_dir or scratch
             self.board = AuditBlackboard(self.config.task_id, self.task_dir)

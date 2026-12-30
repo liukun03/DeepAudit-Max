@@ -247,7 +247,7 @@ def build_markdown_report(
         if file_scan
         else t("安全审计报告", "Security Audit Report")
     )
-    lines = [f"# QZAUDIT {report_title} — {_markdown_line(project_name)}"]
+    lines = [f"# DEEPAUDIT {report_title} — {_markdown_line(project_name)}"]
     if options.include_metadata:
         lines.extend(
             [

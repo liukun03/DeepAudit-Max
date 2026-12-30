@@ -1,6 +1,6 @@
 # DeepAudit v5.0.0 部署指南
 
-生产 Compose 使用预构建镜像，源码 Compose 在本机构建前后端和基础沙箱。两种方式都使用 PostgreSQL 15 和 Redis 7，并会在 API 启动前执行 Alembic 迁移。
+生产 Compose 使用阿里云 ACR 预构建的 **linux/amd64** 镜像，源码 Compose 在本机构建前后端和基础沙箱。两种方式都使用 PostgreSQL 15 和 Redis 7，并会在 API 启动前执行 Alembic 迁移。
 
 ## 首次启动前
 
@@ -29,20 +29,32 @@ docker compose -f docker-compose.prod.yml exec backend reset-admin-password --us
 
 不传 `--password` 时会把目标管理员重置为默认初始密码 `Admin@12345678`；重置后该账户的旧登录会话立即失效。源码运行时可执行 `backend/reset-admin-password.sh` 或 `.venv/bin/python -m app.reset_admin_password`。命令只允许重置系统管理员账号。
 
-## 使用预构建镜像
+## 使用阿里云 ACR 预构建镜像
 
-在运行 Compose 的 shell 中导出上述三个变量，以及 `LLM_PROVIDER`、`LLM_MODEL` 和 `LLM_API_KEY`。生产清单转发通用模型密钥，使用 OpenRouter 时可将其密钥填入 `LLM_API_KEY`。也可在本地受保护的配置文件保存这些值，调用 Compose 时传入 `--env-file 文件名`。
+在运行 Compose 的 shell 中导出以下变量，以及 `LLM_PROVIDER`、`LLM_MODEL` 和 `LLM_API_KEY`。生产清单转发通用模型密钥，使用 OpenRouter 时可将其密钥填入 `LLM_API_KEY`。也可在本地受保护的配置文件保存这些值，调用 Compose 时传入 `--env-file 文件名`。
+
+当前公开发布的 linux/amd64 镜像：
+
+```text
+registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-backend:5.0.0
+registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-frontend:5.0.0
+registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:5.0.0
+```
+
+镜像仓库为公开读取，无需登录 ACR 即可拉取。也可以使用 `:latest`，但生产部署建议固定 `5.0.0` 版本。
+
+获取生产清单并启动：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lintsinghua/DeepAudit/master/docker-compose.prod.yml -o docker-compose.prod.yml
+curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit/master/docker-compose.prod.yml -o docker-compose.prod.yml
 docker compose -f docker-compose.prod.yml up -d
 docker compose -f docker-compose.prod.yml ps -a
 ```
 
-国内可通过南京大学 GHCR 镜像站拉取镜像。
+`docker-compose.prod.cn.yml` 保留为原来的国内部署入口，当前同样使用阿里云 ACR 镜像：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/lintsinghua/DeepAudit/master/docker-compose.prod.cn.yml -o docker-compose.prod.cn.yml
+curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit/master/docker-compose.prod.cn.yml -o docker-compose.prod.cn.yml
 docker compose -f docker-compose.prod.cn.yml up -d
 ```
 
@@ -51,12 +63,12 @@ docker compose -f docker-compose.prod.cn.yml up -d
 ## 从源码部署
 
 ```bash
-git clone --branch master https://github.com/lintsinghua/DeepAudit.git
+git clone --branch master https://github.com/liukun03/DeepAudit.git
 cd DeepAudit
 cp backend/env.example backend/.env
 ```
 
-在 `backend/.env` 中填写密钥、管理员和模型配置，再从仓库根目录启动。
+在 `backend/.env` 中填写密钥、管理员和模型配置，再从仓库根目录启动：
 
 ```bash
 docker compose up -d --build
@@ -64,29 +76,31 @@ docker compose ps -a
 docker compose logs --tail=80 backend
 ```
 
-开发用的 `docker-compose.override.yml` 会额外启动 Adminer。仅需本地开发后端时，参见[后端开发指南](../backend/README.md)。前端开发使用 `frontend/` 下的 `pnpm install` 和 `pnpm dev`，默认端口为 5173。
+源码 Compose 在本机构建前后端和 `deepaudit/sandbox-base:latest`。开发用的 `docker-compose.override.yml` 会额外启动 Adminer。仅需本地开发后端时，参见[后端开发指南](../backend/README.md)。前端开发使用 `frontend/` 下的 `pnpm install` 和 `pnpm dev`，默认端口为 5173。
 
 ## 模块化沙箱镜像
 
-默认部署只准备基础镜像。请在后端连接的 Docker 主机上按需拉取扩展，再新建审计任务。以生产清单的 `latest` 为例，Java 项目只需执行第一条。
+生产部署默认使用阿里云 ACR 的基础沙箱 `deepaudit-sandbox:5.0.0`。其他语言扩展需要按需拉取，任务不会自动下载镜像。Java/Kotlin/Go 任务至少执行第一条命令：
 
 ```bash
-docker pull ghcr.io/lintsinghua/deepaudit-sandbox:jvm-go-latest
-docker pull ghcr.io/lintsinghua/deepaudit-sandbox:native-latest
-docker pull ghcr.io/lintsinghua/deepaudit-sandbox:deep-latest
+docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:jvm-go-5.0.0
+docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:native-5.0.0
+docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:deep-5.0.0
 ```
 
-后端优先使用下表中的本地构建标签，再查找与 `SANDBOX_IMAGE` 同仓库、同版本的扩展标签（`<扩展名>-<基础镜像标签>`），并兼容上面的上游 GHCR 扩展标签。国内生产清单请把命令中的 `ghcr.io` 换成 `ghcr.nju.edu.cn`。源码部署默认使用 `qzaudit/sandbox-base:latest`。任务不会自动下载镜像，更新基础镜像后请同步拉取需要的扩展。
+目前发布的沙箱镜像均为 **linux/amd64**，不提供 arm64 变体。使用 Apple Silicon 或其他 arm64 主机运行这些镜像时，需要 Docker Desktop 的 amd64 模拟支持。
 
-Release 发布版本标签和 `latest`，手动 Docker Publish 勾选沙箱时只发布指定标签及对应扩展。预构建的 `deep` 包含 Joern，不含 CodeQL。使用 CodeQL 或 v4.0.4 等尚未提供扩展的版本时，请在对应版本的源码根目录按下表构建。
+`SANDBOX_IMAGE` 设置为 ACR 基础镜像后，后端会先尝试本地构建标签，再尝试与 `SANDBOX_IMAGE` 同仓库、同版本的扩展标签（`<profile>-<tag>`，例如 `jvm-go-5.0.0`）。公开的 `deep` 镜像包含 Joern，不包含 CodeQL。
+
+如需自行构建沙箱镜像：
 
 | 任务模式 / 语言 | 构建命令 | 路由器使用的镜像 |
 | :--- | :--- | :--- |
-| `standard` 基础 | `bash docker/sandbox/build.sh base` | `qzaudit/sandbox-base:latest` |
-| `standard`，Java / Kotlin / Go | `bash docker/sandbox/build.sh jvm-go` | `qzaudit/sandbox-jvm-go:latest` |
-| `standard`，C / C++ / Rust | `bash docker/sandbox/build.sh native` | `qzaudit/sandbox-native:latest` |
-| `deep_joern`，Joern CPG | `bash docker/sandbox/build.sh deep` | `qzaudit/sandbox-deep:latest` |
-| `deep_codeql`，已获许可的 CodeQL | `bash docker/sandbox/build.sh deep --with-codeql` | 同一 `qzaudit/sandbox-deep:latest`，构建时加入 CLI 与查询包 |
+| `standard` 基础 | `bash docker/sandbox/build.sh base` | `deepaudit/sandbox-base:latest` |
+| `standard`，Java / Kotlin / Go | `bash docker/sandbox/build.sh jvm-go` | `deepaudit/sandbox-jvm-go:latest` |
+| `standard`，C / C++ / Rust | `bash docker/sandbox/build.sh native` | `deepaudit/sandbox-native:latest` |
+| `deep_joern`，Joern CPG | `bash docker/sandbox/build.sh deep` | `deepaudit/sandbox-deep:latest` |
+| `deep_codeql`，已获许可的 CodeQL | `bash docker/sandbox/build.sh deep --with-codeql` | 同一 `deepaudit/sandbox-deep:latest`，构建时加入 CLI 与查询包 |
 
 构建扩展时脚本会按需补建基础镜像。构建阶段需要下载依赖，任务容器运行时断网。缺少语言扩展会回退到基础镜像并提示原因，缺少基础镜像时只使用可用的源码索引能力。[安全工具与许可](SECURITY_TOOLS_SETUP.md)
 

@@ -15,7 +15,7 @@ class SandboxProfile(StrEnum):
 
     @property
     def image(self) -> str:
-        default = f"qzaudit/sandbox-{self.value}:latest"
+        default = f"deepaudit/sandbox-{self.value}:latest"
         if self is SandboxProfile.BASE:
             return (
                 os.getenv("SANDBOX_IMAGE", "").strip()

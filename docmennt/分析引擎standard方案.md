@@ -218,7 +218,7 @@
 - 与本次改动直接相关的测试（`test_verifier_sandbox.py`、`test_pipeline.py`、`test_tools.py`、`test_runtime.py`、`test_markdown_report.py`、`test_api_v2.py` 的两个同步用例、`tests/test_sandbox_resource_limits.py`、`tests/test_system_settings.py`、`tests/test_migration_029.py`、`tests/test_openapi_types.py`、`tests/test_ruff_ci.py`）：**240 passed**
 - 后端全量 `pytest tests`（含 Docker 集成测试，三档状态调整后重跑）：**1525 passed, 6 skipped, 1 failed**。失败项 `tests/test_wave3_engine.py::test_osv_lockfile_identity_includes_all_dependency_coordinates` 来自工作区中另一批未提交的 `sast/normalizer.py` 改动（OSV 每个清单的信号上限），在干净的 `HEAD` 上通过，与本次改动无关。
 - 新增用例：预期未命中不得确认、编造 `poc_output` 被拒、非法正则不执行、续跑后从对话历史恢复证据、沙箱工具时限、重试次数 1/2/3 次、三档状态映射（含人工决定保留）、迁移 029 的升级与精确降级、报告中的静态确认计数、限额校验/原子更新/损坏回退、限额从系统设置经 worker 与 `AuditPipelineConfig` 传到 `SandboxSpec`、前端沙箱页签的保存/校验/重置/后端报错展示、工作台三档分组与计数。
-- 前端：`npm run type-check` 通过；`src/pages/AgentAudit` 与 `src/components/audit` **160 passed**，系统配置与本地化 **24 passed**；`vitest` 全量 592 passed, 4 failed（与后端全量同时运行时测得），失败项均与本次改动无关（`config.test.ts` 期望默认应用标识为 `qzaudit` 而本地 `.env` 为 `deepaudit`；`UserManagement` 两个用例与 `reportExport` 单独运行通过，属于高负载下的偶发）。
+- 前端：`npm run type-check` 通过；`src/pages/AgentAudit` 与 `src/components/audit` **160 passed**，系统配置与本地化 **24 passed**；`vitest` 全量 592 passed, 4 failed（与后端全量同时运行时测得），失败项均与本次改动无关（`config.test.ts` 期望默认应用标识为 `deepaudit` 而本地 `.env` 为 `deepaudit`；`UserManagement` 两个用例与 `reportExport` 单独运行通过，属于高负载下的偶发）。
 - Ruff：本次修改的文件无新增问题（`tool_protocol.py` 的 `UP046` 在 `HEAD` 上已存在）。
 - 本地开发库已执行 `alembic upgrade head`（028 → 029）；库内 9 条发现均不在回填条件内，没有行被改动。
 - 已知偶发（干净 `HEAD` 上同样出现，非本次引入）：`test_api_v2.py::test_worker_resumes_pipeline_once_and_materializes_each_write` 单独运行时偶发失败。

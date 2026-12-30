@@ -60,7 +60,7 @@ it.each([
   });
   expect(URL.createObjectURL).toHaveBeenCalledWith(blob);
   const [link] = vi.mocked(HTMLAnchorElement.prototype.click).mock.contexts as HTMLAnchorElement[];
-  expect(link.download).toBe(`qzaudit-activity-log-abcdef01.${format === "json" ? "json" : "md"}`);
+  expect(link.download).toBe(`deepaudit-activity-log-abcdef01.${format === "json" ? "json" : "md"}`);
   expect(link.isConnected).toBe(false);
   expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:activity-log");
 });

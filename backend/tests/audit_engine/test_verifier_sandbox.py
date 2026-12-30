@@ -289,7 +289,7 @@ async def test_sandbox_exec_background_service_launch(fixture_index, tmp_path):
     launch = exec_mock.await_args.args[0]
     assert launch[:3] == ["/bin/sh", "-c", launch[2]]
     assert "/work/web.log" in launch
-    assert exec_mock.await_args.kwargs["env"]["QZAUDIT_KEEP_CHILDREN"] == "1"
+    assert exec_mock.await_args.kwargs["env"]["DEEPAUDIT_KEEP_CHILDREN"] == "1"
 
 
 async def test_verifier_tier_a_loopback_http_and_poc_validation(fixture_index, tmp_path):

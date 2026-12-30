@@ -70,7 +70,7 @@ def test_router_fallback_names_the_extension(languages, mode, preferred, monkeyp
     client.images.get.side_effect = ImageNotFound("missing")
     selection = SandboxImageRouter(client).route(languages, mode)
     assert selection.profile == SandboxProfile.BASE
-    assert selection.image == "qzaudit/sandbox-base:latest"
+    assert selection.image == "deepaudit/sandbox-base:latest"
     assert preferred.image in selection.fallback_notice
     assert "pull" in selection.fallback_notice.lower()
     client.images.pull.assert_not_called()
@@ -79,7 +79,7 @@ def test_router_fallback_names_the_extension(languages, mode, preferred, monkeyp
 @pytest.mark.parametrize(
     ("base", "language", "mode", "expected"),
     [
-        (None, "java", "standard", "ghcr.io/lintsinghua/deepaudit-sandbox:jvm-go-latest"),
+        (None, "java", "standard", "registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:jvm-go-latest"),
         (
             "ghcr.io/org/deepaudit-sandbox:v5",
             "rust",
@@ -126,13 +126,13 @@ def test_sandbox_image_override_applies_only_to_base(monkeypatch):
     client.images.get.side_effect = ImageNotFound("missing")
     selection = SandboxImageRouter(client).route(["go"])
     assert selection.image == image
-    client.images.get.assert_called_once_with("qzaudit/sandbox-jvm-go:latest")
+    client.images.get.assert_called_once_with("deepaudit/sandbox-jvm-go:latest")
 
 
 def test_sandbox_image_uses_settings_when_env_is_missing(monkeypatch, mock_settings):
     monkeypatch.delenv("SANDBOX_IMAGE", raising=False)
-    mock_settings.SANDBOX_IMAGE = "qzaudit/sandbox-base:test"
-    assert SandboxSpec(task_id="base").image == "qzaudit/sandbox-base:test"
+    mock_settings.SANDBOX_IMAGE = "deepaudit/sandbox-base:test"
+    assert SandboxSpec(task_id="base").image == "deepaudit/sandbox-base:test"
 
 
 def test_router_reports_daemon_errors():
@@ -196,10 +196,10 @@ async def test_cancel_during_upload_removes_partial_container(tmp_path):
     with pytest.raises(asyncio.CancelledError):
         await launch
     create = client.containers.create.call_args.kwargs
-    assert create["name"] == (f"qzaudit-task-{hashlib.sha256(b'cancel-start').hexdigest()[:32]}")
-    assert create["labels"]["qzaudit.managed"] == "true"
-    assert create["labels"]["qzaudit.task_id"] == "cancel-start"
-    assert "deepaudit.managed" not in create["labels"]
+    assert create["name"] == (f"deepaudit-task-{hashlib.sha256(b'cancel-start').hexdigest()[:32]}")
+    assert create["labels"]["deepaudit.managed"] == "true"
+    assert create["labels"]["deepaudit.task_id"] == "cancel-start"
+    assert set(create["labels"]) == {"deepaudit.managed", "deepaudit.task_id"}
     container.remove.assert_called_once_with(force=True, v=True)
     await sandbox.close()
     client.close.assert_not_called()
@@ -395,13 +395,13 @@ async def test_orphan_cleanup_filters_by_label_age_and_active_ownership():
     old, fresh, active, service = (MagicMock() for _ in range(4))
     for container, age, task in [(old, 3600, "gone"), (fresh, 5, "new"), (active, 3600, "live")]:
         container.attrs = {"Created": (now - timedelta(seconds=age)).isoformat()}
-        container.labels = {"qzaudit.managed": "true", "qzaudit.task_id": task}
+        container.labels = {"deepaudit.managed": "true", "deepaudit.task_id": task}
     service.attrs = {"Created": (now - timedelta(seconds=3600)).isoformat()}
-    service.labels = {"qzaudit.managed": "true", "qzaudit.service": "redis"}
+    service.labels = {"deepaudit.managed": "true", "deepaudit.service": "redis"}
     client.containers.list.return_value = [old, fresh, active, service]
     assert await cleanup_orphaned_containers(600, client=client, active_task_ids={"live"}) == 1
     client.containers.list.assert_called_once_with(
-        all=True, filters={"label": "qzaudit.managed=true"}
+        all=True, filters={"label": "deepaudit.managed=true"}
     )
     old.remove.assert_called_once_with(force=True, v=True)
     fresh.remove.assert_not_called()
@@ -440,10 +440,10 @@ async def running_sandbox(tmp_path, docker_client):
         binary.truncate(9 * 1024 * 1024)
     task = uuid4().hex
     spec = SandboxSpec(
-        task_id=task, exclude_patterns=["generated"], labels={"qzaudit.managed": "false"}
+        task_id=task, exclude_patterns=["generated"], labels={"deepaudit.managed": "false"}
     )
     sandbox = PersistentSandbox(spec, project, client=docker_client)
-    filters = {"label": f"qzaudit.task_id={task}"}
+    filters = {"label": f"deepaudit.task_id={task}"}
     try:
         async with sandbox:
             (container,) = docker_client.containers.list(filters=filters)
@@ -462,9 +462,9 @@ async def test_docker_upload_permissions_and_persistent_tools(running_sandbox, t
     sandbox, container = running_sandbox
     config, host = container.attrs["Config"], container.attrs["HostConfig"]
     assert config["User"] == "1000:1000" and config["Cmd"] == ["sleep", "infinity"]
-    assert container.name.startswith("qzaudit-task-")
-    assert config["Labels"]["qzaudit.managed"] == "true"
-    assert config["Labels"]["qzaudit.task_id"] == sandbox.spec.task_id
+    assert container.name.startswith("deepaudit-task-")
+    assert config["Labels"]["deepaudit.managed"] == "true"
+    assert config["Labels"]["deepaudit.task_id"] == sandbox.spec.task_id
     assert host["NetworkMode"] == "none" and host["CapDrop"] == ["ALL"]
     assert "no-new-privileges:true" in host["SecurityOpt"]
     # Joern extracts and invokes its zstd JNI helper from /tmp.
@@ -579,7 +579,7 @@ async def test_docker_background_children_survive_exec_and_can_be_stopped(runnin
         "30",
     ]
     started = await sandbox.exec(
-        launch, workdir="/workspace", timeout=5, env={"QZAUDIT_KEEP_CHILDREN": "1"}
+        launch, workdir="/workspace", timeout=5, env={"DEEPAUDIT_KEEP_CHILDREN": "1"}
     )
     assert started.exit_code == 0
     pid = int(started.stdout.strip())
@@ -633,7 +633,7 @@ async def test_read_only_root_supports_archive_upload(tmp_path, docker_client):
 async def test_shared_volume_exposes_only_the_project(tmp_path, docker_client):
     project = tmp_path / "one"
     project.mkdir()
-    name = f"qzaudit-test-{uuid4().hex}"
+    name = f"deepaudit-test-{uuid4().hex}"
     volume = docker_client.volumes.create(name)
     try:
         docker_client.containers.run(

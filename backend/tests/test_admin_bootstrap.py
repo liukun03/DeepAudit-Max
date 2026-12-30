@@ -165,7 +165,7 @@ async def test_public_index_and_startup_logs_contain_no_credentials(db, configur
             ) as client:
                 response = await client.get("/")
     assert response.status_code == 200
-    assert response.json() == {"message": "Welcome to QZAUDIT API", "docs": "/docs"}
+    assert response.json() == {"message": "Welcome to DEEPAUDIT API", "docs": "/docs"}
     for value in (
         email,
         password,

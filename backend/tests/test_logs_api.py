@@ -395,7 +395,7 @@ async def test_sandbox_event_log_records_task_context(log_sessions, monkeypatch)
         action="sandbox.started",
         user_id="member",
         profile="base",
-        image="qzaudit/sandbox-base:latest",
+        image="deepaudit/sandbox-base:latest",
         duration_ms=800,
         extra={"languages": ["python"]},
     )
