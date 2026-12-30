@@ -359,62 +359,26 @@ Markdown、JSON、HTML、PDF、言語切替、プレビュー、非同期出力�
 
 ## クイックスタート
 
-### Alibaba Cloud ACR イメージ（linux/amd64）
+> 既定のデプロイには Docker と Docker Compose だけで十分です。最短手順は [デプロイガイド](docs/DEPLOYMENT.md)、ソースビルド、言語別サンドボックス、リバースプロキシ、バックアップ、アップグレードは [高度なデプロイと運用](docs/DEPLOYMENT_ADVANCED.md) を参照してください。
 
-ビルド済みイメージのデプロイには Docker と Docker Compose のみが必要です。リポジトリは公開されています：
-
-```bash
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-backend:5.0.0
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-frontend:5.0.0
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:5.0.0
-
-# 必要に応じて言語/深層エンジン拡張を取得
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:jvm-go-5.0.0
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:native-5.0.0
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:deep-5.0.0
-```
-
-起動前に `SECRET_KEY`、管理者初期化変数、LLM 設定を設定してください：
+### 3 ステップで起動
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit-Max/master/docker-compose.prod.yml -o docker-compose.prod.yml
+umask 077
+printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 32)" > .env
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-`docker-compose.prod.yml` と `docker-compose.prod.cn.yml` は、いずれも上記 ACR `5.0.0` イメージを既定で使用します。`deep-5.0.0` は Joern を含みますが CodeQL は含みません。CodeQL はライセンスに従い `--with-codeql` でローカルビルドしてください。
-
-### ソース開発
+`http://localhost:3000` を開き、既定の管理者 `admin / Admin@12345678` でログインします。初回ログイン後にすぐパスワードを変更してください。モデル設定はログイン後の画面から行えます。
 
 ```bash
-git clone https://github.com/liukun03/DeepAudit-Max.git
-cd DeepAudit-Max
-cp backend/env.example backend/.env
-
-docker compose up -d db redis
-bash docker/sandbox/build.sh base
-
-cd backend
-uv sync
-uv run alembic upgrade head
-uv run uvicorn app.main:app --reload
-
-# 別ターミナル
-cd frontend
-pnpm install
-pnpm dev
+# サービス状態とログを確認
+docker compose -f docker-compose.prod.yml ps
+docker compose -f docker-compose.prod.yml logs -f backend worker
 ```
 
-既定の接続先：フロントエンド `http://localhost:3000`、バックエンド `http://localhost:8000`、API ドキュメント `http://localhost:8000/docs`。
-
-`BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` が未設定で管理者が存在しない場合、初回起動時にユーザー名 `admin`、パスワード `Admin@12345678` の管理者を作成します。すぐにパスワードを変更し、本番では公開登録を無効化してください。
-
-### デプロイとマイグレーションの注意
-
-- デプロイ、イメージ、ヘルスチェック、リバースプロキシは [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) を参照；
-- 原プロジェクトからアップグレードする前に PostgreSQL とアップロードディレクトリをバックアップ；
-- migration `026_drop_legacy_audit_tables` は旧 `audit_tasks` / `audit_issues` を削除し、旧タスク API を提供しなくなります；
-- 本番では独立した `worker` と `db-migrate` サービスを必ず実行；
-- 全サービスで同じ `SECRET_KEY` を使用しないと、JWT セッションと暗号化認証情報が無効になります。
+本番では独自の管理者、固定の `SECRET_KEY`、公開登録の無効化を設定してください。詳細は [デプロイガイド](docs/DEPLOYMENT.md) を参照してください。
 
 ---
 

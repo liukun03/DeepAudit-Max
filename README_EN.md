@@ -359,62 +359,26 @@ Personal models, analysis settings, Git credentials, SSH keys, and data.
 
 ## Quick Start
 
-### Alibaba Cloud ACR Images (linux/amd64)
+> Docker and Docker Compose are all you need for the default deployment. See the [Deployment Guide](docs/DEPLOYMENT.md) for the short path; source builds, language sandboxes, reverse proxy, backups, and upgrades are covered in [Advanced Deployment and Operations](docs/DEPLOYMENT_ADVANCED.md).
 
-Prebuilt deployments only require Docker and Docker Compose. The repositories are public:
-
-```bash
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-backend:5.0.0
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-frontend:5.0.0
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:5.0.0
-
-# Optional language/deep-engine extensions
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:jvm-go-5.0.0
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:native-5.0.0
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:deep-5.0.0
-```
-
-Set `SECRET_KEY`, administrator bootstrap variables, and LLM configuration before starting:
+### Start in Three Steps
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit-Max/master/docker-compose.prod.yml -o docker-compose.prod.yml
+umask 077
+printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 32)" > .env
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-Both `docker-compose.prod.yml` and `docker-compose.prod.cn.yml` default to the ACR `5.0.0` images. `deep-5.0.0` includes Joern but not CodeQL; build CodeQL locally with `--with-codeql` under its license.
-
-### Source Development
+Open `http://localhost:3000` and sign in with `admin / Admin@12345678`; change the password immediately. Configure models in the UI after sign-in.
 
 ```bash
-git clone https://github.com/liukun03/DeepAudit-Max.git
-cd DeepAudit-Max
-cp backend/env.example backend/.env
-
-docker compose up -d db redis
-bash docker/sandbox/build.sh base
-
-cd backend
-uv sync
-uv run alembic upgrade head
-uv run uvicorn app.main:app --reload
-
-# In another terminal
-cd frontend
-pnpm install
-pnpm dev
+# Check service status and logs
+docker compose -f docker-compose.prod.yml ps
+docker compose -f docker-compose.prod.yml logs -f backend worker
 ```
 
-Default endpoints: frontend `http://localhost:3000`, backend `http://localhost:8000`, API docs `http://localhost:8000/docs`.
-
-If `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` are not configured and no administrator exists, the first start creates username `admin` with password `Admin@12345678`. Change it immediately. Disable public registration in production.
-
-### Deployment and Migration Notes
-
-- Full deployment, images, health checks, and reverse proxy guidance: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md);
-- Back up PostgreSQL and uploads before upgrading from the original project;
-- Migration `026_drop_legacy_audit_tables` removes `audit_tasks` / `audit_issues` and the old task API;
-- Production must run the dedicated `worker` and `db-migrate` services;
-- All services must share the same `SECRET_KEY` to preserve JWT sessions and encrypted credentials.
+For production, configure your own administrator, a persistent `SECRET_KEY`, and disable public registration. See the [Deployment Guide](docs/DEPLOYMENT.md).
 
 ---
 

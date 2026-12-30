@@ -28,7 +28,7 @@
 
 ## 模块化 Docker 沙箱
 
-标准引擎按语言路由到 `base`、`jvm-go` 或 `native` 镜像。`deep_joern` 和 `deep_codeql` 使用 `deep` 镜像，后者还需在构建时选择 CodeQL bundle。缺少扩展镜像时路由器会提示回退。沙箱不可用时，任务记录警告并继续使用源码索引。评估覆盖率时应同时查看实际执行和跳过的工具。[部署与镜像映射](DEPLOYMENT.md#模块化沙箱镜像)
+标准引擎按语言路由到 `base`、`jvm-go` 或 `native` 镜像。`deep_joern` 和 `deep_codeql` 使用 `deep` 镜像，后者还需在构建时选择 CodeQL bundle。缺少扩展镜像时路由器会提示回退。沙箱不可用时，任务记录警告并继续使用源码索引。评估覆盖率时应同时查看实际执行和跳过的工具。[部署与镜像映射](DEPLOYMENT_ADVANCED.md#模块化沙箱镜像)
 
 ## 安全边界
 

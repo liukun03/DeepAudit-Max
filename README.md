@@ -361,66 +361,26 @@ Markdown、JSON、HTML、PDF、语言切换、预览和异步导出。
 
 ## 快速开始
 
-### 使用阿里云 ACR 镜像（linux/amd64）
+> 默认部署只需要 Docker 和 Docker Compose。简化步骤见 [部署指南](docs/DEPLOYMENT.md)；源码构建、语言沙箱、反向代理、备份和升级见 [高级部署与运维指南](docs/DEPLOYMENT_ADVANCED.md)。
 
-仅部署预构建镜像时只需 Docker 与 Docker Compose。镜像仓库公开，无需登录 ACR：
-
-```bash
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-backend:5.0.0
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-frontend:5.0.0
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:5.0.0
-
-# 按需拉取语言/深度引擎扩展
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:jvm-go-5.0.0
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:native-5.0.0
-docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:deep-5.0.0
-```
-
-启动生产清单前先设置 `SECRET_KEY`、管理员初始化变量和 LLM 配置：
+### 三步启动
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit-Max/master/docker-compose.prod.yml -o docker-compose.prod.yml
+umask 077
+printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 32)" > .env
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-`docker-compose.prod.yml` 和 `docker-compose.prod.cn.yml` 均默认使用上述 ACR `5.0.0` 镜像。`deep-5.0.0` 仅包含 Joern，不包含 CodeQL；CodeQL 需按许可在本地使用 `--with-codeql` 构建。
-
-### 源码开发与构建
+打开 `http://localhost:3000`，默认管理员为 `admin / Admin@12345678`，首次登录后立即修改密码。模型可在登录后的设置页面配置。
 
 ```bash
-git clone https://github.com/liukun03/DeepAudit-Max.git
-cd DeepAudit-Max
-cp backend/env.example backend/.env
-
-# 启动基础设施
-docker compose up -d db redis
-
-# 构建基础沙箱
-bash docker/sandbox/build.sh base
-
-# 后端
-cd backend
-uv sync
-uv run alembic upgrade head
-uv run uvicorn app.main:app --reload
-
-# 前端（另开终端）
-cd frontend
-pnpm install
-pnpm dev
+# 查看服务状态和日志
+docker compose -f docker-compose.prod.yml ps
+docker compose -f docker-compose.prod.yml logs -f backend worker
 ```
 
-默认地址：前端 `http://localhost:3000`，后端 `http://localhost:8000`，API 文档 `http://localhost:8000/docs`。
-
-首次启动若未设置 `BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD`，且系统没有管理员，会创建用户名 `admin`、初始密码 `Admin@12345678` 的管理员；首次登录后请立即修改密码。生产环境建议关闭公开注册。
-
-### 部署与迁移注意
-
-- 完整部署、镜像、健康检查和反向代理配置见 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)；
-- 从原项目升级前请备份 PostgreSQL 和上传目录；
-- 迁移 `026_drop_legacy_audit_tables` 会删除旧版 `audit_tasks` / `audit_issues`，不再提供旧任务 API；
-- 生产环境必须运行独立 `worker` 和 `db-migrate` 服务；
-- 所有服务必须使用同一个 `SECRET_KEY`，否则旧 JWT 会话和加密凭据会失效。
+生产环境请设置自己的管理员账号、固定 `SECRET_KEY` 并关闭公开注册，详见 [部署指南](docs/DEPLOYMENT.md)。
 
 ---
 
