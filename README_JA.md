@@ -1,4 +1,4 @@
-# DeepAudit（二次開発・機能強化版）
+# DeepAudit-Max
 
 [简体中文](README.md) | [English](README_EN.md) | **日本語**
 
@@ -8,85 +8,267 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.100%2B-009688.svg)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-18-61dafb.svg)](https://reactjs.org/)
 
-本リポジトリは [lintsinghua/DeepAudit](https://github.com/lintsinghua/DeepAudit) の二次開発版であり、現在は [liukun03/DeepAudit](https://github.com/liukun03/DeepAudit) で管理されています。原プロジェクトの決定論的コード解析、6 段階マルチエージェント監査、HardGate 検証、Docker サンドボックスによる検証を維持しつつ、タスクスケジューリング、ファイル単位スキャン、モデル管理、マルチユーザー権限、実行監視、監査ログ、レポート出力、監査エンジンの信頼性を重点的に強化しています。現在のバージョンは **5.0.0** です。
+**DeepAudit-Max** は [lintsinghua/DeepAudit](https://github.com/lintsinghua/DeepAudit) の **Max 強化版フォーク**であり、[liukun03/DeepAudit](https://github.com/liukun03/DeepAudit) で管理されています。現在のバージョンは **5.0.0** です。
 
-> 原プロジェクトのアーキテクチャ、基本機能、コミュニティへの貢献は原作者および貢献者に帰属します。本リポジトリは **AGPL-3.0** を継続して採用しています。本 README では、本フォークで追加・強化・修正した内容のみを説明します。
+原プロジェクトには、決定論的コード索引、6 段階マルチエージェント監査、HardGate、Joern/CodeQL、Docker サンドボックス、基本レポート機能がすでにあります。DeepAudit-Max はそれらを再実装せず、**本番運用・マルチユーザー・タスク信頼性・モデルガバナンス・監視・障害調査**の不足部分を強化しています。
 
----
-
-## 目次
-
-- [プロジェクトの位置付け](#プロジェクトの位置付け)
-- [Web UI とタスク詳細の改善](#web-ui-とタスク詳細の改善)
-- [本フォークで追加した機能](#本フォークで追加した機能)
-- [強化した機能](#強化した機能)
-- [修正した不具合](#修正した不具合)
-- [システム構成](#システム構成)
-- [クイックスタート](#クイックスタート)
-- [主要な設定](#主要な設定)
-- [テストと検証](#テストと検証)
-- [アップグレード時の注意](#アップグレード時の注意)
-- [ドキュメント](#ドキュメント)
-- [ライセンスと謝辞](#ライセンスと謝辞)
+> この README では、DeepAudit-Max が原プロジェクトから何を追加・変更・修正したかに焦点を当てます。コードと個別コミットは [commits/master](https://github.com/liukun03/DeepAudit/commits/master/) で確認できます。
+>
+> アップグレード互換性のため、`deepaudit` パッケージ名、DB 名、Docker イメージリポジトリ名、環境変数プレフィックス、API パスは原プロジェクトのまま維持しています。DeepAudit-Max は本フォークの対外的なプロジェクト名です。
 
 ---
 
-## プロジェクトの位置付け
+## 原プロジェクトとの主な違い
 
-DeepAudit は Git リポジトリおよび ZIP プロジェクト向けの AI セキュリティ監査プラットフォームです。
-
-- Tree-sitter、SQLite FTS5、コールグラフ、オンデマンド LSP、オフライン SAST による決定論的コード索引を構築します。
-- `Baseline → Architect → Parallel Hunt → Critic → Verifier → Report` の 6 段階マルチエージェント監査を実行します。
-- `standard`、`deep_joern`、`deep_codeql` の 3 種類の監査エンジンをサポートします。
-- 隔離された Docker サンドボックスで SAST や検証スクリプトを実行します。
-- エージェントによる詳細監査、ファイル単位の軽量スキャン、即時コード分析を提供します。
-- Markdown、JSON、HTML、PDF 形式のレポートをサーバー側で生成します。
-
-本フォークは、本番運用で必要となる信頼性の高いタスクキューと復旧、複数ユーザー向けのモデル・権限分離、実行監視とトラブルシューティング、レポートとログの保存、深層エンジンの安定化、そしてモデルが生成した根拠の行番号ずれを自動補正する機能を追加しています。
+| 項目 | 原プロジェクト | DeepAudit-Max の変更 |
+| --- | --- | --- |
+| タスク実行 | 主に API プロセス内で実行され、完全なリース・再試行・復旧モデルが不足 | PostgreSQL `task_jobs` キュー + 独立 `worker.py`。優先度、リース更新、再試行バックオフ、正常終了、孤立コンテナ清掃、プロセス間キャンセル |
+| タスクモデル | 新旧タスク基盤が併存し、監査・ファイル・即時分析が分散 | `AgentTask` + `task_jobs` に統合し、`agent_audit`・`file_scan`・`instant_analysis` を管理。旧タスク基盤を削除（migration 026） |
+| 即時分析 | 単発リクエスト型で、ライフサイクル全体が永続化されない | キュー実行、履歴永続化、queued/running/completed/failed/cancelled、ページング、キャンセル、終了レコード保護、PDF 出力 |
+| ファイルスキャン | Agent 全行程または旧スキャン入口に依存 | `analysis_mode=file_scan` を追加。ファイル単位の有界 LLM 分析を、Finding・イベント・レポート・再スキャンと共通化 |
+| モデル設定 | ユーザー単位の単一設定が中心 | 複数 `LLMConfigProfile`（非公開/公開）、管理者による公開設定管理、既定設定、モデル検出、エンドポイント許可リスト、推論強度・履歴ポリシー、ロール別モデル上書き |
+| ユーザーと権限 | メール登録中心で、承認・工号式ユーザー名・所有権境界が弱い | ユーザー名またはメールログイン、メール任意、工号式ユーザー名、登録切替・承認、パスワード変更強制、初期管理者・リセットコマンド、タスク所有者・可視性チェック |
+| 運用可観測性 | 完全な実行監視・統合ログが不足 | 管理者向け Runtime Monitor（キュー、Worker リース、コンテナ、サービス、DB 健全性、推移、コンテナ制御）と Log Center（監査・モデル・サンドボックス・システムログ、検索、出力、保持） |
+| レポート | 基本レポートがあり、クライアント/サーバーの責務が混在 | サーバー側で Markdown / JSON / HTML / PDF を統一生成。共通エクスポート設定、非同期レポートジョブ、Finding 翻訳キャッシュ、ファイル名正規化、WeasyPrint 不可時のヘッドレスブラウザ代替 |
+| 監査エンジン | 6 段階エンジンと基本 HardGate | HardGate 前のソーススニペットアンカー、Architect スライス分割、SAST 一括トリアージ、タスク横断ベースラインキャッシュ、Token/キャッシュ最適化、Java ルールパック、Joern/CodeQL 修正、VulnGym 評価 |
+| UI | 従来型画面で、タスク比較ビューが限定的 | ダッシュボード、プロジェクト、統合タスク一覧、タスク詳細ワークベンチ、監査ルール/プロンプト統合、システム/個人設定、実行監視、ログセンターを再設計 |
+| 本番デプロイ | 主に単一バックエンドイメージと GHCR | Alibaba Cloud ACR の `linux/amd64` 5.0.0 イメージ。本番 Compose を `db-migrate`・`backend`・`worker`・`frontend` に分割し、ヘルスチェックとキューモードを追加 |
 
 ---
 
-## Web UI とタスク詳細の改善
+## 追加した機能
 
-> 以下のスクリーンショットはすべて、本リポジトリの **DEEPAUDIT v5.0.0** の実際の画面を **ライトモード** で撮影したものです（ローカルのデモデータ）。デザインモックではありません。UI は中国語/英語切替、ライト/ダーク/システムテーマ、デスクトップの折りたたみサイドバー、モバイル用ドロワーに対応しています。
+### 1. PostgreSQL 永続タスクキューと独立 Worker
 
-### 全体概要、プロジェクト、タスク入口
+実装：`backend/app/worker.py`、`backend/app/services/task_queue.py`、`backend/app/services/task_execution.py`、`backend/app/services/task_lifecycle.py`、`backend/app/models/task_job.py`。
+
+- PostgreSQL をジョブ、リース、試行回数、再試行状態の唯一の情報源として使用；
+- `SKIP LOCKED` で取得し、優先度、実行可能時刻、期限切れリース復旧に対応；
+- 開発/テスト用 `embedded` と本番用 `queue` を分離。本番 Compose は独立 `worker` を使用；
+- 即時分析用の対話枠を予約し、長時間 Agent 監査による枯渇を防止；
+- ユーザー/モデル Profile ごとのリソース枠、Worker ハートビート、最大試行回数、再試行バックオフをサポート；
+- Redis Pub/Sub でプロセス間キャンセルを通知し、PostgreSQL イベントで再生可能な履歴を保持；
+- 終了ジョブ、イベント、チェックポイント、サンドボックスコンテナの保持期間清掃と、クラッシュ時の復旧・チェックポイント再開に対応。
+
+### 2. 統一タスクモデルとファイル単位スキャン
+
+実装：`backend/app/models/agent_task.py`、`backend/app/services/audit_engine/fast_scan.py`、`backend/app/services/task_lifecycle.py`。
+
+- Agent 監査、ファイルスキャン、即時分析を共通ライフサイクルと状態表示へ統合；
+- `analysis_mode=file_scan` を追加し、完全なマルチエージェント編成なしでファイル単位の有界 LLM 分析を実行；
+- ルールセット、プロンプトテンプレート、対象ファイル、除外パターン、失敗復旧、再スキャンに対応；
+- 1 ファイルを 1 監査スライスとして扱い、結果を共通 `AgentFinding`、イベント、統計、レポートへ出力；
+- 旧 `audit_tasks` / `audit_issues` 基盤を削除し、バックエンドとフロントエンドを `AgentTask` API に統一；
+- タスク一覧で Agent 監査とファイルスキャンの種別、状態、品質スコア、重大度、作成日時を比較可能。
+
+### 3. 即時分析のキュー・履歴・出力
+
+実装：`backend/app/services/instant_analysis.py`、`backend/app/api/v1/endpoints/scan.py`、`frontend/src/pages/InstantAnalysis.tsx`。
+
+- 単発リクエストからキュー実行へ変更し、状態を DB に永続化；
+- `queued → analyzing → completed / failed / cancelled` のライフサイクルに対応；
+- 全体/自分の履歴、ページング、検索、キャンセル、終了レコード削除、一括清掃を提供；
+- queued/running レコードの削除を禁止し、削除前に確認ダイアログを表示；
+- 投入時にモデル Profile を固定し、実行中の設定変更を防止；
+- 同一ユーザー + モデル Profile の同時実行枠を共有し、無限並列化を防止；
+- サーバー側 PDF レポート出力を追加。
+
+### 4. 複数モデル Profile とモデルガバナンス
+
+実装：`backend/app/models/llm_config.py`、`backend/app/services/llm/config_profiles.py`、`backend/app/services/llm/model_discovery.py`、`backend/app/services/llm/reasoning_policy.py`。
+
+- 複数の LLM 設定 Profile を保存し、個人設定と管理者が作成する公開設定を分離；
+- 一般ユーザーは自分の設定のみ管理でき、公開設定は管理者のみ作成・変更可能；
+- 既定 Profile、モデル検出、モデル選択、接続テスト、Agent ロール別モデル上書きを追加；
+- 編集可能なモデルエンドポイント許可リストと、構造化された接続診断を追加；
+- OpenAI 互換 URL の `/v1` 欠落・重複を正規化し、Ollama は OpenAI 互換 API を使用；
+- `auto / keep / drop / recent` の推論履歴ポリシーで、不要な `reasoning_content` による Token 消費とキャッシュ無効化を削減；
+- USD 使用量から人民元コストを推定し、プロバイダー別の費用フィールドにも対応。
+
+### 5. アカウント、登録承認、マルチユーザー権限
+
+実装：`backend/app/api/v1/endpoints/auth.py`、`backend/app/api/v1/endpoints/users.py`、`backend/app/services/system_settings.py`。
+
+- ユーザー名（工号）またはメールでログイン可能。メールは必須ではなくなる；
+- 管理者が公開登録の有無と承認要否を設定可能；
+- ユーザー承認、有効化/無効化、最後の管理者保護を追加；
+- 初回管理者ブートストラップと `reset-admin-password` CLI を追加；
+- パスワード変更強制、Token バージョンによる旧セッション失効、ログイン制限、認証監査ログを追加；
+- タスク可視性、プロジェクト作成者検索、メンバー検索、公開モデル設定権限を修正；
+- 管理者はユーザー、ロール、承認状態、最近のアクティビティを確認でき、ユーザーは個人 Git 認証情報と SSH キーを管理可能。
+
+### 6. Runtime Monitor、Log Center、システム設定
+
+実装：`backend/app/services/runtime_monitor.py`、`backend/app/services/log_center.py`、`backend/app/services/log_retention.py`、`backend/app/services/system_settings.py`、`backend/app/api/v1/endpoints/runtime.py`、`backend/app/api/v1/endpoints/logs.py`。
+
+- **Runtime Monitor**：エンジンバージョン、対応モード、Docker サービス/サンドボックス、キュー深度、Worker リース、実行中タスク、DB 健全性、リソース指標、性能推移を表示。管理者は管理対象コンテナの起動・停止・再起動が可能；
+- **Log Center**：操作、認証、タスク、モデル呼び出し、サンドボックス、システム、セキュリティログを統合。カテゴリ/レベル/ユーザー/モジュール/日時/キーワード検索、ページング、CSV/JSON 出力；
+- **ログ保護と保持**：API Key、Token、パスワードをマスクし、ログ保持期間、タスクログ清掃、書き込みサーキットブレーカーに対応；
+- **システム設定**：モデルと翻訳、分析とエンジン、実行とリソース、アクセス制御、キュー同時実行、サンドボックス上限、ログ保持、登録方針を DB に永続化；
+- **個人設定とシステム設定の分離**：個人モデル、分析設定、Git、SSH、個人データを管理者設定と分離。
+
+### 7. サーバー側レポート、非同期出力、Finding 翻訳
+
+実装：`backend/app/services/report_jobs.py`、`backend/app/services/report_generator.py`、`backend/app/services/audit_engine/reports.py`、`backend/app/services/audit_engine/report_html.py`、`backend/app/services/finding_translation.py`、`frontend/src/pages/AgentAudit/components/ReportExportDialog.tsx`。
+
+- サーバー側で Markdown、JSON、HTML、PDF を統一生成し、フロントエンドと共通フィールド・設定を利用；
+- コードスニペット、修正提案、メタデータ、コンパクトモードの出力設定に対応；
+- `AgentReportJob` で queued/translating/generating/completed を管理し、状態照会とダウンロードが可能；
+- 出力前に Finding を一括翻訳し、翻訳結果をキャッシュして重複モデル呼び出しを防止；
+- HTML レポートで Finding テキストをエスケープし、ファイル名を正規化；
+- ファイルスキャン専用レポートと再スキャンライフサイクルを追加；
+- WeasyPrint のシステムライブラリがない場合は、ヘッドレス Chrome/Chromium による PDF 生成へフォールバック。
+
+### 8. 監査エンジンと評価の強化
+
+実装：`backend/app/services/audit_engine/`、`backend/eval/vulngym.py`、`backend/app/services/audit_engine/blackboard/hard_gate.py`。
+
+- **HardGate ソーススニペットアンカー**：語彙検証前に、正規化行の完全一致 → 字句 Token 部分列 → 現在スライス内の一意なクロスファイル一致の順で参照箇所を探索。一意一致のみ自動補正し、複数候補は `ambiguous` として保持；
+- **スライスとトリアージ**：Architect の大きなスライスを分割し、入口点とシグナル所有権を維持。SAST シグナルを誤検知/重複/スキップで一括トリアージ可能；
+- **キャッシュと効率**：プロジェクト + ソース指紋 + ルール/イメージ/オプション単位のタスク横断ベースラインキャッシュ。ルールパック更新時に無効化し、不要な推論履歴再生を削減；
+- **標準エンジン最適化**：Token 配分、予算保護、LSP/SAST 統合、ファイル除外、検出戦略を改善；
+- **Java ルールパック**：MyBatis、Fastjson、Spring、Shiro、Log4j、XStream、Velocity など 19 件の Semgrep ルールを追加；
+- **Joern / CodeQL 安定化**：Joern 4.0.721、結果マーカー間の非 JSON 診断無視、JNI 用実行可能 tmpfs。CodeQL のリソースと権限を修正。OSV アドバイザリの曖昧さを解消；
+- **VulnGym 評価**：repo/commit 固定スナップショットに対し、`standard`・`deep_joern`・`deep_codeql` を評価するハーネスとテストを追加。
+
+### 9. サンドボックスツールチェーンとデプロイ
+
+実装：`docker/sandbox/`、`docker-compose.prod.yml`、`docker-compose.prod.cn.yml`、`docs/DEPLOYMENT.md`。
+
+- ベースサンドボックスに OpenGrep、PHP/C/C++ 対応、更新版 Gitleaks/OSV-Scanner、Python Web/セキュリティ依存を追加；
+- 言語とエンジンモードにより `base`、`jvm-go`、`native`、`deep` イメージをルーティング。Deep には任意で CodeQL を追加可能；
+- Joern 4.0.721、プロキシ経由ダウンロード、マルチプラットフォームビルド、オフライン検証をサポート；
+- Alibaba Cloud ACR に `linux/amd64` の backend、frontend、sandbox、jvm-go、native、deep イメージを公開；
+- 本番 Compose にマイグレーション、Worker、ヘルスチェック、Docker ソケット、管理コンテナラベルを追加。
+
+### 10. Web UI とワークベンチの再設計
+
+- 折りたたみ可能な統一サイドバー、モバイルドロワー、中国語/英語切替、ライト/ダーク/システムテーマ；
+- ダッシュボード、プロジェクトカード、複数タブのプロジェクト詳細、統合タスク一覧、ルール/プロンプト統合画面を再設計；
+- タスク詳細ワークベンチを再設計し、リアルタイム/履歴トレース、実行ツリー、監査スライス、Finding 証拠チェーン、攻撃面/共有ブラックボード、SAST プール、Token/コスト統計を表示；
+- 管理者向け実行監視、ログセンター、システム設定、個人設定を追加；
+- レポート出力ダイアログ、状態カード、フィルター、モバイルレスポンシブ表示を追加。
+
+---
+
+## 解決した問題
+
+### タスクとキュー
+
+- Worker インスタンス ID と実行 ID の 32 ビット保存リスクを修正し、64 ビット化；
+- タスク削除後に `agent_task_runs` やコンテキスト artifact が残る問題を修正；
+- queued/running の即時分析レコードが誤って削除される問題を修正；
+- DB リフレッシュ中のキャンセル処理を修正；
+- タスク可視性、プロジェクト作成者検索、タスク一覧検索、タスク所有権チェックを修正；
+- 旧タスク API と新 `AgentTask` の状態分岐を解消。
+
+### 認証、権限、プロジェクト
+
+- ブラウザの自動入力フォームが送信できない問題を修正；
+- パスワードリセット後に旧セッションが残る問題を Token バージョンで修正；
+- 公開モデル設定を管理者のみに制限；
+- 他ユーザーのプロジェクト/タスクへの不正アクセス、削除、即時分析履歴境界を修正；
+- 空メール、ユーザー名ログイン、承認状態、初期管理者の境界条件を修正；
+- GitHub API のレート制限時に Git transport へフォールバック。
+
+### アーカイブ、アップロード、デプロイ
+
+- ZIP 展開時にシンボリックリンク、デバイスファイル、特殊エントリを無視；
+- ZIP のエントリ数、単一ファイルサイズ、展開後合計サイズ、圧縮率上限を追加；
+- ZIP プレビュー、アップロードパス、シェルスクリプトの CRLF/LF、静的リソース権限を強化；
+- 本番のマイグレーション順序、ヘルスチェック、Worker 起動、コンテナ権限を修正。
+
+### モデルと API
+
+- OpenAI 互換エンドポイントの `/v1` 欠落・重複を修正；
+- Ollama を OpenAI 互換アダプター経由で正しく呼び出すよう修正；
+- 構造化されたエンドポイント診断と公開モデル設定の権限を追加；
+- API エラー、バックエンド到達不能、重複するエラー再読み込み操作を改善；
+- 推論履歴の再生による Token 消費と Prompt キャッシュ無効化を削減。
+
+### 監査エンジン、サンドボックス、深層エンジン
+
+- モデル生成のソーススニペット行番号ずれを HardGate 前のアンカー処理で修正；
+- 過大な Architect スライスを分割し、入口点所有権を維持；
+- SAST 一括トリアージ、カスタムルール既定値、ルールスナップショット認可を修正；
+- Java ルールパック更新時にベースラインキャッシュが無効化されない問題を修正；
+- Joern の非 JSON 診断、JNI の実行可能 tmpfs 問題を修正；
+- CodeQL のリソース不足とクエリパック権限を修正；
+- OSV の複数アドバイザリ関連付けと回帰フィクスチャを修正。
+
+### レポートと UI
+
+- WeasyPrint のシステムライブラリ不足時に PDF 出力が失敗する問題を修正し、ヘッドレスブラウザへフォールバック；
+- レポート形式、出力フィールド、言語、ファイル名、Finding 翻訳キャッシュを統一；
+- 初回のタスク詳細、エラーページ、ログイン自動入力、モバイル表示、重複描画を修正；
+- ライト/ダークのコントラスト、グラフ切れ、ログスクロール、大容量テキスト描画を修正。
+
+---
+
+## 主要コミット一覧
+
+| 変更 | 主要コミット |
+| --- | --- |
+| キューモード Worker、ライフサイクル、ファイルスキャン | [`d073f08`](https://github.com/liukun03/DeepAudit/commit/d073f08) |
+| 即時分析のキューと永続化 | [`bf56da2`](https://github.com/liukun03/DeepAudit/commit/bf56da2) |
+| 複数 LLM 設定 Profile | [`d92c6d4`](https://github.com/liukun03/DeepAudit/commit/d92c6d4) |
+| 既定モデル、モデル検出、履歴範囲 | [`e1f4506`](https://github.com/liukun03/DeepAudit/commit/e1f4506) |
+| 登録承認と工号式ユーザー名 | [`b8e74c0`](https://github.com/liukun03/DeepAudit/commit/b8e74c0) |
+| 統合ログセンターと保持期間 | [`4c1c6ce`](https://github.com/liukun03/DeepAudit/commit/4c1c6ce) |
+| Runtime Monitor とコンテナ制御 | [`8ef4dcd`](https://github.com/liukun03/DeepAudit/commit/8ef4dcd) |
+| サーバー側レポートと非同期出力 | [`45f9455`](https://github.com/liukun03/DeepAudit/commit/45f9455) [`3471b48`](https://github.com/liukun03/DeepAudit/commit/3471b48) |
+| 標準エンジンの Token/効率最適化とキャッシュ | [`1ee0e61`](https://github.com/liukun03/DeepAudit/commit/1ee0e61) |
+| Architect スライス分割とトリアージ診断 | [`7b7197b`](https://github.com/liukun03/DeepAudit/commit/7b7197b) |
+| HardGate ソーススニペットアンカー | [`8b02b1d`](https://github.com/liukun03/DeepAudit/commit/8b02b1d) |
+| Java セキュリティルールパック | [`6a10b22`](https://github.com/liukun03/DeepAudit/commit/6a10b22) |
+| VulnGym 評価ハーネス | [`cb8de22`](https://github.com/liukun03/DeepAudit/commit/cb8de22) |
+| ACR イメージ、ブランド統一、ライトモード UI 画像 | [`8bf5d20`](https://github.com/liukun03/DeepAudit/commit/8bf5d20) [`fdb2cee`](https://github.com/liukun03/DeepAudit/commit/fdb2cee) |
+
+完全な履歴は [commits/master](https://github.com/liukun03/DeepAudit/commits/master/) を参照してください。
+
+---
+
+## UI の違い（ライトモード）
+
+> 以下のスクリーンショットは、ローカルのデモデータで現在のシステムを実行し、ライトモードで撮影したものです。
+
+### 概要とプロジェクト
 
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/assets/README-show/dashboard.png" alt="DEEPAUDIT ダッシュボード" width="100%"><br>
+<img src="docs/assets/README-show/dashboard.png" alt="DeepAudit-Max ダッシュボード" width="100%"><br>
 <b>スマートダッシュボード</b><br>
-プロジェクト数、監査タスク、未処理リスク、平均品質スコアを上部に集約し、コード品質推移、リスク重大度分布、プロジェクトリスク概要、クイック操作、システム状態を一画面で確認できます。
+プロジェクト、タスク、リスク、品質スコア、推移、リスク分布、プロジェクト概要、クイック操作を一画面に表示。
 </td>
 <td width="50%" valign="top">
-<img src="docs/assets/README-show/agent-tasks.png" alt="DEEPAUDIT 統合タスク一覧" width="100%"><br>
+<img src="docs/assets/README-show/agent-tasks.png" alt="DeepAudit-Max 統合タスク一覧" width="100%"><br>
 <b>統合タスク一覧</b><br>
-Agent 詳細監査とファイル単位の高速スキャンを 1 つの一覧に統合しました。タスク/プロジェクト検索と「すべて/実行中/完了/失敗」フィルタを備え、作成者、タスク種別、状態、品質/進捗、重大度別件数、作成日時を横断比較できます。
+Agent 監査とファイルスキャンを状態、品質スコア、重大度、作成日時で比較。
 </td>
 </tr>
 <tr>
 <td valign="top">
-<img src="docs/assets/README-show/projects.png" alt="DEEPAUDIT プロジェクト管理" width="100%"><br>
+<img src="docs/assets/README-show/projects.png" alt="DeepAudit-Max プロジェクト管理" width="100%"><br>
 <b>プロジェクトワークスペース</b><br>
-リポジトリと ZIP プロジェクトの件数を上部に表示し、すべて/自分のプロジェクト、取得元フィルタ、検索、カード/リスト表示切替に対応します。カードには所有者、言語/状態タグ、タスク数、検出事項数、平均品質スコア、作成日時、取得元、監査開始ボタンを表示します。
+件数概要、取得元フィルター、検索、カード/リスト表示、プロジェクト指標。
 </td>
 <td valign="top">
-<img src="docs/assets/README-show/project-detail.png" alt="DEEPAUDIT プロジェクト詳細" width="100%"><br>
-<b>タブ式プロジェクト詳細</b><br>
-監査タスク数、完了数、検出事項数、平均品質スコアを上部に集約し、概要、監査タスク、問題管理、レポート管理の 4 タブを提供します。最近のアクティビティ、メンバー、プロジェクト設定、ZIP/Git 情報、監査開始操作も同じ画面にまとめています。
+<img src="docs/assets/README-show/project-detail.png" alt="DeepAudit-Max プロジェクト詳細" width="100%"><br>
+<b>プロジェクト詳細</b><br>
+概要、監査タスク、問題管理、レポート、メンバー、アクティビティ、設定。
 </td>
 </tr>
 <tr>
 <td valign="top">
-<img src="docs/assets/README-show/agent-audit.png" alt="DEEPAUDIT Agent 監査入口" width="100%"><br>
+<img src="docs/assets/README-show/agent-audit.png" alt="DeepAudit-Max Agent 監査入口" width="100%"><br>
 <b>Agent 監査エントリー</b><br>
-v5.0.0 のターミナル風ホーム画面です。システムバージョン、6 段階エンジン状態、対話型コマンドを表示しつつ、Agent 監査の新規作成と過去の監査一覧への入口を明確に提供します。
+ターミナル風エントリー、システム状態、対話コマンド、監査履歴。
 </td>
 <td valign="top">
-<img src="docs/assets/README-show/instant-analysis.png" alt="DEEPAUDIT 即時分析" width="100%"><br>
-<b>即時分析ワークベンチ</b><br>
-左右 2 ペイン構成です。左側で言語、プロンプトテンプレート、モデル設定を選び、コード貼り付けまたはファイルアップロードを実行します。右側で全体/自分の履歴、キュー状態、実行状態、分析結果、レポート、終了済みレコードの保護された削除を確認できます。
+<img src="docs/assets/README-show/instant-analysis.png" alt="DeepAudit-Max 即時分析" width="100%"><br>
+<b>即時分析</b><br>
+コード/ファイル入力、モデル設定、キュー状態、永続化された履歴。
 </td>
 </tr>
 </table>
@@ -96,671 +278,193 @@ v5.0.0 のターミナル風ホーム画面です。システムバージョン�
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/assets/README-show/audit-trace.png" alt="DEEPAUDIT タスク詳細のリアルタイム実行ストリーム" width="100%"><br>
-<b>リアルタイム実行ストリームと履歴再生</b><br>
-思考、ツール呼び出し、Agent 出力、検証、情報などの種別ごとに色分けし、タイムスタンプを表示します。履歴再生、イベント総数、Agent フィルタ、自動スクロール、実行ログ出力を備え、右側では実行ツリーと監査スライスを切り替えられます。
+<img src="docs/assets/README-show/audit-trace.png" alt="DeepAudit-Max リアルタイム監査ストリーム" width="100%"><br>
+<b>リアルタイム実行ストリーム</b><br>
+ライブ/履歴再生、Agent フィルター、実行ツリー、スライス、Token と時間統計。
 </td>
 <td width="50%" valign="top">
-<img src="docs/assets/README-show/audit-findings.png" alt="DEEPAUDIT 検出事項と証拠チェーン" width="100%"><br>
-<b>検出事項と証拠チェーン</b><br>
-検証済み、静的確認済み、保留、Critic による却下件数を上部に表示し、重大度、脆弱性種別、処置状態、キーワードで絞り込めます。各 Finding は CWE、ファイル/行、PoC 復現状態、証拠チェーン、修正提案、最小修正 diff、翻訳、手動トリアージを展開できます。
+<img src="docs/assets/README-show/audit-findings.png" alt="DeepAudit-Max 検出事項と証拠チェーン" width="100%"><br>
+<b>検出事項と証拠</b><br>
+重大度、CWE、ファイル/行、PoC 状態、翻訳、手動トリアージ。
 </td>
 </tr>
 <tr>
 <td valign="top">
-<img src="docs/assets/README-show/audit-surface.png" alt="DEEPAUDIT 攻撃面と共有ブラックボード" width="100%"><br>
-<b>攻撃面と共有ブラックボード</b><br>
-言語分布、エントリーポイント数、防御策数、解析警告、リポジトリ統計、グローバル防御策、関数サマリーを表示し、Architect とマルチエージェント共有コンテキストの内容をレビュー担当者へ可視化します。
+<img src="docs/assets/README-show/audit-surface.png" alt="DeepAudit-Max 攻撃面と共有ブラックボード" width="100%"><br>
+<b>攻撃面とブラックボード</b><br>
+入口点、防御策、解析警告、リポジトリ統計、関数サマリー。
 </td>
 <td valign="top">
-<img src="docs/assets/README-show/audit-sast.png" alt="DEEPAUDIT SAST シグナルプール" width="100%"><br>
+<img src="docs/assets/README-show/audit-sast.png" alt="DeepAudit-Max SAST シグナルプール" width="100%"><br>
 <b>SAST シグナルプール</b><br>
-OpenGrep/Semgrep、OSV-Scanner、Bandit などのツール別に静的解析アラートをグループ化し、ツールと処置状態で絞り込めます。重大度、ルール ID、説明、ファイル/行、手動確認/重複/誤検知の状態を表示します。
+ツール別グループ、処置状態フィルター、重大度、元のルール位置。
 </td>
 </tr>
 <tr>
 <td valign="top">
-<img src="docs/assets/README-show/audit-report.png" alt="DEEPAUDIT レポート出力" width="100%"><br>
-<b>複数形式のレポート出力</b><br>
-検出事項総数、高リスク件数、検証済み件数、品質スコアを集約し、Markdown、JSON、HTML、PDF の切替、中国語/英語レポート言語、出力オプション、プレビュー、検索、コピー、ダウンロードに対応します。
+<img src="docs/assets/README-show/audit-report.png" alt="DeepAudit-Max レポート出力" width="100%"><br>
+<b>レポート出力</b><br>
+Markdown、JSON、HTML、PDF、言語切替、プレビュー、非同期出力。
 </td>
 <td valign="top" align="center">
-<img src="docs/assets/README-show/mobile-audit-trace.png" alt="DEEPAUDIT モバイル版タスク詳細" width="44%"><br>
-<b>モバイルレスポンシブ対応</b><br>
-狭い画面ではサイドバーがドロワーに変わり、状態と操作ボタンが折り返されます。右側の実行ツリーはメインワークベンチの下へ移動し、ログ、フィルタ、証拠ビューをスマートフォン幅でも操作できます。
+<img src="docs/assets/README-show/mobile-audit-trace.png" alt="DeepAudit-Max モバイル版タスク詳細" width="44%"><br>
+<b>モバイル版タスク詳細</b><br>
+ドロワー、操作ボタンの折り返し、メイン領域と実行ツリーの縦積み。
 </td>
 </tr>
 </table>
 
-### 設定、監視、運用 UI
+### 管理と設定
 
 <table>
 <tr>
 <td width="50%" valign="top">
-<img src="docs/assets/README-show/audit-config.png" alt="DEEPAUDIT 監査ルールとプロンプト" width="100%"><br>
-<b>監査ルールとプロンプトの統合画面</b><br>
-監査ルールセットとプロンプトテンプレートを 1 ページの 2 タブに統合しました。ルールセットはシステム/カスタム区分、言語、ルール種別、有効件数、デフォルト指定、インポート、新規作成、エクスポートを表示します。
+<img src="docs/assets/README-show/audit-config.png" alt="DeepAudit-Max 監査ルールとプロンプト" width="100%"><br>
+<b>監査ルールとプロンプト</b><br>
+ルールセットとプロンプトテンプレートを 1 ページの 2 タブに統合。
 </td>
 <td width="50%" valign="top">
-<img src="docs/assets/README-show/audit-prompts.png" alt="DEEPAUDIT プロンプトテンプレート管理" width="100%"><br>
-<b>プロンプトテンプレート管理</b><br>
-カード上で用途説明、システム/カスタムラベル、有効スイッチ、プロンプト概要を確認し、表示、テスト、コピー、デフォルト設定、新規作成、無効化を直接実行できます。
+<img src="docs/assets/README-show/audit-prompts.png" alt="DeepAudit-Max プロンプトテンプレート" width="100%"><br>
+<b>プロンプトテンプレート</b><br>
+有効スイッチ、既定指定、表示、テスト、コピー、新規作成。
 </td>
 </tr>
 <tr>
 <td valign="top">
-<img src="docs/assets/README-show/runtime-monitor.png" alt="DEEPAUDIT 実行監視" width="100%"><br>
-<b>実行監視</b><br>
-管理者専用画面で 15 秒ごとに自動更新します。エンジンバージョンと対応モード、Docker/コンテナ/サービス状態、キュー深度、Worker リース、実行中タスク、データベース健全性、リソース推移を確認できます。
+<img src="docs/assets/README-show/runtime-monitor.png" alt="DeepAudit-Max 実行監視" width="100%"><br>
+<b>Runtime Monitor</b><br>
+キュー、Worker、コンテナ、サービス、DB 健全性、リソース推移。
 </td>
 <td valign="top">
-<img src="docs/assets/README-show/log-center.png" alt="DEEPAUDIT ログセンター" width="100%"><br>
-<b>統合ログセンター</b><br>
-操作、認証、タスク、モデル呼び出し、サンドボックス、システム、セキュリティログを集約し、総数、24 時間以内、異常件数、アクティブユーザー数、カテゴリ/レベル、検索/時間/モジュール、ページネーション、エクスポートを提供します。
+<img src="docs/assets/README-show/log-center.png" alt="DeepAudit-Max ログセンター" width="100%"><br>
+<b>ログセンター</b><br>
+認証、タスク、モデル、サンドボックス、システム、セキュリティログの検索と出力。
 </td>
 </tr>
 <tr>
 <td valign="top">
-<img src="docs/assets/README-show/system-settings.png" alt="DEEPAUDIT システム設定" width="100%"><br>
-<b>管理者向けシステム設定</b><br>
-モデルと翻訳、分析とエンジン、実行とリソース、アクセス制御をまとめました。公開/非公開プロファイル、モデル検出、接続テスト、推論強度、カスタムヘッダー、マスクされたシークレットに対応します。
+<img src="docs/assets/README-show/system-settings.png" alt="DeepAudit-Max システム設定" width="100%"><br>
+<b>システム設定</b><br>
+モデルと翻訳、分析とエンジン、実行とリソース、アクセス制御。
 </td>
 <td valign="top">
-<img src="docs/assets/README-show/personal-settings.png" alt="DEEPAUDIT 個人設定" width="100%"><br>
+<img src="docs/assets/README-show/personal-settings.png" alt="DeepAudit-Max 個人設定" width="100%"><br>
 <b>個人設定</b><br>
-個人設定をシステム設定から明確に分離しました。ユーザーはモデル、分析設定、GitHub/GitLab/Gitea/Bitbucket/Gitblit 認証情報、SSH キー、個人データを他ユーザーへ影響させることなく管理できます。
+個人モデル、分析設定、Git 認証情報、SSH キー、個人データ。
 </td>
 </tr>
 </table>
-
-### Web UI の機能レイアウト改善
-
-- **統合された折りたたみ可能なサイドバー**：Agent 監査、ダッシュボード、プロジェクト、タスク一覧、即時分析、監査ルールとプロンプト、個人設定、システム設定、ログセンター、実行監視、ユーザー管理、ごみ箱を同じサイドバーへ統合しました。管理者専用ルートは一般ユーザーに表示せず、現在ページを強調し、デスクトップではアイコン幅へ折りたたみ、モバイルではドロワーになります。
-- **サイドバー下部の常設コントロール**：ライト/ダーク/システムテーマ、中国語/EN 切替、アカウント管理、現在のバージョン、オンライン状態をサイドバー下部に固定し、メイン領域を占有しないようにしました。
-- **共通ページヘッダー**：各ページを「アイコン + タイトル + 説明 + 右側の主要操作」に統一し、プロジェクト作成、タスク作成、監査開始、ログ出力、更新などの位置を揃えました。
-- **ダッシュボードの情報階層**：主要件数と平均品質スコアを最優先し、その下に品質推移とリスク分布、次にプロジェクトリスク概要、クイック操作、システム状態を配置しました。
-- **プロジェクトワークスペースの強化**：プロジェクト一覧に件数概要、検索/取得元フィルタ、カード/リスト切替を追加しました。詳細画面は概要、タスク、問題、レポートの 4 タブに整理し、メンバー、最近の活動、設定、取得元情報を統合しました。
-- **タスク一覧の統一**：Agent 詳細監査とファイル単位スキャンを同じ画面へ統合し、タスク種別、プロジェクト、作成者、状態/進捗、品質スコア、重大度別件数、作成日時を比較して詳細へ遷移できます。
-- **監査ルールとプロンプトの統合**：従来分かれていたルールとプロンプトテンプレートを 1 ページの 2 タブに集約しました。有効化、インポート/エクスポート、新規作成、テストを同じ導線から実行できます。
-- **個人設定とシステム設定の分離**：個人用モデル、分析設定、Git 認証情報、データ管理と、管理者専用の公開プロファイル、エンジン方針、実行リソース、アクセス制御、ユーザー管理、実行監視、ログを明確に分けました。
-- **運用・監査の可視化**：Runtime Monitor とログセンターで、キュー、Worker、コンテナ、DB 健全性、リソース推移、サンドボックス、モデル呼び出し、監査操作を確認でき、コンテナへ入らずに障害調査できます。
-
-### タスク詳細ワークベンチの改善
-
-- **操作中心のヘッダー**：タスク名、実行中/完了/失敗状態、監査モード、エンジン種別、スキャン範囲を表示し、戻る、レポート出力、新規監査を配置します。状態に応じて再開、再スキャン、停止を表示し、エラーは専用バナーで通知します。
-- **4 つのメインタブ**：Agent 監査ではリアルタイム実行ストリーム、検出事項と証拠チェーン、攻撃面と共有ブラックボード、SAST シグナルプールを提供します。ファイル単位スキャンではファイル進捗とファイル別結果へ自動切替し、不要な Agent/SAST パネルを隠します。
-- **リアルタイムログと履歴再生**：SSE 更新、履歴再生、Agent フィルタ、自動スクロール切替、ログフィルタ、ソース/JSON ハイライト、ツール入出力の展開、証拠リンク、JSON/Markdown のアクティビティログ出力に対応します。
-- **実行ツリーと監査スライス**：右側レールで Agent 実行ツリーと監査スライスを切替できます。ツリーは階層、イベント数、検出数を表示し、スライスは状態とカバレッジを表示して選択時にメイン領域と連動します。
-- **統計パネル**：フェーズ完了率、セキュリティスコア、スライスカバレッジ、SAST トリアージ率、Token 使用量、アクティブ時間、Prompt キャッシュヒット率、検出数、重大度分布をバックエンドイベントと同期して表示します。
-- **検出事項と証拠**：重大度、脆弱性種別、処置状態、キーワードで絞り込めます。CWE、ファイル/行、PoC 復現、手動トリアージ、証拠チェーン、攻撃前提条件、修正提案、最小修正 diff、任意翻訳を展開できます。
-- **攻撃面と共有ブラックボード**：言語構成、エントリーポイント、防御策、解析警告、リポジトリ統計、グローバル防御策、関数サマリーを可視化します。
-- **SAST シグナルプール**：ツール別に静的解析シグナルをまとめ、ツール/処置状態で絞り込み、重大度、ルール ID、説明、ファイル/行、手動確認/重複/誤検知状態を表示します。
-- **デスクトップとモバイルのレスポンシブ対応**：デスクトップではメイン領域と右側監査レールを固定ビューポート内で並べ、ログとコードを独立スクロールさせます。モバイルではヘッダーを折り返し、実行ツリーを下へ移動し、ペインを縦積みにして横溢れとレイアウト揺れを防ぎます。
-
----
-
-## 本フォークで追加した機能
-
-### 1. PostgreSQL 永続タスクキューと独立 Worker
-
-`backend/app/worker.py`、`backend/app/services/task_queue.py`、`task_jobs` モデルを追加しました。
-
-- PostgreSQL を保留中タスク、リース、復旧の唯一の信頼できる情報源として使用します。
-- API とタスク実行を独立した Worker プロセスに分離します。
-- 開発・テスト用の `embedded` モードと本番用の `queue` モードをサポートします。
-- タスク優先度、リース更新、期限切れ復旧、再試行バックオフ、最大試行回数を管理します。
-- 長時間の Agent 監査で即時分析が枯渇しないよう、対話型処理用の容量を予約します。
-- モデルプロファイル別の同時実行スロットを提供します。
-- 終了済みタスク、イベント、チェックポイント、ログの保持期間クリーンアップを実行します。
-- 管理者向けにキュー深度、リース保持者、実行中タスク統計を表示します。
-
-主要な環境変数：
-
-```dotenv
-TASK_EXECUTION_MODE=queue
-WORKER_CONCURRENCY=2
-WORKER_INTERACTIVE_CONCURRENCY=1
-WORKER_LEASE_SECONDS=120
-WORKER_MAX_ATTEMPTS=2
-WORKER_RETRY_BACKOFF_SECONDS=5
-```
-
-### 2. ファイル単位の高速スキャンモード
-
-`analysis_mode=file_scan`（`backend/app/services/audit_engine/fast_scan.py`）を追加しました。
-
-- 深層 Agent 監査と同じ `AgentTask` モデルを使用します。
-- 完全なマルチエージェント編成を使わず、ファイル単位で有界な LLM 分析を実行します。
-- 監査ルールセットとプロンプトテンプレートを指定できます。
-- 検出事項を共通の `AgentFinding`、イベントストリーム、レポートに記録します。
-- 失敗からの復旧、再スキャン、状態照会に対応します。
-- このモードに適用されない深層エンジン設定は自動的に無効化します。
-
-### 3. 即時分析の永続化とキュー処理
-
-`backend/app/services/instant_analysis.py` を追加しました。
-
-- 即時分析を単発リクエストではなくキューで処理します。
-- タスク状態と結果を永続化し、履歴から検索できます。
-- ページネーション、キャンセル、中断タスクの復旧に対応します。
-- 削除できるのは終了済みレコードのみです。
-- サーバー側で即時分析レポートを生成します。
-- 状態、進捗、失敗理由を追跡できます。
-
-### 4. 複数 LLM プロファイル、モデル検出、エンドポイント管理
-
-`backend/app/services/llm/config_profiles.py`、`model_discovery.py`、`reasoning_policy.py` を追加しました。
-
-- 複数の LLM 設定プロファイルを管理できます。
-- プロファイルは非公開設定と管理者管理の公開設定に分かれます。
-- ユーザーごとに既定プロファイルを設定できます。
-- 設定済みプロバイダーから利用可能なモデルを自動検出します。
-- 編集可能なエンドポイント許可リストを提供します。
-- OpenAI 互換 URL の `/v1` 有無や末尾スラッシュを正規化します。
-- 推論強度と履歴上の推論内容の再生ポリシーに対応します。
-- Ollama を OpenAI 互換 API 経由で利用できます。
-- タスクごとに LLM アダプターを分離し、構造化されたエンドポイント診断を返します。
-
-### 5. 管理者向け Runtime Monitor
-
-`backend/app/services/runtime_monitor.py`、`backend/app/api/v1/endpoints/runtime.py`、Runtime Monitor 画面を追加しました。
-
-- キュー深度、待機時間、Worker リース、実行中タスクを表示します。
-- 管理対象サンドボックスとサービスコンテナの状態、リソース使用量、推移を表示します。
-- PostgreSQL の健全性を確認します。
-- DEEPAUDIT が管理するコンテナとそれ以外を区別します。
-- 管理者は管理対象コンテナを操作できます。
-- スナップショット、概要、推移、自動更新を提供します。
-
-### 6. 統合ログセンターと監査ログ
-
-`backend/app/services/log_center.py`、`log_retention.py`、`backend/app/api/v1/endpoints/logs.py`、ログセンター画面を追加しました。
-
-- API、モデル呼び出し、サンドボックス、タスク、認証、管理操作のログを記録します。
-- レベル、モジュール、ユーザー、タスク、時間範囲で絞り込めます。
-- シークレットやトークンをマスクします。
-- 設定変更の前後差分を記録します。
-- エクスポートと保持期間に基づく削除に対応します。
-- リクエスト ID、送信元 IP、User-Agent などのコンテキストを記録します。
-
-### 7. サーバー側レポート、非同期レポートジョブ、Finding 翻訳
-
-`reports.py`、`report_html.py`、`report_jobs.py`、`finding_translation.py`、`report_options.py` を追加しました。
-
-- Markdown、JSON、HTML、PDF レポートをサーバー側で生成します。
-- コード断片、修正提案、メタデータ、コンパクト表示などの共通エクスポート設定を提供します。
-- 非同期レポートジョブにより監査実行をブロックしません。
-- レポートファイル名とブラウザダウンロードを統一します。
-- Finding の翻訳結果をキャッシュします。
-- レポート言語を現在の UI 言語に合わせます。
-- 人民元換算コストとトークン使用量を表示します。
-
-### 8. アカウント、登録承認、RBAC の強化
-
-- ユーザー名／社員番号によるログイン。
-- メールアドレスを任意化。
-- 公開登録の有効／無効と登録承認状態。
-- 管理者が存在しない場合の既定管理者ブートストラップ。
-- 初回ログイン後のパスワード変更強制。
-- 管理者によるパスワードリセットコマンドとコンテナ内コマンド。
-- アカウント無効化・権限降格後のセッション無効化。
-- プロジェクトメンバーの一意性、メンバー検索、候補検索。
-- タスク作成者、所属プロジェクト、システム管理者に基づく可視性制御。
-
-### 9. VulnGym 評価ハーネス
-
-`backend/eval/vulngym.py` とテストを追加しました。
-
-- Tencent VulnGym で各 DeepAudit エンジンモードを評価します。
-- `standard`、`deep_joern`、`deep_codeql` に対応します。
-- advisory、スナップショット、エンジンでフィルタできます。
-- 大規模評価のコストを抑えるため最大スライス数を指定できます。
-- DeepAudit の Finding を VulnGym のエンドポイント指向スキーマへ変換します。
-- 公式 evaluator で advisory recall と entry recall を算出します。
-- JSON と Markdown の評価レポートを出力します。
-
-### 10. Java 向け厳選セキュリティルールパック
-
-`docker/sandbox/rules/semgrep/java/deepaudit/` に以下を検出する Java ルールを追加しました。
-
-- Fastjson による信頼できない入力のパース
-- Freemarker / Velocity の信頼できないテンプレート
-- JDBC のハードコード認証情報
-- Log4j へのユーザー入力出力
-- Multipart の元ファイル名パス処理
-- MyBatis XML・アノテーションの `${}` インジェクション
-- OXM Unmarshaller の信頼できない入力
-- 機密ヘッダーの出力
-- Session 属性名・属性値のインジェクション
-- Shiro のハードコード鍵
-- Spring Controller / ModelAndView のビューインジェクション
-- `System.setProperty` への信頼できない値
-- 信頼できないファイル削除
-- 弱い RSA 鍵長
-- XStream `fromXML` の安全でないデシリアライズ
-
----
-
-## 強化した機能
-
-### 1. タスクモデルの統一
-
-- すべての監査ワークフローを `AgentTask` に統一しました。
-- 旧 `audit_tasks`、`audit_issues`、旧 API、旧画面を削除しました。
-- `analysis_mode`、`engine_mode`、`audit_profile`、`target_files`、`exclude_patterns`、`token_budget`、`timeout_seconds` を共通化しました。
-- タスク実行ごとに明示的な `outcome` を記録します。
-- コンテキスト成果物を内容ハッシュ参照で外部保存します。
-- イベント、チェックポイント、Blackboard 更新を増分永続化します。
-
-### 2. ソーススニペットアンカーと HardGate の強化
-
-`backend/app/services/audit_engine/blackboard/hard_gate.py` に決定論的ソースアンカーを追加しました。
-
-- 現在のファイルに対する正規化行の完全一致。
-- インデント、空白、コメントを無視し、文字列や演算子は保持する字句トークン部分列の完全一致。
-- 重複スニペットを `symbol_name` で曖昧性解消。
-- 現在のファイルで見つからない場合、スライス対象ファイル内で一意なクロスファイル再配置。
-- 既存の `±3` 行ローカル補正を維持。
-- 候補が複数ある場合は自動推測せず `ambiguous` とする。
-- アンカー後に HardGate の厳密検証を再実行。
-- 元位置とアンカー位置を別々に保存し、診断と統計に利用。
-- 失敗時は候補位置を Hunter に返す。
-- モデルがサーバー側のアンカーメタデータを偽造できないようにする。
-
-### 3. 実行時・コンテキスト・復旧性
-
-- 内容アドレス指定のコンテキスト成果物。
-- 増分イベント Journal。
-- 同じ索引・分析を繰り返さないタスクキャッシュ。
-- 実行時 SSE アダプター。
-- 安定したプロンプト接頭辞、ツール出力の上限、成果物のページ読み込み、履歴圧縮。
-- トークン予算、フェーズ予算、チェックポイント復旧の連携強化。
-- 再開後の Critic / Verifier 状態の整合性向上。
-- Hunter / Critic / Verifier の中断・タイムアウト・エラー分類の改善。
-
-### 4. Joern / CodeQL 深層エンジン
-
-- Joern を v4.0.721 のプラットフォームアーカイブへ更新。
-- ビルド時ダウンロード用の `DOWNLOAD_PROXY` に対応。
-- 明示的な Joern 結果 sentinel により、非 JSON の診断出力を無視。
-- Joern JNI のための実行可能 tmpfs を許可。
-- CodeQL のリソース配分とクエリパック権限を修正。
-- 深層エンジンの失敗箇所と理由を診断しやすく改善。
-- サンドボックスのメモリ、CPU、プロセス数を管理者画面から設定可能に。
-
-### 5. モデルサービスの安全性
-
-- 公開モデルプロファイルは管理者のみ編集可能。
-- 非公開・公開プロファイルを分離。
-- デプロイ単位および管理者編集可能なエンドポイント許可リスト。
-- OpenAI 互換 URL の安全な正規化。
-- Ollama の OpenAI 互換 API 対応。
-- タスクごとの LLM アダプター分離。
-- 構造化されたエンドポイントポリシーエラーとモデルテスト診断。
-- リクエスト、エクスポート、設定ログでのシークレットマスク。
-
-### 6. プロジェクト、タスク、フロントエンド
-
-- ダッシュボード、プロジェクト管理、タスク一覧、Agent ワークベンチ、設定、ルール、プロンプト管理画面を再設計。
-- プロジェクトカードにタスク数、Finding 数、平均品質スコアを表示。
-- タスク・プロジェクトの検索とページネーション。
-- プロジェクト詳細にタスク、Findings、レポート、メンバーなどのタブを追加。
-- 既定テーマをシステム設定にし、Inter と JetBrains Mono を採用。
-- OpenAPI から TypeScript API 型を生成。
-- エラーページ、バックエンドオフライン検出、ログイン自動入力、ダーク／ライトコントラストを改善。
-- 履歴、ログ、レポート出力、設定画面のレイアウトを統一。
-
-### 7. リソースと同時実行の制御
-
-- Worker の総同時実行数と対話型処理用の予約容量。
-- 即時分析、ファイルスキャン、Agent 監査を独立してキュー処理。
-- リソースごとの同時実行スロット。
-- モデルプロファイルごとの同時実行制限。
-- タスク、イベント、チェックポイント、ログの保持期間クリーンアップ。
-- DB 接続プール、ヘルスチェック、Worker リース、終了タイムアウトを設定可能に。
-
----
-
-## 修正した不具合
-
-### タスクと Worker
-
-- タスク削除時に実行記録、イベント、チェックポイント、コンテキスト成果物が残る問題を修正。
-- 実行中キューに属するタスク削除で Worker リースが壊れる問題を修正。
-- Worker インスタンス ID を 64 ビット化。
-- 期限切れリースや Worker クラッシュ後の復旧に対応。
-- キャンセルしたタスクがバックグラウンドで継続する問題を修正。
-- データベース更新中のスキャナーのキャンセル処理を修正。
-- 即時分析の削除を終了済みレコードに限定。
-- 自動再試行と手動再開の状態競合を修正。
-
-### ZIP、アーカイブ、デプロイ
-
-- ZIP 展開時にシンボリックリンクを追跡する問題を修正。
-- FIFO、デバイス、ソケットなどの特殊エントリを除外。
-- ファイル単位、総展開サイズ、エントリ数、圧縮率の上限を追加。
-- パス検証、重複パス、暗号化、ファイル種別の検査をスキップ処理より先に実行。
-- 展開後に空になる ZIP ワークスペースを正しく拒否。
-- Windows の CRLF で Docker entrypoint が起動しない問題を修正。
-- バックエンドおよび依存サービスのヘルスチェックを追加。
-
-### LLM と API
-
-- OpenAI 互換 Base URL の末尾スラッシュ、`/v1` の不足・重複を修正。
-- Ollama のプロトコル互換性を修正。
-- モデルテストのエラー診断を改善。
-- 一般管理者が公開モデルプロファイルを変更できる問題を修正。
-- 汎用 API キーとプロバイダー固有キーの優先順位を明確化。
-- バックエンドオフライン検出と API エラー表示を改善。
-
-### 認証、RBAC、プロジェクト
-
-- プロジェクトメンバーの重複登録を防止。
-- メンバー検索、候補表示、ロール表示の不整合を修正。
-- タスク可視性をプロジェクトメンバー権限に合わせて修正。
-- ユーザー無効化・権限降格後のセッションを無効化。
-- 管理者によるパスワードリセット後の旧セッションを無効化。
-- 初期管理者、パスワード期限、初回パスワード変更の状態処理を修正。
-- 公開登録、ユーザー名／社員番号ログイン、任意メールの互換性を修正。
-
-### 監査エンジン
-
-- モデルの行番号ずれにより正しい Finding が破棄される問題を修正。
-- 重複スニペットやクロスファイルの根拠が誤ったファイルに紐づく問題を修正。
-- Architect が生成した過大なスライスを信号数・ファイル数制限に従って分割。
-- 信号トリアージの診断情報を改善。
-- カスタムルールの既定値が無視される問題を修正。
-- ルール・プロンプトスナップショットの認可を追加。
-- OSV アドバイザリの正規化時の曖昧性を解消。
-- Joern の JSON 出力間に診断行が混入する問題を修正。
-- 厳密な tmpfs 権限下で Joern JNI がロードできない問題を修正。
-- CodeQL のメモリ・リソースおよびクエリパック権限の問題を修正。
-- 再開、チェックポイント、コンテキスト圧縮の状態不整合を修正。
-
-### レポート、ログ、UI
-
-- WeasyPrint のシステムライブラリがない場合に Headless Browser へフォールバック。
-- レポート設定、ファイル名、出力形式をクライアント間で統一。
-- レポート言語を UI 言語に一致させるよう修正。
-- クライアント側の再レンダリングによるレポート内容のずれを解消。
-- 監査、モデル、サンドボックスのログを統合ログセンターに集約。
-- ダーク／ライトのコントラスト、グラフの切れ、トースト位置、エラー画面の重複リロードを修正。
-- ログインフォームの自動入力後の送信信頼性を改善。
-
----
-
-## システム構成
-
-<img src="docs/assets/README-show/architecture.svg" alt="DEEPAUDIT v5.0.0 コア監査エンジン構成" width="100%">
-
-*コア監査エンジンの構成です。本番向け PostgreSQL タスクキュー、独立 Worker、Runtime Monitor、ログセンターは下記のデプロイ構成を参照してください。*
-
-
-```text
-React + TypeScript フロントエンド
-        │
-        ▼
-FastAPI API（認証 / プロジェクト / タスク / SSE / レポート / ログ / ランタイム監視）
-        │
-        ├──────────────► Redis（イベント / キャンセル / 実行時通知）
-        │
-        ├──────────────► PostgreSQL（ユーザー / プロジェクト / Finding / タスクキュー / リース / イベント / チェックポイント）
-        │
-        ▼
-Worker プロセス（キュー消費 / リース更新 / 再試行 / 保持期間清掃 / サンドボックス清掃）
-        │
-        ▼
-Audit Engine v2
-  ├─ Layer A：Tree-sitter / FTS5 / コールグラフ / LSP / オフライン SAST
-  ├─ Layer B：Joern CPG / CodeQL（任意）
-  ├─ Multi-Agent：Baseline → Architect → Hunt → Critic → Verifier → Report
-  ├─ HardGate：ソースアンカー + 字句/token 検証 + 根拠チェーン検証
-  └─ Sandbox：Docker 分離 / ネットワーク遮断 / 非 root / リソース制限
-        │
-        ▼
-レポート（Markdown / JSON / HTML / PDF）、Runtime Monitor、ログセンター
-```
-
-主要モジュール：
-
-| パス | 役割 |
-| --- | --- |
-| `backend/app/worker.py` | Worker エントリ、同時実行スロット、リース更新、清掃ループ |
-| `backend/app/services/task_queue.py` | PostgreSQL キュー、リース、優先度、リソーススロット |
-| `backend/app/services/instant_analysis.py` | 即時分析のキューと永続化 |
-| `backend/app/services/audit_engine/` | 監査エンジン、Agent、ツール、サンドボックス、Blackboard、永続化 |
-| `backend/app/services/audit_engine/fast_scan.py` | ファイル単位高速スキャン |
-| `backend/app/services/llm/` | プロファイル、アダプター、モデル検出、キャッシュ、推論ポリシー |
-| `backend/app/services/runtime_monitor.py` | 実行監視、コンテナとサービスの状態 |
-| `backend/app/services/log_center.py` | 統合ログセンターと監査ログ |
-| `backend/app/services/report_jobs.py` | 非同期レポート生成 |
-| `backend/eval/vulngym.py` | VulnGym 評価ハーネス |
-| `frontend/src/` | React フロントエンド、ワークベンチ、管理画面、監視、レポート UI |
 
 ---
 
 ## クイックスタート
 
-### 必要条件
+### Alibaba Cloud ACR イメージ（linux/amd64）
 
-- Python 3.11+
-- [uv](https://docs.astral.sh/uv/)
-- Node.js 20+ と pnpm
-- Docker と Docker Compose
-- PostgreSQL 15（Compose に含まれる）
-- Redis 7（Compose に含まれる）
-
-### 方法 1：Alibaba Cloud ACR のビルド済みイメージ（推奨）
-
-ビルド済みイメージを使う場合、Docker と Docker Compose のみが必要です。以下のイメージは **linux/amd64** で、ACR のリポジトリは公開読み取り可能です。
+ビルド済みイメージのデプロイには Docker と Docker Compose のみが必要です。リポジトリは公開されています：
 
 ```bash
 docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-backend:5.0.0
 docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-frontend:5.0.0
 docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:5.0.0
-```
 
-必要に応じて言語拡張イメージを取得します。
-
-```bash
+# 必要に応じて言語/深層エンジン拡張を取得
 docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:jvm-go-5.0.0
 docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:native-5.0.0
 docker pull registry.cn-hangzhou.aliyuncs.com/liukun03/deepaudit-sandbox:deep-5.0.0
 ```
 
-`deep-5.0.0` は Joern のみを含みます。CodeQL はライセンスに従ってローカルで `--with-codeql` を付けてビルドしてください。
-
-本番用マニフェストで起動します。
+起動前に `SECRET_KEY`、管理者初期化変数、LLM 設定を設定してください：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/liukun03/DeepAudit/master/docker-compose.prod.yml -o docker-compose.prod.yml
-# 先に SECRET_KEY、管理者初期化変数、LLM 設定を構成します
 docker compose -f docker-compose.prod.yml up -d
 ```
 
-`docker-compose.prod.yml` と `docker-compose.prod.cn.yml` は上記の ACR `5.0.0` イメージを参照します。
+`docker-compose.prod.yml` と `docker-compose.prod.cn.yml` は、いずれも上記 ACR `5.0.0` イメージを既定で使用します。`deep-5.0.0` は Joern を含みますが CodeQL は含みません。CodeQL はライセンスに従い `--with-codeql` でローカルビルドしてください。
 
-### 方法 2：ソースをクローンして Docker Compose でビルド
+### ソース開発
 
 ```bash
 git clone https://github.com/liukun03/DeepAudit.git
 cd DeepAudit
 cp backend/env.example backend/.env
-```
 
-`backend/.env` に少なくとも以下を設定します。
-
-```dotenv
-SECRET_KEY=<openssl rand -hex 32 で生成した永続キー>
-LLM_PROVIDER=openai
-LLM_MODEL=<モデル ID>
-LLM_API_KEY=<モデル API キー>
-```
-
-起動：
-
-```bash
-docker compose up -d --build
-docker compose ps -a
-```
-
-- フロントエンド：`http://localhost:3000`
-- バックエンド API：`http://localhost:8000`
-
-ヘルスチェック：
-
-```bash
-curl http://localhost:8000/health
-curl http://localhost:8000/health/ready
-```
-
-`BOOTSTRAP_ADMIN_EMAIL` と `BOOTSTRAP_ADMIN_PASSWORD` が未設定で、有効な管理者が存在しない場合、初回起動時に次の管理者が作成されます。
-
-- ユーザー名：`admin`
-- 初期パスワード：`Admin@12345678`
-
-初回ログイン後は速やかに変更してください。本番環境では両方のブートストラップ変数を設定し、`PUBLIC_REGISTRATION_ENABLED=false` で公開登録を無効にすることを推奨します。
-
-### 方法 3：ローカルソース開発
-
-1. インフラを起動：
-
-```bash
 docker compose up -d db redis
-```
-
-2. 基本サンドボックスイメージを構築：
-
-```bash
 bash docker/sandbox/build.sh base
-```
 
-3. バックエンドを起動：
-
-```bash
 cd backend
 uv sync
 uv run alembic upgrade head
 uv run uvicorn app.main:app --reload
-```
 
-4. 別ターミナルでフロントエンドを起動：
-
-```bash
+# 別ターミナル
 cd frontend
 pnpm install
 pnpm dev
 ```
 
-### 本番デプロイ
+既定の接続先：フロントエンド `http://localhost:3000`、バックエンド `http://localhost:8000`、API ドキュメント `http://localhost:8000/docs`。
 
-本番用 Compose は Alibaba Cloud ACR の `deepaudit-backend:5.0.0`、`deepaudit-frontend:5.0.0`、`deepaudit-sandbox:5.0.0`（linux/amd64）を使用し、`db-migrate`、`backend`、`worker`、`frontend` の各サービスを実行します。`backend` は `RUN_MIGRATIONS=false` で起動し、マイグレーションは `db-migrate` が実行します。詳細は [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) を参照してください。
+`BOOTSTRAP_ADMIN_EMAIL` / `BOOTSTRAP_ADMIN_PASSWORD` が未設定で管理者が存在しない場合、初回起動時にユーザー名 `admin`、パスワード `Admin@12345678` の管理者を作成します。すぐにパスワードを変更し、本番では公開登録を無効化してください。
+
+### デプロイとマイグレーションの注意
+
+- デプロイ、イメージ、ヘルスチェック、リバースプロキシは [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) を参照；
+- 原プロジェクトからアップグレードする前に PostgreSQL とアップロードディレクトリをバックアップ；
+- migration `026_drop_legacy_audit_tables` は旧 `audit_tasks` / `audit_issues` を削除し、旧タスク API を提供しなくなります；
+- 本番では独立した `worker` と `db-migrate` サービスを必ず実行；
+- 全サービスで同じ `SECRET_KEY` を使用しないと、JWT セッションと暗号化認証情報が無効になります。
 
 ---
 
-## 主要な設定
+## コード構造と実装入口
 
-テンプレートは `backend/env.example`、完全な説明は [docs/CONFIGURATION.md](docs/CONFIGURATION.md) にあります。
+<img src="docs/assets/README-show/architecture.svg" alt="DeepAudit-Max コア監査エンジン構成" width="100%">
 
-### タスク実行
+*共通基盤：原プロジェクトの決定論的索引、6 段階監査、HardGate、SAST、サンドボックス構成。DeepAudit-Max はその外側に永続キュー、独立 Worker、監視、ガバナンスを追加します。*
 
-```dotenv
-TASK_EXECUTION_MODE=queue
-WORKER_CONCURRENCY=2
-WORKER_INTERACTIVE_CONCURRENCY=1
-WORKER_MAX_ATTEMPTS=2
-WORKER_LEASE_SECONDS=120
-WORKER_SHUTDOWN_TIMEOUT_SECONDS=45
-```
-
-### モデル
-
-```dotenv
-LLM_PROVIDER=openrouter
-LLM_MODEL=deepseek/deepseek-v4.1-flash-1017
-LLM_API_KEY=
-OPENROUTER_API_KEY=
-LLM_BASE_URL=https://openrouter.ai/api/v1
-MODEL_ALLOWED_ENDPOINTS=
-LLM_REASONING_EFFORT=high
-```
-
-### コストと保持期間
-
-```dotenv
-USD_TO_CNY_RATE=7.2
-TASK_EVENT_RETENTION_DAYS=0
-TASK_CHECKPOINT_RETENTION_DAYS=0
-TASK_RETENTION_INTERVAL_SECONDS=3600
-```
-
-### サンドボックスリソース
-
-サンドボックスはネットワーク遮断、非 root 実行、Linux capability の全削除、権限昇格禁止に固定されています。メモリ、CPU、プロセス数の上限は管理者画面の「システム設定 → 実行とリソース → サンドボックスリソース制限」で設定し、新しく開始するタスクに反映されます。
+| パス | 役割 |
+| --- | --- |
+| `backend/app/worker.py` | 独立 Worker、スロット、リース、ハートビート、清掃 |
+| `backend/app/services/task_queue.py` | PostgreSQL キュー、優先度、リース、リソース枠 |
+| `backend/app/services/task_execution.py` | Agent 監査、ファイルスキャン、即時分析の実行 |
+| `backend/app/services/task_lifecycle.py` | 共通作成、状態、再試行、削除、再開 |
+| `backend/app/services/audit_engine/fast_scan.py` | ファイル単位高速スキャン |
+| `backend/app/services/instant_analysis.py` | 即時分析キューと履歴 |
+| `backend/app/models/llm_config.py` | 複数 LLM 設定 Profile |
+| `backend/app/services/runtime_monitor.py` | 実行監視、キュー、コンテナ制御 |
+| `backend/app/services/log_center.py` | 統合ログ、マスク、出力 |
+| `backend/app/services/report_jobs.py` | 非同期レポート生成と翻訳 |
+| `backend/app/services/audit_engine/blackboard/hard_gate.py` | ソースアンカーと HardGate |
+| `backend/eval/vulngym.py` | VulnGym エンジン評価 |
+| `frontend/src/pages/AgentAudit/` | タスク詳細ワークベンチ |
+| `frontend/src/pages/AgentTasks.tsx` | 統合タスク一覧 |
+| `frontend/src/pages/RuntimeMonitor.tsx`、`frontend/src/pages/LogCenter.tsx` | 管理者向け監視画面 |
+| `docs/ARCHITECTURE.md`、`docs/ANALYSIS_ENGINE_OVERVIEW.md` | 構成とエンジン説明 |
 
 ---
 
 ## テストと検証
 
-### バックエンド
-
 ```bash
+# バックエンド
 cd backend
-uv sync
 uv run pytest tests/audit_engine/ tests/test_security_regressions.py -q
-```
 
-### フロントエンド
-
-```bash
+# フロントエンド
 cd frontend
-pnpm install
 pnpm test
+pnpm type-check
 pnpm build
 ```
 
-### Lint とフォーマット
-
-```bash
-cd backend
-uv run ruff check app tests
-uv run ruff format --check app tests
-
-cd ../frontend
-pnpm lint
-pnpm type-check
-```
-
----
-
-## アップグレード時の注意
-
-1. **v5 へアップグレードする前に PostgreSQL とアップロードファイルを必ずバックアップしてください。**
-2. マイグレーション `026_drop_legacy_audit_tables` は旧 `audit_tasks` と `audit_issues` を削除します。旧タスク API と画面は廃止されるため、必要な履歴は事前にエクスポートしてください。
-3. 本番環境では独立した `worker` サービスと一度だけ実行する `db-migrate` ジョブを使用してください。
-4. 既存環境では同じ `SECRET_KEY` を維持してください。変更するとセッションおよび保存済み暗号化認証情報が無効になります。
-5. API、Worker、マイグレーションコンテナは同じデータベース、Redis パスワード、`SECRET_KEY` を使用する必要があります。
-6. サンドボックスイメージ名は `deepaudit/sandbox-*` に統一されました。基礎イメージと言語別拡張イメージを再準備してください。
-7. 旧 v3 Agent タスクは読み取り専用として互換維持されますが、新機能は v2 エンジンのタスクに適用されます。
-
----
-
-## ドキュメント
-
-- [システム構成](docs/ARCHITECTURE.md)
-- [Agent 監査アーキテクチャ](docs/AGENT_AUDIT_ARCHITECTURE.md)
-- [Agent 監査ガイド](docs/AGENT_AUDIT.md)
-- [分析エンジン概要](docs/ANALYSIS_ENGINE_OVERVIEW.md)
-- [デプロイガイド](docs/DEPLOYMENT.md)
-- [設定](docs/CONFIGURATION.md)
-- [LLM プロバイダー](docs/LLM_PROVIDERS.md)
-- [セキュリティツールとサンドボックス](docs/SECURITY_TOOLS_SETUP.md)
-- [FAQ](docs/FAQ.md)
+キュー、Worker、即時分析、レポート、翻訳、アーカイブ、LLM Profile、実行監視、ログセンター、ソースアンカー、Java ルールパックのバックエンドテストと、OpenAPI 型生成テストも含まれています。
 
 ---
 
 ## ライセンスと謝辞
 
-本プロジェクトは [lintsinghua/DeepAudit](https://github.com/lintsinghua/DeepAudit) をベースに継続開発されています。原プロジェクトの著作権および貢献者の権利は保持されます。本リポジトリの追加機能、強化内容、修正、ドキュメントは [AGPL-3.0](LICENSE) の下で公開されています。
+DeepAudit-Max は [lintsinghua/DeepAudit](https://github.com/lintsinghua/DeepAudit) をベースに開発されています。原プロジェクトの構成、基本機能、コミュニティ貢献は原作者と貢献者に帰属します。本フォークの追加機能、修正、ドキュメントは [AGPL-3.0](LICENSE) ライセンスに従います。
 
-DeepAudit は、合法的なセキュリティ研究、コードレビュー、許可されたテストの目的にのみ使用し、原プロジェクトのライセンスと免責事項を遵守してください。
+本プロジェクトは合法的なセキュリティ研究、コード監査、許可されたテストにのみ使用し、原プロジェクトのライセンス、免責事項、セキュリティ開示方針を遵守してください。

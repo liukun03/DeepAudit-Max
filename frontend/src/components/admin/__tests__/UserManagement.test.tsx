@@ -101,7 +101,7 @@ it("creates an inactive admin without a manual password and allows an empty emai
   await user.type(dialog.getByLabelText("Username (Employee ID)"), "newuser");
   expect(dialog.queryByLabelText("Phone (optional)")).toBeNull();
   expect(dialog.queryByLabelText("Password")).toBeNull();
-  expect(dialog.getByText(/Qzyh@123/)).toBeVisible();
+  expect(dialog.getByText(/Admin@123/)).toBeVisible();
   await choose(dialog, "Role", "Administrator");
   await user.click(dialog.getByRole("switch", { name: "Active" }));
   await user.click(dialog.getByRole("button", { name: "Create user" }));
@@ -166,7 +166,7 @@ it("resets a password to the default value without typing a new one", async () =
   const dialog = within(screen.getByRole("dialog"));
   expect(dialog.getByText(/must change it at next sign-in/)).toBeVisible();
   await user.click(dialog.getByRole("button", { name: "Reset to default password" }));
-  expect(put).toHaveBeenCalledWith("/users/member", { password: "Qzyh@123" });
+  expect(put).toHaveBeenCalledWith("/users/member", { password: "Admin@123" });
   expect(success).toHaveBeenCalledWith("Password reset to default");
 });
 

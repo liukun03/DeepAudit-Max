@@ -102,4 +102,4 @@ export const STORAGE_KEYS = {
 // 导出项目类型相关常量
 export * from './projectTypes';
 
-export const DEFAULT_INITIAL_PASSWORD = "Qzyh@123";
+export const DEFAULT_INITIAL_PASSWORD = "Admin@123";

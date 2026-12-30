@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, field_validator, model_val
 
 from app.core.permissions import SystemRole
 
-DEFAULT_INITIAL_PASSWORD = "Qzyh@123"
+DEFAULT_INITIAL_PASSWORD = "Admin@123"
 
 
 def _normalize_username(value: str | None) -> str | None:

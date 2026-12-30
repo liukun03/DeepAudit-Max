@@ -382,7 +382,7 @@ function UserEditor({ action, self, busy, close, save }: DialogProps & { action:
           </Label>}
           {kind === "create" && <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/50 p-3 text-xs text-muted-foreground">
             <KeyRound className="mt-0.5 size-4 shrink-0 text-primary" />
-            <span>{t("auth:defaultInitialPasswordHint", { password: "Qzyh@123" })}</span>
+            <span>{t("auth:defaultInitialPasswordHint", { password: DEFAULT_INITIAL_PASSWORD })}</span>
           </div>}
           {kind === "create" && <div className="flex items-center justify-between">
             <Label htmlFor="user-active">{t("auth:active")}</Label>

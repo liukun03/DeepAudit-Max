@@ -529,7 +529,7 @@ async def test_create_with_username_only_uses_default_password_and_can_login(
     async with rbac_sessions() as db:
         row = await db.get(User, user["id"])
         assert row.username == "alice" and row.email is None
-        assert security.verify_password("Qzyh@123", row.hashed_password)
+        assert security.verify_password("Admin@123", row.hashed_password)
 
     duplicate = await rbac_client.post(
         "/users/", json={"username": "ALICE", "full_name": "Another Alice"}
@@ -540,7 +540,7 @@ async def test_create_with_username_only_uses_default_password_and_can_login(
     for identifier in ("alice", "ALICE"):
         login = await rbac_client.post(
             "/auth/login",
-            data={"username": identifier, "password": "Qzyh@123"},
+            data={"username": identifier, "password": "Admin@123"},
         )
         assert login.status_code == 200, login.text
         assert login.json()["access_token"]
@@ -559,7 +559,7 @@ async def test_email_login_and_required_login_identifier(rbac_client):
     )
     assert created.status_code == 200, created.text
     login = await rbac_client.post(
-        "/auth/login", data={"username": "bob@example.org", "password": "Qzyh@123"}
+        "/auth/login", data={"username": "bob@example.org", "password": "Admin@123"}
     )
     assert login.status_code == 200, login.text
     missing = await rbac_client.post("/users/", json={"full_name": "No Login"})
@@ -578,7 +578,7 @@ async def test_default_password_forces_password_change_before_api_use(rbac_clien
         assert row.must_change_password is True
 
     login = await rbac_client.post(
-        "/auth/login", data={"username": "newbie", "password": "Qzyh@123"}
+        "/auth/login", data={"username": "newbie", "password": "Admin@123"}
     )
     assert login.status_code == 200, login.text
     body = login.json()
@@ -607,7 +607,7 @@ async def test_default_password_forces_password_change_before_api_use(rbac_clien
     )
     assert allowed.status_code == 200
 
-    reset_default = await rbac_client.put(f"/users/{user['id']}", json={"password": "Qzyh@123"})
+    reset_default = await rbac_client.put(f"/users/{user['id']}", json={"password": "Admin@123"})
     assert reset_default.status_code == 200
     assert reset_default.json()["must_change_password"] is True
     reset_custom = await rbac_client.put(
@@ -640,11 +640,11 @@ async def test_email_is_editable_and_unique_while_username_is_immutable(rbac_cli
     assert changed.json()["detail"] == "用户名（工号）不可修改"
 
     login = await rbac_client.post(
-        "/auth/login", data={"username": "fixedname@example.org", "password": "Qzyh@123"}
+        "/auth/login", data={"username": "fixedname@example.org", "password": "Admin@123"}
     )
     assert login.status_code == 400  # username is not an email-like login; use username below
     token = await rbac_client.post(
-        "/auth/login", data={"username": "fixedname", "password": "Qzyh@123"}
+        "/auth/login", data={"username": "fixedname", "password": "Admin@123"}
     )
     assert token.status_code == 200, token.text
     headers = {"Authorization": f"Bearer {token.json()['access_token']}"}

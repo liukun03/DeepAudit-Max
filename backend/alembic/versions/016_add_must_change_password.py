@@ -4,7 +4,8 @@ import sqlalchemy as sa
 from alembic import op
 
 from app.core.security import verify_password
-from app.schemas.user import DEFAULT_INITIAL_PASSWORD
+
+LEGACY_DEFAULT_INITIAL_PASSWORD = "Qzyh@123"
 
 revision = "016_add_must_change_password"
 down_revision = "015_add_username_optional_email"
@@ -28,7 +29,7 @@ def upgrade() -> None:
     ).mappings().all()
     for row in rows:
         try:
-            if verify_password(DEFAULT_INITIAL_PASSWORD, row["hashed_password"]):
+            if verify_password(LEGACY_DEFAULT_INITIAL_PASSWORD, row["hashed_password"]):
                 connection.execute(
                     sa.text(
                         "UPDATE users SET must_change_password = :value WHERE id = :id"
