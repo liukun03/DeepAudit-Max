@@ -31,7 +31,7 @@
 | 模型配置 | 用户级单套模型配置，管理能力有限 | 多 `LLMConfigProfile`（私有/公开）、管理员管控公开配置、默认配置、模型发现、端点白名单、推理强度和历史回放策略、按角色覆盖模型 |
 | 多用户与权限 | 邮箱注册为主，审批、工号式用户名、任务归属和权限边界较弱 | 用户名或邮箱登录、可选邮箱、工号式用户名、公开展示注册开关、注册审批、强制改密、默认管理员与重置命令、任务归属/可见性校验 |
 | 运行观测 | 缺少完整的运行时监控和统一日志中心 | 管理员 Runtime Monitor：队列、Worker 租约、容器、服务、数据库健康、性能趋势和容器控制；Log Center：审计/模型/沙箱/系统日志、筛选、导出和保留期 |
-| 报告导出 | 基础报告导出，前后端职责和格式处理不统一 | 服务端统一生成 Markdown / JSON / HTML / PDF、统一导出选项、异步报告任务、Finding 翻译缓存、文件名规范化，以及 WeasyPrint 不可用时回退到无头浏览器 |
+| 报告导出 | 基础报告导出，前后端职责和格式处理不统一 | 服务端统一生成 Markdown / JSON / HTML / PDF、统一导出选项、异步报告任务、Finding 翻译与缓存（提升中文报告可读性）、文件名规范化，以及 WeasyPrint 不可用时回退到无头浏览器 |
 | 审计引擎 | 已有六阶段引擎和基础 HardGate | 源码片段先锚定再做 HardGate；Architect 大切片拆分；批量 SAST 分诊；跨任务基线缓存；Token/缓存优化；Java 规则包；Joern/CodeQL 稳定性修复；VulnGym 评测入口 |
 | 界面 | 传统页面结构和较弱的任务对比视图 | 重做仪表盘、项目、统一任务列表、任务详情工作台、审计规则/提示词合并页、系统/个人设置、运行监控和日志中心 |
 | 生产部署 | 以单后端镜像和 GHCR 为主 | 阿里云 ACR `linux/amd64` 5.0.0 镜像；生产 Compose 拆分为 `db-migrate`、`backend`、`worker`、`frontend`；增加健康检查和队列模式配置 |
@@ -52,6 +52,8 @@
 - 支持任务取消跨进程广播，Redis Pub/Sub 用于实时事件和控制信号，PostgreSQL 事件表负责可回放历史；
 - 任务终态、事件、检查点和沙箱容器支持保留期清理，Worker 崩溃后按策略恢复或保留断点续跑能力。
 
+**解决的问题 / 提升**：避免长任务拖垮 API、服务重启丢任务或单点故障，提升并发利用率、任务可恢复性和生产稳定性。
+
 ### 2. 统一任务模型与文件级快速扫描
 
 实现入口：`backend/app/models/agent_task.py`、`backend/app/services/audit_engine/fast_scan.py`、`backend/app/services/task_lifecycle.py`。
@@ -62,6 +64,8 @@
 - 每个文件对应审计切片，结果写入统一 `AgentFinding`、事件流、统计和报告；
 - 移除旧版 `audit_tasks` / `audit_issues` 任务栈，前后端统一使用 `AgentTask` API；
 - 任务列表可同时比较 Agent 审计和文件扫描的模式、状态、质量分、严重级别和创建时间。
+
+**解决的问题 / 提升**：解决新旧任务栈并存、状态口径不一致和所有任务都必须运行重型 Agent 的成本问题，让文件级扫描更快、更省。
 
 ### 3. 即时分析队列、历史与导出
 
@@ -75,6 +79,8 @@
 - 同一用户和模型 Profile 共享并发桶，防止即时分析无限并发；
 - 提供服务器端 PDF 报告导出。
 
+**解决的问题 / 提升**：解决即时分析请求超时、结果丢失、无法追踪和无法取消的问题，让临时分析也能排队、查询、恢复和导出。
+
 ### 4. 多模型配置 Profile 与模型治理
 
 实现入口：`backend/app/models/llm_config.py`、`backend/app/services/llm/config_profiles.py`、`backend/app/services/llm/model_discovery.py`、`backend/app/services/llm/reasoning_policy.py`。
@@ -86,6 +92,8 @@
 - OpenAI 兼容地址自动补齐或规范 `/v1`，Ollama 使用 OpenAI 兼容接口；
 - 支持 `auto / keep / drop / recent` 推理历史回放策略，降低无关 `reasoning_content` 带来的 Token 消耗和缓存失效；
 - 根据美元用量估算并展示人民币成本，兼容不同模型返回的费用字段。
+
+**解决的问题 / 提升**：解决多模型切换混乱、公开/私有配置边界不清、端点配置错误难排查的问题，降低模型接入和维护成本。
 
 ### 5. 账号、注册审批与多用户权限
 
@@ -99,6 +107,8 @@
 - 修复任务可见性、项目创建者搜索、成员搜索、公开模型配置权限等访问控制问题；
 - 管理员可查看用户列表、角色、审批状态和最近活动，用户可管理个人 Git 凭据和 SSH 密钥。
 
+**解决的问题 / 提升**：解决团队场景下注册失控、账号交接、密码重置和越权访问的问题，使多用户协作更安全、可审计。
+
 ### 6. Runtime Monitor、Log Center 与系统设置
 
 实现入口：`backend/app/services/runtime_monitor.py`、`backend/app/services/log_center.py`、`backend/app/services/log_retention.py`、`backend/app/services/system_settings.py`、`backend/app/api/v1/endpoints/runtime.py`、`backend/app/api/v1/endpoints/logs.py`。
@@ -109,17 +119,23 @@
 - **系统设置**：数据库持久化的管理员配置，包含模型与翻译、分析与引擎、运行与资源、访问控制、队列并发、沙箱资源限制、日志保留和注册策略；
 - **个人设置与系统设置分离**：个人模型、分析参数、Git 平台、SSH 和数据处理与管理员配置分离。
 
-### 7. 服务端报告、异步导出与 Finding 翻译
+**解决的问题 / 提升**：解决任务卡住、容器异常、模型调用失败时只能进服务器查日志的问题，缩短排障时间并让运行状态可视。
+
+### 7. 服务端报告、Finding 翻译与报告可读性
 
 实现入口：`backend/app/services/report_jobs.py`、`backend/app/services/report_generator.py`、`backend/app/services/audit_engine/reports.py`、`backend/app/services/audit_engine/report_html.py`、`backend/app/services/finding_translation.py`、`frontend/src/pages/AgentAudit/components/ReportExportDialog.tsx`。
 
 - 后端统一生成 Markdown、JSON、HTML 和 PDF 报告，前后端共用同一套报告字段和导出选项；
 - 支持代码片段、修复建议、元数据、紧凑模式等导出开关；
 - 异步报告任务 `AgentReportJob` 记录排队、翻译、生成和完成状态，可查询并下载；
-- 在导出前批量翻译 Finding，并缓存翻译结果，避免重复调用模型；
+- **Finding 一键翻译**：任务详情的每条 Finding 都提供“翻译为中文”按钮；可翻译标题、描述、攻击前提、证据说明、反证、PoC 步骤和修复建议，同时保持源码、路径、标识符以及 CWE/OWASP/CVE 编号不变；
+- **报告可读性增强**：开启翻译后，导出前自动补齐尚未翻译的 Finding，报告以中文自然语言展示漏洞成因、证据链和修复建议，同时保留原始代码位置、结构化证据和最小 diff；翻译结果按源内容哈希缓存，内容变化时自动重新生成；
+- **翻译治理**：管理员可在系统设置中开启/关闭 Finding 翻译并指定翻译模型 Profile；已有翻译在导出时直接复用，避免重复调用模型；
 - HTML 报告对 Finding 文本做转义，文件名统一规范化；
 - 快速扫描报告独立适配文件级结果，支持重新扫描生命周期；
 - WeasyPrint 缺少系统库时自动回退到无头 Chrome/Chromium 生成 PDF。
+
+**解决的问题 / 提升**：解决英文 Finding 难读、报告格式不统一、长报告生成阻塞和重复翻译浪费模型调用的问题，让中文团队更快审阅、交付和复现漏洞。
 
 ### 8. 审计引擎与评测增强
 
@@ -133,6 +149,8 @@
 - **Joern / CodeQL 稳定性**：Joern 4.0.721、忽略结果标记间的非 JSON 诊断、允许 JNI 可执行 tmpfs；CodeQL 资源扩展与权限修复；OSV 公告消歧；
 - **VulnGym 评测入口**：新增按 repo/commit 固定快照运行 `standard`、`deep_joern`、`deep_codeql` 的评测脚本和测试。
 
+**解决的问题 / 提升**：降低模型幻觉和源码行号漂移，提升切片覆盖、分诊效率与检测结果可信度，同时减少无效 Token 消耗。
+
 ### 9. 沙箱工具链与部署增强
 
 实现入口：`docker/sandbox/`、`docker-compose.prod.yml`、`docker-compose.prod.cn.yml`、`docs/DEPLOYMENT.md`。
@@ -143,6 +161,8 @@
 - 发布阿里云 ACR `linux/amd64` 镜像：backend、frontend、sandbox，以及 jvm-go、native、deep 扩展；
 - 生产 Compose 增加迁移任务、Worker、健康检查、Docker 套接字挂载和受管容器标签。
 
+**解决的问题 / 提升**：解决语言工具缺失、镜像获取困难、深度引擎环境差异和部署步骤分散的问题，提高扫描覆盖率和部署成功率。
+
 ### 10. Web 界面与工作台重构
 
 - 统一可折叠侧栏、移动端抽屉、中英文切换和亮/暗/系统主题；
@@ -150,6 +170,8 @@
 - 重做任务详情工作台：实时/历史审计流、执行树、审计切片、Finding 证据链、攻击面/共享黑板、SAST 信号池和 Token/成本统计；
 - 增加管理员运行监控、日志中心、系统设置和个人设置；
 - 增加报告导出弹窗、二维码式状态统计、筛选和移动端响应式布局。
+
+**解决的问题 / 提升**：解决任务状态难比较、审计过程不透明、配置入口分散和移动端难用的问题，降低使用门槛和日常操作成本。
 
 ---
 
@@ -200,6 +222,7 @@
 
 ### 报告与界面
 
+- 新增 Finding 翻译和导出前批量翻译，解决英文漏洞描述、证据说明和修复建议难读，以及重复翻译浪费模型调用的问题，提升中文报告可读性；
 - 修复 WeasyPrint 缺少系统库时 PDF 导出失败，增加无头浏览器回退；
 - 修复报告格式、导出字段、报告语言、文件名和 Finding 翻译缓存不一致；
 - 修复首屏任务详情、错误页、登录页自动填充、移动端显示和重复渲染问题；
@@ -287,7 +310,7 @@ Agent 审计与文件扫描统一展示，支持状态筛选、质量分、严�
 <td width="50%" valign="top">
 <img src="docs/assets/README-show/audit-findings.png" alt="DeepAudit-Max 漏洞与证据链" width="100%"><br>
 <b>漏洞与证据链</b><br>
-严重级别、CWE、文件行号、PoC 状态、翻译和人工分诊。
+严重级别、CWE、文件行号、PoC 状态、人工分诊，以及每条 Finding 的“翻译为中文”入口；翻译自然语言字段并保留源码标识，提升中文报告可读性。
 </td>
 </tr>
 <tr>

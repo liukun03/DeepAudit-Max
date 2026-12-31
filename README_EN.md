@@ -29,7 +29,7 @@ The original project already provides deterministic code indexing, the six-phase
 | Model configuration | Limited user-level single model configuration | Multi-profile `LLMConfigProfile` (private/public), admin-controlled public profiles, defaults, model discovery, endpoint allowlist, reasoning strength/history policy, and role-level overrides |
 | Users and permissions | Primarily email registration, with weaker approval, employee-ID, ownership, and visibility boundaries | Username or email login, optional email, employee-ID usernames, registration switch/approval, forced password change, bootstrap admin and reset command, task ownership/visibility checks |
 | Observability | No full runtime monitor or unified log center | Administrator Runtime Monitor (queues, Worker leases, containers, services, DB health, trends, controls) and Log Center (audit/model/sandbox/system logs, filters, export, retention) |
-| Reporting | Baseline reporting with mixed client/server responsibilities | Unified server-side Markdown / JSON / HTML / PDF, shared export options, background report jobs, cached Finding translation, filename normalization, and headless-browser fallback when WeasyPrint is unavailable |
+| Reporting | Baseline reporting with mixed client/server responsibilities | Unified server-side Markdown / JSON / HTML / PDF, shared export options, background report jobs, cached Finding translation (improving Chinese report readability), filename normalization, and headless-browser fallback when WeasyPrint is unavailable |
 | Audit engine | Six-phase engine and baseline HardGate | Source-snippet anchoring before HardGate, Architect slice splitting, bulk SAST triage, cross-task baseline cache, token/cache optimization, Java rule pack, Joern/CodeQL fixes, and VulnGym evaluation |
 | UI | Traditional pages and limited task comparison views | Redesigned dashboard, projects, unified task list, task detail workbench, merged audit rules/prompts, system/personal settings, runtime monitor, and log center |
 | Production deployment | Mainly a single backend image and GHCR deployment | Alibaba Cloud ACR `linux/amd64` 5.0.0 images; production Compose split into `db-migrate`, `backend`, `worker`, and `frontend`, with health checks and queue mode |
@@ -50,6 +50,8 @@ Implementation: `backend/app/worker.py`, `backend/app/services/task_queue.py`, `
 - Broadcasts cancellation across processes using Redis Pub/Sub; PostgreSQL events provide replayable history;
 - Applies retention cleanup to terminal jobs, events, checkpoints, and sandbox containers; recovers crashed Jobs according to policy or preserves checkpoint resume.
 
+**Problem solved / benefit**: keeps long-running jobs out of the API process, prevents task loss on restarts, and improves concurrency utilization, recoverability, and production stability.
+
 ### 2. Unified Task Model and File-Level Fast Scan
 
 Implementation: `backend/app/models/agent_task.py`, `backend/app/services/audit_engine/fast_scan.py`, `backend/app/services/task_lifecycle.py`.
@@ -60,6 +62,8 @@ Implementation: `backend/app/models/agent_task.py`, `backend/app/services/audit_
 - Each file maps to an audit slice; results flow into unified `AgentFinding`, event, statistics, and report systems;
 - Removes the legacy `audit_tasks` / `audit_issues` stack and uses `AgentTask` APIs across backend and frontend;
 - Lets the task list compare Agent audits and file scans by mode, status, quality score, severity, and creation time.
+
+**Problem solved / benefit**: removes duplicate task stacks and inconsistent state models, and avoids running the full heavy Agent workflow for small changes, making file scans faster and cheaper.
 
 ### 3. Queued Instant Analysis and History
 
@@ -73,6 +77,8 @@ Implementation: `backend/app/services/instant_analysis.py`, `backend/app/api/v1/
 - Shares a concurrency bucket per user + model profile to prevent unbounded concurrency;
 - Provides server-side PDF report export.
 
+**Problem solved / benefit**: prevents request timeouts, lost results, untraceable jobs, and uncancellable work in instant analysis, while adding queueing, history, recovery, and export.
+
 ### 4. Multi-Profile Model Management and Governance
 
 Implementation: `backend/app/models/llm_config.py`, `backend/app/services/llm/config_profiles.py`, `backend/app/services/llm/model_discovery.py`, `backend/app/services/llm/reasoning_policy.py`.
@@ -84,6 +90,8 @@ Implementation: `backend/app/models/llm_config.py`, `backend/app/services/llm/co
 - Normalizes OpenAI-compatible base URLs and appends or removes `/v1` as needed; Ollama uses the OpenAI-compatible API;
 - Adds `auto / keep / drop / recent` reasoning-history policies to reduce unnecessary `reasoning_content` tokens and cache invalidation;
 - Converts USD estimates to CNY and handles provider-specific cost fields.
+
+**Problem solved / benefit**: removes confusion around switching multiple models, unclear public/private boundaries, and hard-to-diagnose endpoint errors, lowering model integration and maintenance cost.
 
 ### 5. Accounts, Registration Approval, and Multi-User Controls
 
@@ -97,6 +105,8 @@ Implementation: `backend/app/api/v1/endpoints/auth.py`, `backend/app/api/v1/endp
 - Fixes task visibility, project creator search, member search, and public model-profile permissions;
 - Lets administrators inspect users, roles, approval status, and recent activity; users manage personal Git credentials and SSH keys.
 
+**Problem solved / benefit**: addresses uncontrolled registration, account handover, password resets, and privilege boundaries in team deployments, making multi-user collaboration safer and auditable.
+
 ### 6. Runtime Monitor, Log Center, and System Settings
 
 Implementation: `backend/app/services/runtime_monitor.py`, `backend/app/services/log_center.py`, `backend/app/services/log_retention.py`, `backend/app/services/system_settings.py`, `backend/app/api/v1/endpoints/runtime.py`, `backend/app/api/v1/endpoints/logs.py`.
@@ -107,17 +117,23 @@ Implementation: `backend/app/services/runtime_monitor.py`, `backend/app/services
 - **System Settings**: database-backed administrator configuration for models/translation, analysis/engine, runtime/resources, access control, queue concurrency, sandbox limits, log retention, and registration policy;
 - **Personal/System separation**: personal models, analysis settings, Git platforms, SSH, and data are separated from administrator configuration.
 
-### 7. Server-Side Reports, Background Export, and Finding Translation
+**Problem solved / benefit**: reduces the need to SSH into servers when tasks stall, containers fail, or model calls break, shortening troubleshooting and making runtime state visible.
+
+### 7. Server-Side Reports, Finding Translation, and Report Readability
 
 Implementation: `backend/app/services/report_jobs.py`, `backend/app/services/report_generator.py`, `backend/app/services/audit_engine/reports.py`, `backend/app/services/audit_engine/report_html.py`, `backend/app/services/finding_translation.py`, `frontend/src/pages/AgentAudit/components/ReportExportDialog.tsx`.
 
 - Generates Markdown, JSON, HTML, and PDF reports on the server with shared fields and export options;
 - Supports code-snippet, remediation, metadata, and compact-mode toggles;
 - Adds `AgentReportJob` with queued/translating/generating/completed states and downloadable output;
-- Batch-translates Findings before export and caches translations to avoid repeated model calls;
+- **One-click Finding translation**: each Finding in the task workbench has a “Translate to Chinese” action. It translates the title, description, attack preconditions, evidence explanations, counter-evidence, PoC steps, and remediation guidance while leaving source code, paths, identifiers, and CWE/OWASP/CVE IDs unchanged;
+- **Report readability**: when translation is enabled, untranslated Findings are translated in batch before export. Reports present the vulnerability cause, evidence chain, and remediation in readable Chinese while preserving source locations, structured evidence, and minimal fix diffs. Translations are cached by source hash and refreshed when the source changes;
+- **Translation governance**: administrators can enable or disable Finding translation and select its model profile in System Settings. Existing translations are reused during export to avoid repeated LLM calls;
 - Escapes untrusted text in HTML reports and normalizes report filenames;
 - Produces quick-scan-specific reports and supports rescan lifecycles;
 - Falls back to headless Chrome/Chromium PDF generation when WeasyPrint system libraries are unavailable.
+
+**Problem solved / benefit**: makes English Findings and reports faster to review in Chinese, unifies report formats, avoids blocking long exports, and prevents repeated translation calls, improving review, delivery, and reproduction efficiency.
 
 ### 8. Audit Engine and Evaluation Enhancements
 
@@ -131,6 +147,8 @@ Implementation: `backend/app/services/audit_engine/`, `backend/eval/vulngym.py`,
 - **Joern / CodeQL reliability**: Joern 4.0.721, non-JSON diagnostic filtering between result sentinels, executable tmpfs for JNI; CodeQL resource and permission fixes; OSV advisory disambiguation;
 - **VulnGym harness**: evaluates pinned repo/commit snapshots across `standard`, `deep_joern`, and `deep_codeql`.
 
+**Problem solved / benefit**: reduces model hallucination and line-number drift, improves slice coverage, triage efficiency, and result trustworthiness, and avoids wasted token consumption.
+
 ### 9. Sandbox Toolchain and Deployment
 
 Implementation: `docker/sandbox/`, `docker-compose.prod.yml`, `docker-compose.prod.cn.yml`, `docs/DEPLOYMENT.md`.
@@ -141,6 +159,8 @@ Implementation: `docker/sandbox/`, `docker-compose.prod.yml`, `docker-compose.pr
 - Publishes Alibaba Cloud ACR `linux/amd64` backend, frontend, sandbox, jvm-go, native, and deep images;
 - Adds migration, Worker, health check, Docker socket, and managed-container labels to production Compose.
 
+**Problem solved / benefit**: addresses missing language tooling, image-pull friction, deep-engine environment differences, and scattered deployment steps, improving scan coverage and deployment success rate.
+
 ### 10. Web UI and Workbench Redesign
 
 - Unified collapsible sidebar, mobile drawer, English/Chinese switching, and light/dark/system themes;
@@ -148,6 +168,8 @@ Implementation: `docker/sandbox/`, `docker-compose.prod.yml`, `docker-compose.pr
 - Redesigned task detail workbench with live/history trace, execution tree, audit slices, Finding evidence chain, attack surface/shared blackboard, SAST pool, token/cost statistics;
 - Added administrator runtime monitor, log center, system settings, and personal settings;
 - Added report export dialog, status cards, filters, and responsive mobile layouts.
+
+**Problem solved / benefit**: addresses difficult task comparison, opaque audit progress, scattered settings, and poor mobile usability, reducing onboarding and daily-operation cost.
 
 ---
 
@@ -198,6 +220,7 @@ Implementation: `docker/sandbox/`, `docker-compose.prod.yml`, `docker-compose.pr
 
 ### Reporting and UI
 
+- Adds Finding translation and batch translation before export, making English vulnerability descriptions, evidence explanations, and remediation guidance easier for Chinese teams to read while avoiding repeated model calls;
 - Falls back to a headless browser when WeasyPrint system libraries are unavailable;
 - Unifies report formats, export fields, report language, filenames, and Finding-translation caching;
 - Fixes initial task-detail rendering, error pages, login autofill, mobile display, and duplicate renders;
@@ -285,7 +308,7 @@ Live/history replay, Agent filters, execution tree, slices, token and duration s
 <td width="50%" valign="top">
 <img src="docs/assets/README-show/audit-findings.png" alt="DeepAudit-Max findings and evidence" width="100%"><br>
 <b>Findings and Evidence</b><br>
-Severity, CWE, file/line, PoC status, translation, and manual triage.
+Severity, CWE, file/line, PoC status, manual triage, and a per-Finding “Translate to Chinese” action; translation improves the readability of Chinese reports.
 </td>
 </tr>
 <tr>
